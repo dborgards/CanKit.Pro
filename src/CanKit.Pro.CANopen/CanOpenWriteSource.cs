@@ -1,6 +1,7 @@
 namespace CanKit.Pro.CANopen;
 
-internal enum CanOpenWriteKind
+/// <summary>The source of a committed object dictionary write reported to a profile.</summary>
+public enum CanOpenWriteKind
 {
     Dictionary,
     Sdo,
@@ -11,4 +12,4 @@ internal enum CanOpenWriteKind
 
 /// <summary>The service that committed a dictionary write. For a command callback,
 /// AnsweringRpdo is set only when the node will also tell this claimant of that reception.</summary>
-internal readonly record struct CanOpenWriteSource(CanOpenWriteKind Kind, int? AnsweringRpdo = null);
+public readonly record struct CanOpenWriteSource(CanOpenWriteKind Kind, int? AnsweringRpdo = null);

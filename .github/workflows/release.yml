@@ -211,8 +211,8 @@ jobs:
     # secrets.
     #
     # prepareCmd re-checks what `verify` handed over -- eng/verify-packages.py against the
-    # downloaded artifact, with the version about to be tagged. Nine packages, each with a README,
-    # a license expression and a .snupkg, each stamped at that exact version. Asserting it here
+    # downloaded artifact, with the version about to be tagged. Each package must carry a README,
+    # a license expression and matching symbols and be stamped at that exact version. Asserting it here
     # rather than trusting the artifact is the point: this is the last step before the tag.
     permissions:
       contents: read

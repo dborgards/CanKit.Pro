@@ -9,7 +9,7 @@ namespace CanKit.Pro.CANopen.Application;
 /// numbers <c>n·64</c> higher (CiA 301 v4.2.0 §7.2.2.1, Table 3). The one place the seam and the
 /// profiles shift by a logical device; the arithmetic itself is <see cref="CanOpenLogicalDevices"/>'s.
 /// </summary>
-internal static class CanOpenLogicalDeviceAddressing
+public static class CanOpenLogicalDeviceAddressing
 {
     /// <summary>The number of logical devices a node holds at most, <c>0</c> to <c>7</c>: up to eight
     /// (CiA 301 v4.2.0 §4.1).</summary>

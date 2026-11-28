@@ -8,7 +8,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 
 // The analog output block, 16-bit access (CiA 401-1 §6.2.7, §7.2.5, §8.5.2, §8.7.4, §8.7.5). Its
 // error state is the one of the digital outputs, in Cia401Device.Errors.cs.
-internal sealed partial class Cia401Device
+public sealed partial class Cia401Device
 {
     /// <summary>The value of <c>6443h</c>, analog output error mode, that takes the error value
     /// (CiA 401-1 §8.7.4); 0h keeps the actual value, and the values above 1h are reserved.</summary>

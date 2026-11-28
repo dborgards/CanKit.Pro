@@ -4,7 +4,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// The members are declared from the lowest to the highest: a request that Table 9 does not allow
 /// from the state the fault came from is lowered, never raised (see
 /// <see cref="Cia408StateMachine.Fault"/>).</summary>
-internal enum Cia408FaultState
+public enum Cia408FaultState
 {
     /// <summary>FAULT_INIT, reached by D13.</summary>
     FaultInit,

@@ -525,9 +525,10 @@ public sealed class CanOpenNodeOptions
         => Copy(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, Lss, pdoCount: null,
             interval);
 
-    /// <summary>Returns a copy with <paramref name="application"/> appended to <see cref="ApplicationFactories"/>.</summary>
+    /// <summary>Returns a copy that attaches the given instance on each open. Use
+    /// <see cref="WithApplicationFactory"/> for an independent profile instance per node.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="application"/> is <see langword="null"/>.</exception>
-    internal CanOpenNodeOptions WithApplication(ICanOpenApplication application)
+    public CanOpenNodeOptions WithApplication(ICanOpenApplication application)
     {
         if (application is null) throw new ArgumentNullException(nameof(application));
         return WithApplicationFactory(() => application);
@@ -537,7 +538,7 @@ public sealed class CanOpenNodeOptions
     /// reading profile requirements. Acquire per-node resources in Attach, after the factories
     /// have succeeded. Return a fresh stateful profile for each node. An explicitly
     /// registered instance is passed through on each open and retains its own reuse rules.</summary>
-    internal CanOpenNodeOptions WithApplicationFactory(Func<ICanOpenApplication> factory)
+    public CanOpenNodeOptions WithApplicationFactory(Func<ICanOpenApplication> factory)
     {
         if (factory is null) throw new ArgumentNullException(nameof(factory));
         var applications = new List<Func<ICanOpenApplication>>(ApplicationFactories) { factory };
@@ -558,7 +559,7 @@ public sealed class CanOpenNodeOptions
     /// kept: how a device profile that monitors communication failures
     /// (<see cref="CanOpenApplicationRequirements.CommunicationFailureMonitoring"/>) turns it on in
     /// options it is handed.</summary>
-    internal CanOpenNodeOptions WithErrorBehavior(bool enabled)
+    public CanOpenNodeOptions WithErrorBehavior(bool enabled)
         => Copy(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, Lss, pdoCount: null,
             SrdoConfigurationCheckInterval, enableErrorBehavior: enabled);
 

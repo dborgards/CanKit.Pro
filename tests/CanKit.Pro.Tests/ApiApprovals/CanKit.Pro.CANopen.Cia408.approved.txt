@@ -1,0 +1,322 @@
+namespace CanKit.Pro.CANopen.Cia408
+{
+    public enum Cia408Area
+    {
+        DeviceControl = 0,
+        DeviceInformation = 1,
+        ValveActualValueConditioning = 2,
+        DriveActualValueConditioning = 3,
+        ActuatorConditioning = 4,
+        ValveSpoolPosition = 5,
+        ValvePressure = 6,
+        ValvePower = 7,
+        DriveOpenLoop = 8,
+        DriveVelocity = 9,
+        DrivePressure = 10,
+        DrivePosition = 11,
+        ValveFlow = 12,
+    }
+    public enum Cia408Category
+    {
+        Mandatory = 0,
+        Optional = 1,
+        Conditional = 2,
+    }
+    public sealed class Cia408CommandException : System.InvalidOperationException
+    {
+        public CanKit.Pro.CANopen.Cia408.Cia408CommandFailure Reason { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408State State { get; }
+    }
+    public enum Cia408CommandFailure
+    {
+        LocalControl = 0,
+        FaultState = 1,
+        NotReached = 2,
+        NoFault = 3,
+    }
+    public sealed class Cia408Configuration
+    {
+        public Cia408Configuration() { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia408.Cia408ControlMode> ControlModes { get; init; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia408.Cia408DefaultPdo> DefaultPdos { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia408.Cia408DeviceMode> DeviceModes { get; init; }
+        public CanKit.Pro.CANopen.CanOpenDeviceType DeviceType { get; }
+        public int LogicalDevice { get; init; }
+        public System.TimeSpan ProcessInterval { get; init; }
+        public int RequiredPdoCount { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408Resolution Resolution { get; init; }
+        public static System.TimeSpan DefaultProcessInterval { get; }
+        public void Validate() { }
+    }
+    public enum Cia408ControlMode : sbyte
+    {
+        SpoolPositionOpenLoop = 1,
+        SpoolPositionClosedLoop = 2,
+        PressureOpenLoop = 3,
+        PressureClosedLoop = 4,
+        PQControl = 5,
+        OpenLoopMovement = 6,
+        VelocityControlAxis = 7,
+        PressureControlAxis = 8,
+        PositionControlAxis = 9,
+        PositionalDependentDeceleration = 10,
+        PositionControlAxisWithPressureOverride = 11,
+        VelocityControlAxisWithPressureOverride = 12,
+        FlowControl = 13,
+        PFlowControl = 14,
+        PFlowWithPowerLimitation = 15,
+    }
+    public enum Cia408DefaultKind
+    {
+        Value = 0,
+        None = 1,
+        ManufacturerSpecific = 2,
+        DeviceSpecific = 3,
+        ControlModeSpecific = 4,
+        TransducerSpecific = 5,
+        InternalResolution = 6,
+        InternalResolution32 = 7,
+        DeviceKindSpecific = 8,
+        NotApplicable = 9,
+    }
+    public readonly struct Cia408DefaultPdo : System.IEquatable<CanKit.Pro.CANopen.Cia408.Cia408DefaultPdo>
+    {
+        public Cia408DefaultPdo(int Number, bool IsTpdo, [System.Runtime.CompilerServices.TupleElementNames(new string[] {
+                "Index",
+                "Subindex",
+                "Bits"})] System.Collections.Generic.IReadOnlyList<System.ValueTuple<ushort, byte, byte>> Entries) { }
+        [System.Runtime.CompilerServices.TupleElementNames(new string[] {
+                "Index",
+                "Subindex",
+                "Bits"})]
+        public System.Collections.Generic.IReadOnlyList<System.ValueTuple<ushort, byte, byte>> Entries { get; init; }
+        public bool IsTpdo { get; init; }
+        public int Number { get; init; }
+    }
+    public sealed class Cia408Device : CanKit.Pro.CANopen.Application.ICanOpenApplication
+    {
+        public Cia408Device(CanKit.Pro.CANopen.Cia408.Cia408Configuration configuration, CanKit.Pro.CANopen.Cia408.ICia408Process? process = null) { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenIndexRange> ClaimedRanges { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress> CommandEntries { get; }
+        public uint ControlWord { get; }
+        public string Name { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress>? OperationalTransmissionEntries { get; }
+        public CanKit.Pro.CANopen.Application.CanOpenApplicationRequirements Requirements { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408State State { get; }
+        public event System.EventHandler<CanKit.Pro.CANopen.Cia408.Cia408StateChangedEventArgs>? StateChanged;
+        public System.IDisposable? Attach(CanKit.Pro.CANopen.Application.ICanOpenApplicationHost host) { }
+        public void ClearFaultCause(ushort errorCode) { }
+        public void OnCommandWritten(CanKit.Pro.CANopen.Application.CanOpenObjectAddress entry, byte[] value, CanKit.Pro.CANopen.CanOpenWriteSource source) { }
+        public void OnCommunicationFailureChanged(bool active) { }
+        public void OnEntriesWritten(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenWrittenEntry> entries) { }
+        public void OnNmtStateChanged(CanKit.Pro.CANopen.Nmt.NmtState previous, CanKit.Pro.CANopen.Nmt.NmtState current) { }
+        public void OnReset(CanKit.Pro.CANopen.Nmt.NmtCommand command) { }
+        public void OnRpdoReceived(int pdoNumber) { }
+        public void ReportFault(ushort errorCode, CanKit.Pro.CANopen.Cia408.Cia408FaultState reaction, byte errorRegisterBits = 0) { }
+        public void SetActualValue(CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition definition, long value) { }
+        public void SetLocalControlWord(uint controlWord) { }
+        public void SetWarning(ushort errorCode, bool active) { }
+        public CanKit.Pro.CANopen.OdWriteDecision ValidateWrite(ushort index, byte subindex, byte[] value, bool isOwnWrite) { }
+        public static CanKit.Pro.CANopen.CanOpenNodeOptions AddTo(CanKit.Pro.CANopen.CanOpenNodeOptions options, CanKit.Pro.CANopen.Cia408.Cia408Device device) { }
+        public static CanKit.Pro.CANopen.Cia408.Cia408Device FromDescription(int logicalDevice = 0, CanKit.Pro.CANopen.Cia408.ICia408Process? process = null) { }
+    }
+    public enum Cia408DeviceMode : sbyte
+    {
+        NoDeviceMode = 0,
+        SetpointViaBus = 1,
+        SetpointLocal = 2,
+        InstallMode = 3,
+        ReferenceMode = 4,
+        Automatic = 5,
+        AutomaticSingleStep = 6,
+    }
+    public enum Cia408FaultState
+    {
+        FaultInit = 0,
+        FaultDisabled = 1,
+        FaultHold = 2,
+    }
+    public sealed class Cia408ObjectDefinition
+    {
+        public CanKit.Pro.CANopen.OdAccess Access { get; }
+        public bool AccessMayBeReadOnly { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408Area Area { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408Category Category { get; }
+        public string Clause { get; }
+        public string? Condition { get; }
+        public sbyte? DefaultPrefix { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408DefaultKind DefaultPrefixKind { get; }
+        public string? DefaultText { get; }
+        public byte? DefaultUnit { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408DefaultKind DefaultUnitKind { get; }
+        public long? DefaultValue { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408DefaultKind DefaultValueKind { get; }
+        public ushort Index { get; }
+        public bool IsValueRecord { get; }
+        public string Name { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408PdoAccess PdoAccess { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408PdoAccess PdoAccessMinimum { get; }
+        public CanKit.Pro.CANopen.OdDataType ValueType { get; }
+        public override string ToString() { }
+    }
+    public static class Cia408Objects
+    {
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition> All { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DcolSetpoint { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DeviceControlMode { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DeviceControlWord16 { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DeviceControlWord32 { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DeviceErrorCode { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DeviceLocal { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DeviceMode { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DeviceStatusWord16 { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DeviceStatusWord32 { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DfpcActualValue { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DfpcSetpoint { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DpcActualValue { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DpcSetpoint { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DscActualValue { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition DscSetpoint { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition QSetpoint { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition QSetpoint32 { get; }
+        public static System.Collections.Generic.IReadOnlyList<ushort> Reserved { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition SpoolPositionActualValue { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition SpoolPositionActualValue32 { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VflcActualValue { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VflcActualValue32 { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VflcSetpoint { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VflcSetpoint32 { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VpflcplPowerActualValue { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VpflcplPowerLimit { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VpqcHydrostaticActualPower { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VpqcPowerLimitFactor { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VprcActualValue { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VprcActualValue32 { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VprcSetpoint { get; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition VprcSetpoint32 { get; }
+        public static bool TryGet(ushort indexInDevice0, out CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition definition) { }
+    }
+    public readonly struct Cia408Observation : System.IEquatable<CanKit.Pro.CANopen.Cia408.Cia408Observation>
+    {
+        public Cia408Observation(CanKit.Pro.CANopen.ForeignPdoObserveResult Result, System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia408.Cia408PdoValue> Values) { }
+        public CanKit.Pro.CANopen.ForeignPdoObserveResult Result { get; init; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia408.Cia408PdoValue> Values { get; init; }
+    }
+    public enum Cia408PdoAccess
+    {
+        No = 0,
+        Transmit = 1,
+        Receive = 2,
+        Both = 3,
+    }
+    public readonly struct Cia408PdoValue : System.IEquatable<CanKit.Pro.CANopen.Cia408.Cia408PdoValue>
+    {
+        public Cia408PdoValue(ushort Index, byte Subindex, CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition? Definition, string Description, long Value) { }
+        public CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition? Definition { get; init; }
+        public string Description { get; init; }
+        public ushort Index { get; init; }
+        public byte Subindex { get; init; }
+        public long Value { get; init; }
+    }
+    public sealed class Cia408Peer : CanKit.Pro.CANopen.Application.ICanOpenProfilePeer
+    {
+        public CanKit.Pro.CANopen.CanOpenLogicalDevice LogicalDevice { get; }
+        public byte PeerNodeId { get; }
+        public CanKit.Pro.CANopen.Application.ICanOpenProfile Profile { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408Resolution? Resolution { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia408.Cia408ControlMode> SupportedControlModes { get; }
+        public bool? UsesWideWords { get; }
+        public System.Threading.Tasks.Task DisableAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task EnableAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task HoldAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public CanKit.Pro.CANopen.Cia408.Cia408PdoValue[] Interpret(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.ForeignPdoSignal> signals) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia408.Cia408Observation> ObserveAsync(uint cobId, System.ReadOnlyMemory<byte> payload, CanKit.Pro.CANopen.CanOpenDeviceDescription peerDescription, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<byte[]> ReadAsync(CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition definition, byte subindex, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia408.Cia408ControlMode> ReadControlModeAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia408.Cia408DeviceMode> ReadDeviceModeAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<ushort> ReadErrorCodeAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<bool> ReadLocalAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia408.Cia408Status> ReadStatusAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia408.Cia408ValueRecord> ReadValueAsync(CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition definition, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task ResetFaultAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteAsync(CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition definition, byte subindex, byte[] value, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteControlModeAsync(CanKit.Pro.CANopen.Cia408.Cia408ControlMode mode, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteControlWordAsync(uint word, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteDeviceModeAsync(CanKit.Pro.CANopen.Cia408.Cia408DeviceMode mode, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteLocalAsync(bool local, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteValueAsync(CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition definition, long value, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class Cia408PeerOptions
+    {
+        public const int DefaultStatusReads = 50;
+        public Cia408PeerOptions() { }
+        public System.Func<System.TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? Delay { get; init; }
+        public System.TimeSpan StatusPause { get; init; }
+        public int StatusReads { get; init; }
+        public static CanKit.Pro.CANopen.Cia408.Cia408PeerOptions Default { get; }
+        public static System.TimeSpan DefaultStatusPause { get; }
+    }
+    public sealed class Cia408ProcessContext
+    {
+        public CanKit.Pro.CANopen.Cia408.Cia408ControlMode ControlMode { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408DeviceMode DeviceMode { get; }
+        public System.TimeSpan Elapsed { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408State State { get; }
+        public void SetActual(CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition definition, long value) { }
+        public void SetStatusBit(int bit, bool on) { }
+        public long Setpoint(CanKit.Pro.CANopen.Cia408.Cia408ObjectDefinition definition) { }
+    }
+    public sealed class Cia408Profile : CanKit.Pro.CANopen.Application.ICanOpenProfile
+    {
+        public Cia408Profile(CanKit.Pro.CANopen.Cia408.Cia408PeerOptions? peerOptions = null) { }
+        public string Name { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408PeerOptions PeerOptions { get; }
+        public ushort ProfileNumber { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408Peer CreatePeer(CanKit.Pro.CANopen.ICanOpenNode node, byte peerNodeId, CanKit.Pro.CANopen.CanOpenLogicalDevice logicalDevice) { }
+    }
+    public enum Cia408Resolution
+    {
+        Valve16 = 1,
+        Valve32Drive32 = 2,
+        Valve16Drive32 = 3,
+    }
+    public enum Cia408State
+    {
+        NotReady = 0,
+        Init = 1,
+        Disabled = 2,
+        Hold = 3,
+        Active = 4,
+        FaultInit = 5,
+        FaultDisabled = 6,
+        FaultHold = 7,
+        FaultReaction = 8,
+    }
+    public sealed class Cia408StateChangedEventArgs : System.EventArgs
+    {
+        public Cia408StateChangedEventArgs(CanKit.Pro.CANopen.Cia408.Cia408State previous, CanKit.Pro.CANopen.Cia408.Cia408State current, System.Collections.Generic.IReadOnlyList<int> transitions) { }
+        public CanKit.Pro.CANopen.Cia408.Cia408State Current { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408State Previous { get; }
+        public System.Collections.Generic.IReadOnlyList<int> Transitions { get; }
+    }
+    public readonly struct Cia408Status : System.IEquatable<CanKit.Pro.CANopen.Cia408.Cia408Status>
+    {
+        public Cia408Status(uint Word, CanKit.Pro.CANopen.Cia408.Cia408State State) { }
+        public bool Local { get; }
+        public uint OtherBits { get; }
+        public CanKit.Pro.CANopen.Cia408.Cia408State State { get; init; }
+        public bool Warning { get; }
+        public uint Word { get; init; }
+    }
+    public readonly struct Cia408ValueRecord : System.IEquatable<CanKit.Pro.CANopen.Cia408.Cia408ValueRecord>
+    {
+        public Cia408ValueRecord(long Value, byte Unit, sbyte Prefix) { }
+        public sbyte Prefix { get; init; }
+        public byte Unit { get; init; }
+        public long Value { get; init; }
+    }
+    public interface ICia408Process
+    {
+        void Step(CanKit.Pro.CANopen.Cia408.Cia408ProcessContext context);
+    }
+}

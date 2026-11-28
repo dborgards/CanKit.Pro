@@ -6,7 +6,8 @@ namespace CanKit.Pro.CANopen.Application;
 
 /// <summary>The local node's monotonic clock for tool-side profiles. A pending pause ends when
 /// its deadline arrives, the caller cancels, or the local node shuts down.</summary>
-internal interface ICanOpenPeerClock
+public interface ICanOpenPeerClock
 {
+    /// <summary>Waits for a nonnegative duration on the node clock. A zero pause is already due.</summary>
     Task DelayAsync(TimeSpan pause, CancellationToken cancellationToken);
 }

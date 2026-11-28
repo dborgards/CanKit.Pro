@@ -6,7 +6,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// <summary>What <see cref="Cia408Device.StateChanged"/> reports: the state the device machine left,
 /// the state it rests in now, and the transitions of CiA 408 v2.2.0 §7.6, Figure 1, it took to get
 /// there, by their D-numbers.</summary>
-internal sealed class Cia408StateChangedEventArgs : EventArgs
+public sealed class Cia408StateChangedEventArgs : EventArgs
 {
     /// <summary>A change from <paramref name="previous"/> to <paramref name="current"/> by
     /// <paramref name="transitions"/>, kept as given.</summary>

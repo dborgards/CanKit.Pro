@@ -7,7 +7,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 /// <summary>The conditions <c>6421h</c> selects for one analog input (CiA 401-1 v3.1.0 §8.6.2).
 /// Bits 5 to 7 are reserved; a device refuses them.</summary>
 [Flags]
-internal enum Cia401AnalogInterruptTrigger : byte
+public enum Cia401AnalogInterruptTrigger : byte
 {
     /// <summary>No condition.</summary>
     None = 0,
@@ -42,7 +42,7 @@ internal enum Cia401AnalogInterruptTrigger : byte
 /// is, and the <c>…LeftAdjustedAsync</c> methods write a 16-bit threshold <c>v</c> as
 /// <c>v · 2^16</c>. They have their own names rather than overloads: an <see cref="int"/> argument
 /// would otherwise pick the raw method silently.</remarks>
-internal interface ICia401AnalogInputs
+public interface ICia401AnalogInputs
 {
     /// <summary>Sub-index <c>00h</c> of <c>6401h</c>: the number of analog inputs.</summary>
     Task<int> ReadChannelCountAsync(CancellationToken cancellationToken = default);

@@ -6,7 +6,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 
 // Faults and warnings the application reports (CiA 408 v2.2.0 §6, §7.6 Table 4, §7.7 Table 9,
 // §8.6.8, §9.3.8).
-internal sealed partial class Cia408Device
+public sealed partial class Cia408Device
 {
     /// <summary>The bits of the error register an application may not set with a fault: bit 5, "device
     /// profile specific", which CiA 408 v2.2.0 §8.6.3 reserves, and bit 6, reserved by CiA 301 v4.2.0

@@ -6,7 +6,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 
 // The setpoint and actual value records (CiA 408 v2.2.0 §8.4 Table 13, §8.5 Table 32, §8.7.1) and the
 // process model that steps on the node's clock.
-internal sealed partial class Cia408Device
+public sealed partial class Cia408Device
 {
     // The process model, or null, and its period.
     private readonly ICia408Process? _process;

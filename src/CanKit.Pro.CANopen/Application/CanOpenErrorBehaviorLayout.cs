@@ -26,7 +26,7 @@ namespace CanKit.Pro.CANopen.Application;
 /// an internal-device-error class at 02h.
 /// </para>
 /// </remarks>
-internal sealed class CanOpenErrorBehaviorLayout
+public sealed class CanOpenErrorBehaviorLayout
 {
     /// <summary>The power-on value of sub-index 01h, the communication error class: <c>00h</c> to
     /// <c>02h</c>. CiA 301 v4.2.0 §7.5.2.32 gives <c>00h</c>, which a profile may change.</summary>
@@ -39,4 +39,4 @@ internal sealed class CanOpenErrorBehaviorLayout
 
 /// <summary>A profile-defined error class. The identifier names the meaning defined by its
 /// specification and is independent of the application instance and its display name.</summary>
-internal readonly record struct CanOpenErrorClass(string Identifier, byte DefaultValue);
+public readonly record struct CanOpenErrorClass(string Identifier, byte DefaultValue);

@@ -27,6 +27,13 @@ or master** (SDO client, NMT master, heartbeat and node-guarding consumers, SYNC
 or more nodes may share one `ICanBusService`, so a master and simulated slaves can coexist on a
 virtual bus in one process.
 
+## Device profiles
+
+Attach a local device before opening the node using the profile's `AddTo` helper. For application-defined devices, `CanOpenNodeOptions.WithApplicationFactory` constructs a fresh application for each node. A `CanOpenProfileCatalog` connects logical devices discovered on a remote node to their typed peers. Bind the remote device's EDS/DCF to the tool node before reading profile objects.
+
+- [CiA 401 digital and analog I/O](https://github.com/dborgards/CanKit.Pro/tree/main/src/CanKit.Pro.CANopen.Cia401)
+- [CiA 408 valves and hydrostatic drives](https://github.com/dborgards/CanKit.Pro/tree/main/src/CanKit.Pro.CANopen.Cia408)
+
 ## Coverage
 
 This package implements the CANopen subset defined in

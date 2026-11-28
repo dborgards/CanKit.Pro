@@ -2,7 +2,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 
 /// <summary>The function block of CiA 401-1 clause 8 an object belongs to (§8.2 to §8.7 and the
 /// general device profile objects).</summary>
-internal enum Cia401FunctionBlock
+public enum Cia401FunctionBlock
 {
     /// <summary>Digital input module, §8.2: <c>6000h</c> to <c>6128h</c>.</summary>
     DigitalInput,
@@ -25,7 +25,7 @@ internal enum Cia401FunctionBlock
 /// <summary>The PDO mapping attribute of an entry description, as the norm gives it (CiA 301 v4.2.0
 /// §7.5.1, Table 53): which PDO an entry can be mapped into, and whether the profile maps it by
 /// default.</summary>
-internal enum Cia401PdoMapping
+public enum Cia401PdoMapping
 {
     /// <summary>"No": the entry cannot be mapped.</summary>
     No,
@@ -55,7 +55,7 @@ internal enum Cia401PdoMapping
 /// (Table 39 for <c>6000h</c>), and is not modelled here. Where the norm gives a
 /// different value to a later element, the member says so.
 /// </remarks>
-internal sealed class Cia401ObjectDefinition
+public sealed class Cia401ObjectDefinition
 {
     internal Cia401ObjectDefinition(
         ushort index,

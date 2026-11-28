@@ -12,7 +12,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 // Default tokens: V(n) a value, No "No", Ms "Manufacturer-specific", Ds "Device specific",
 // Cms "(control mode specific)", Ts "See Table 12", Ir / Ir32 internal resolution (7.3),
 // U(code) a CiA 303-2 unit, P(n) a prefix (power of ten). See Cia408Objects.cs for the builders.
-internal static partial class Cia408Objects
+public static partial class Cia408Objects
 {
     static Cia408Objects()
     {

@@ -6,7 +6,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 /// <summary>The levels at the terminals of a function block's outputs changed
 /// (<see cref="Cia401Device.OutputsChanged"/>). Names the block and its lowest change, and carries
 /// the terminals of both output blocks as they are after the callback that changed them.</summary>
-internal sealed class Cia401OutputsChangedEventArgs : EventArgs
+public sealed class Cia401OutputsChangedEventArgs : EventArgs
 {
     internal Cia401OutputsChangedEventArgs(Cia401FunctionBlock block, int group, int channel,
         IReadOnlyList<byte> levels, IReadOnlyList<short> analogLevels)

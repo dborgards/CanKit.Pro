@@ -13,6 +13,37 @@ namespace CanKit.Pro.Tests.TestCases.CANopen;
 /// </summary>
 public class ObjectDictionaryTests
 {
+    [Theory]
+    [InlineData(OdDataType.Boolean, 1)]
+    [InlineData(OdDataType.Real32, 4)]
+    [InlineData(OdDataType.Real64, 8)]
+    [InlineData(OdDataType.Integer8, 1)]
+    [InlineData(OdDataType.Unsigned8, 1)]
+    [InlineData(OdDataType.Integer16, 2)]
+    [InlineData(OdDataType.Unsigned16, 2)]
+    [InlineData(OdDataType.Integer24, 3)]
+    [InlineData(OdDataType.Unsigned24, 3)]
+    [InlineData(OdDataType.Integer32, 4)]
+    [InlineData(OdDataType.Unsigned32, 4)]
+    [InlineData(OdDataType.Integer40, 5)]
+    [InlineData(OdDataType.Unsigned40, 5)]
+    [InlineData(OdDataType.Integer48, 6)]
+    [InlineData(OdDataType.Unsigned48, 6)]
+    [InlineData(OdDataType.Integer56, 7)]
+    [InlineData(OdDataType.Unsigned56, 7)]
+    [InlineData(OdDataType.Integer64, 8)]
+    [InlineData(OdDataType.Unsigned64, 8)]
+    [InlineData(OdDataType.VisibleString, -1)]
+    [InlineData(OdDataType.OctetString, -1)]
+    [InlineData(OdDataType.UnicodeString, -1)]
+    [InlineData(OdDataType.Domain, -1)]
+    public void FixedSize_Reports_The_CiA_301_Wire_Width(OdDataType type, int bytes)
+        => OdEntryLayout.FixedSize(type).Should().Be(bytes);
+
+    [Fact]
+    public void FixedSize_Rejects_An_Unknown_Type()
+        => Assert.Throws<ArgumentOutOfRangeException>(() => OdEntryLayout.FixedSize((OdDataType)0xFF));
+
     // FR-CO-001: round-trip typed writes read back with the correct value.
     [Fact]
     public void U32_RoundTrip_ReturnsWrittenValue()

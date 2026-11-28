@@ -12,7 +12,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 /// <remarks>The error value <c>6444h</c> is an INTEGER32 that stands for the 16-bit output left
 /// adjusted (the legend of Figure 7, CiA 401-1 v3.1.0 §7.2.5): <see cref="WriteErrorValueAsync"/> writes the INTEGER32 raw,
 /// <see cref="WriteErrorValueLeftAdjustedAsync"/> a 16-bit value <c>v</c> as <c>v · 2^16</c>.</remarks>
-internal interface ICia401AnalogOutputs
+public interface ICia401AnalogOutputs
 {
     /// <summary>Sub-index <c>00h</c> of <c>6411h</c>: the number of analog outputs.</summary>
     Task<int> ReadChannelCountAsync(CancellationToken cancellationToken = default);

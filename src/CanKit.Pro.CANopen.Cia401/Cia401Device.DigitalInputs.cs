@@ -5,7 +5,7 @@ using CanKit.Pro.CANopen.Application;
 namespace CanKit.Pro.CANopen.Cia401;
 
 // The digital input block, 8-bit access (CiA 401-1 §7.2.2, §8.2.1 to §8.2.7).
-internal sealed partial class Cia401Device
+public sealed partial class Cia401Device
 {
     // Null when the configuration has no digital inputs; for a device built from a description,
     // null until Attach finds 6000h. Written before the host is published.

@@ -8,7 +8,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 /// device-type word of object <c>1000h</c> does (CiA 301 v4.2.0 §7.5.2.1) and makes the tool side's access
 /// to a CiA 401 logical device of a peer (<see cref="Cia401Peer"/>). The device side is
 /// <see cref="Cia401Device"/>.</summary>
-internal sealed class Cia401Profile : ICanOpenProfile
+public sealed class Cia401Profile : ICanOpenProfile
 {
     /// <summary>The device profile number <c>401</c> that the device-type word of object
     /// <c>1000h</c> carries in its low 16 bits (CiA 401-1 v3.1.0 §6.2.1).</summary>
@@ -28,7 +28,7 @@ internal sealed class Cia401Profile : ICanOpenProfile
     /// 127.</exception>
     /// <exception cref="ArgumentException">The device type of <paramref name="logicalDevice"/> names
     /// another profile than 401 (CiA 401-1 v3.1.0 §6.2.1).</exception>
-    public ICanOpenProfilePeer CreatePeer(ICanOpenNode node, byte peerNodeId, CanOpenLogicalDevice logicalDevice)
+    public Cia401Peer CreatePeer(ICanOpenNode node, byte peerNodeId, CanOpenLogicalDevice logicalDevice)
     {
         if (node is null) throw new ArgumentNullException(nameof(node));
         CanOpenCobId.ValidateNodeId(peerNodeId);
@@ -42,4 +42,7 @@ internal sealed class Cia401Profile : ICanOpenProfile
 
         return new Cia401Peer(this, node, peerNodeId, logicalDevice);
     }
+
+    ICanOpenProfilePeer ICanOpenProfile.CreatePeer(ICanOpenNode node, byte peerNodeId, CanOpenLogicalDevice logicalDevice)
+        => CreatePeer(node, peerNodeId, logicalDevice);
 }

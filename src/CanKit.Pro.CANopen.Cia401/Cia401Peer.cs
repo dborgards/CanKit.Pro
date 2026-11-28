@@ -20,7 +20,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 /// <param name="Value">The mapped bits as an integer: sign-extended for a signed data type of the
 /// catalogue, zero-extended for every other one and for an entry without a definition. A REAL32
 /// object is its bit pattern, not the real.</param>
-internal readonly record struct Cia401PdoValue(
+public readonly record struct Cia401PdoValue(
     ushort Index,
     byte Subindex,
     Cia401ObjectDefinition? Definition,
@@ -32,7 +32,7 @@ internal readonly record struct Cia401PdoValue(
 /// <see cref="Result"/> says why.</summary>
 /// <param name="Result">The result of <see cref="ICanOpenNode.ObserveForeignPdoAsync"/>.</param>
 /// <param name="Values">The decoded entries in mapping order (<see cref="Cia401Peer.Interpret"/>).</param>
-internal readonly record struct Cia401Observation(ForeignPdoObserveResult Result, IReadOnlyList<Cia401PdoValue> Values);
+public readonly record struct Cia401Observation(ForeignPdoObserveResult Result, IReadOnlyList<Cia401PdoValue> Values);
 
 /// <summary>
 /// The tool side of CiA 401-1 v3.1.0: typed access to one logical device of a foreign CiA 401 device,
@@ -65,7 +65,7 @@ internal readonly record struct Cia401Observation(ForeignPdoObserveResult Result
 /// thread; the node's SDO client allows one transfer per server at a time and refuses a second with
 /// <see cref="InvalidOperationException"/>.</para>
 /// </remarks>
-internal sealed class Cia401Peer : ICanOpenProfilePeer
+public sealed class Cia401Peer : ICanOpenProfilePeer
 {
     private readonly ICanOpenNode _node;
 

@@ -9,4 +9,4 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// <param name="Value">The value, sign-extended for a signed value type of the catalogue.</param>
 /// <param name="Unit">The SI unit as its CiA 303-2 code (UNSIGNED8; <c>00h</c> dimensionless).</param>
 /// <param name="Prefix">The prefix as the power of ten of CiA 303-2 (INTEGER8; <c>FDh</c> = −3).</param>
-internal readonly record struct Cia408ValueRecord(long Value, byte Unit, sbyte Prefix);
+public readonly record struct Cia408ValueRecord(long Value, byte Unit, sbyte Prefix);

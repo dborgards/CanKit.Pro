@@ -8,7 +8,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 
 // A device built from the node's device description: the file wins (scope record
 // docs/reviews/2026-11-17-canopen-device-profiles-scope.md, "Regeln der Naht").
-internal sealed partial class Cia401Device
+public sealed partial class Cia401Device
 {
     /// <summary>
     /// A device of logical device <paramref name="logicalDevice"/> built from the device description
@@ -181,8 +181,7 @@ internal sealed partial class Cia401Device
 
     /// <summary>Every object in the claimed range, in index order, with its sub-indices.</summary>
     private IEnumerable<(ushort Index, List<byte> Subindices)> ClaimedObjects(ObjectDictionary od)
-        => od.SnapshotKeys()
-            .Select(key => (Index: (ushort)(key >> 8), Subindex: (byte)(key & 0xFF)))
+        => od.GetAddresses()
             .Where(entry => _claims.Any(range => range.Contains(entry.Index)))
             .GroupBy(entry => entry.Index)
             .Select(group => (group.Key, group.Select(entry => entry.Subindex).ToList()));

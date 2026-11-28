@@ -26,19 +26,4 @@
     </AssemblyAttribute>
   </ItemGroup>
 
-  <!--
-    The CiA 401 and CiA 408 profile projects are built against the internal application seam
-    (ADR-14), so they see the internals of this package. Neither is packaged yet and their types are
-    all internal, which is what makes this safe; the publication step of each replaces its grant
-    with a public seam and removes it.
-  -->
-  <ItemGroup>
-    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
-      <_Parameter1>CanKit.Pro.CANopen.Cia401</_Parameter1>
-    </AssemblyAttribute>
-    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
-      <_Parameter1>CanKit.Pro.CANopen.Cia408</_Parameter1>
-    </AssemblyAttribute>
-  </ItemGroup>
-
 </Project>

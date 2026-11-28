@@ -5,7 +5,7 @@ namespace CanKit.Pro.CANopen.Application;
 /// <summary>The tool side of a device profile: what a profile gives a node that reads a peer. It
 /// names the profile and makes the typed access to one logical device of one peer. It does not
 /// describe the node's own side, which is <see cref="ICanOpenApplication"/>.</summary>
-internal interface ICanOpenProfile
+public interface ICanOpenProfile
 {
     /// <summary>The device profile number the descriptor answers to, for example <c>401</c> or
     /// <c>408</c>. Never <c>0</c>: a device-type word without a profile number names no profile.</summary>
@@ -26,7 +26,7 @@ internal interface ICanOpenProfile
 
 /// <summary>The typed access to one logical device of one peer, made by its
 /// <see cref="ICanOpenProfile"/>.</summary>
-internal interface ICanOpenProfilePeer
+public interface ICanOpenProfilePeer
 {
     /// <summary>The profile that made this access.</summary>
     ICanOpenProfile Profile { get; }

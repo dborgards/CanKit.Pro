@@ -13,6 +13,7 @@ using Xunit;
 
 namespace CanKit.Pro.Tests.TestCases.CANopen;
 
+// FR-CO-078, ADR-14.
 /// <summary>
 /// The profile catalogue maps the logical devices of a peer to typed peer access, keyed by the
 /// profile number alone, and does so without touching the bus.

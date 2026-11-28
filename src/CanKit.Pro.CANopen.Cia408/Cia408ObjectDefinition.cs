@@ -3,7 +3,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// <summary>The part of CiA 408 v2.2.0 clause 9 an object is specified in. The areas follow the
 /// sub-clauses of the norm and the index ranges of its Figure 4 (§9.2); where the two disagree,
 /// the member says which one was followed.</summary>
-internal enum Cia408Area
+public enum Cia408Area
 {
     /// <summary>Device control, §9.3: <c>6040h</c> to <c>604Fh</c>.</summary>
     DeviceControl,
@@ -58,7 +58,7 @@ internal enum Cia408Area
 
 /// <summary>The category of an object as its object description gives it (CiA 301 v4.2.0
 /// §7.4.6).</summary>
-internal enum Cia408Category
+public enum Cia408Category
 {
     /// <summary>"Mandatory".</summary>
     Mandatory,
@@ -78,7 +78,7 @@ internal enum Cia408Category
 /// <c>R</c> into an RPDO, <c>TR</c> into either, <c>No</c> into none. The values combine as bits
 /// (<see cref="Both"/> is <see cref="Transmit"/> and <see cref="Receive"/>).
 /// </summary>
-internal enum Cia408PdoAccess
+public enum Cia408PdoAccess
 {
     /// <summary>"No": not mappable.</summary>
     No = 0,
@@ -95,7 +95,7 @@ internal enum Cia408PdoAccess
 
 /// <summary>What the default value column of an entry description says, for the value, the unit
 /// or the prefix of an object.</summary>
-internal enum Cia408DefaultKind
+public enum Cia408DefaultKind
 {
     /// <summary>A value is given; the definition carries it.</summary>
     Value,
@@ -164,7 +164,7 @@ internal enum Cia408DefaultKind
 /// or value type of a handful of objects — the object description is taken, as Annex A itself
 /// says to do (§A.1.1).</para>
 /// </remarks>
-internal sealed class Cia408ObjectDefinition
+public sealed class Cia408ObjectDefinition
 {
     internal Cia408ObjectDefinition(
         ushort index,

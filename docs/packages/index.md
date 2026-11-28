@@ -1,11 +1,11 @@
 ---
 title: Packages
-description: The nine CanKit.Pro packages, what layer each one lives on, and what depends on what.
+description: The CanKit.Pro packages, what layer each one lives on, and what depends on what.
 ---
 
 # Packages
 
-Nine packages, one version number, released together to nuget.org. Take only the layers you need:
+The packages share a version and ship together on nuget.org. Take only the layers you need:
 an ISO-TP application pulls in five of them, a plain demultiplexer one.
 
 !!! note "1.0.0 – 1.2.3 are withdrawn"
@@ -54,6 +54,8 @@ thread state changes, how a timeout is guaranteed to fire, how an ID is composed
 | --- | --- | --- | --- |
 | [CanKit.Pro.Uds](uds.md) | [![NuGet](https://img.shields.io/nuget/v/CanKit.Pro.Uds?style=flat-square&label=&color=10233f)](https://www.nuget.org/packages/CanKit.Pro.Uds) | Client over ISO-TP: session control, security access, read/write by identifier, routine control, upload/download, P2/P2\* timing and 0x78 response-pending. | ISO 14229-1 |
 | [CanKit.Pro.CANopen](canopen.md) | [![NuGet](https://img.shields.io/nuget/v/CanKit.Pro.CANopen?style=flat-square&label=&color=10233f)](https://www.nuget.org/packages/CanKit.Pro.CANopen) | Node whose object dictionary carries the communication profile and drives it: SDO client/server incl. block transfer, PDO engine with every CiA 301 transmission type and SDO-configurable mapping, NMT, heartbeat, node and life guarding, SYNC, EMCY; object dictionary loadable from an EDS/DCF; CANopen Safety: SRDO/GFC, opt-in. | CiA 301, CiA 302-2, CiA 304 (DSP V1.0), CiA 306, CiA 319 (v2.0.0) |
+| [CanKit.Pro.CANopen.Cia401](cia401.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.CANopen.Cia401) | Generic digital and analog I/O, with device and peer APIs. | CiA 401-1 v3.1.0 |
+| [CanKit.Pro.CANopen.Cia408](cia408.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.CANopen.Cia408) | Proportional valves and hydrostatic transmissions, with device and peer APIs. | CiA 408 v2.2.0 |
 | [CanKit.Pro.J1939](j1939.md) | [![NuGet](https://img.shields.io/nuget/v/CanKit.Pro.J1939?style=flat-square&label=&color=10233f)](https://www.nuget.org/packages/CanKit.Pro.J1939) | Node: address claim with arbitrary-address fallback, PGN send/receive with automatic TP routing, SPN extraction, fixed-rate periodic send. | SAE J1939 |
 
 </div>

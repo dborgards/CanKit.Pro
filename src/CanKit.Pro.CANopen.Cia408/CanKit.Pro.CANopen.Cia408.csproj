@@ -1,19 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>CiA 408 (fluid power technology: proportional valves and hydrostatic transmissions) device profile for CanKit.Pro.CANopen: the object catalogue, the device side and the tool side of CiA 408 v2.2.0, built against the internal application seam of the CANopen package. Not published yet.</Description>
-    <!--
-      Built, tested and wired into the solution, but not packed: every type in here is internal
-      and the package does not exist until the publication step (ADR-14). src/Directory.Build.props
-      makes each project under src/ packable, so this project opts out of that, and with it out
-      of the package validation that only has a published baseline to compare with. Both switches
-      go with the publication step.
-    -->
-    <IsPackable>false</IsPackable>
-    <EnablePackageValidation>false</EnablePackageValidation>
+    <Description>Proportional valves and hydrostatic transmissions for CANopen (CiA 408 v2.2.0). Includes the object catalogue, device and typed peer.</Description>
+    <PackageTags>$(PackageTags);CANopen;CiA 408</PackageTags>
+    <!-- The first release has no predecessor for this package. Later releases use the shared baseline. -->
+    <PackageValidationBaselineVersion Condition="'$(PackageValidationBaselineVersion)' == '1.4.0'"></PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../CanKit.Pro.CANopen/Utils/IsExternalInit.cs" Link="Utils/IsExternalInit.cs" />
     <ProjectReference Include="../CanKit.Pro.CANopen/CanKit.Pro.CANopen.csproj" />
   </ItemGroup>
 

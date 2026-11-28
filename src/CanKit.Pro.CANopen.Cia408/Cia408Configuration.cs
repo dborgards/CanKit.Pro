@@ -11,7 +11,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// values for the manufacturer. None of those is a member, and <see cref="Cia408Configuration.Validate"/>
 /// refuses them.
 /// </summary>
-internal enum Cia408ControlMode : sbyte
+public enum Cia408ControlMode : sbyte
 {
     /// <summary>1, Table 82 "Q control open loop": spool position open loop (§8.5.1 calls it valve
     /// position control open loop).</summary>
@@ -70,7 +70,7 @@ internal enum Cia408ControlMode : sbyte
 /// <see cref="Cia408Configuration.Validate"/> refuses any of them in a configuration whose
 /// control modes include no drive mode (6 to 12). This applies whatever the resolution. Nothing
 /// derived here depends on the device modes.</remarks>
-internal enum Cia408DeviceMode : sbyte
+public enum Cia408DeviceMode : sbyte
 {
     /// <summary>0, "No device mode".</summary>
     NoDeviceMode = 0,
@@ -102,7 +102,7 @@ internal enum Cia408DeviceMode : sbyte
 /// </summary>
 /// <remarks>The resolution applies to the control word, the status word and the related parameters
 /// (Table 53, NOTE 2). This decides which of the two pairs of words a device uses.</remarks>
-internal enum Cia408Resolution
+public enum Cia408Resolution
 {
     /// <summary>01b: a valve (or pump) with 16-bit parameters. Drives are not supported.</summary>
     Valve16 = 1,
@@ -124,7 +124,7 @@ internal enum Cia408Resolution
 /// (already shifted by <c>n·800h</c> for logical device <c>n</c>, CiA 301 v4.2.0 §7.4.1), a sub-index
 /// and a length in bits. The view is read-only, so a caller cannot change a default. It compares by
 /// reference, as a list does, so compare its elements.</param>
-internal readonly record struct Cia408DefaultPdo(
+public readonly record struct Cia408DefaultPdo(
     int Number,
     bool IsTpdo,
     IReadOnlyList<(ushort Index, byte Subindex, byte Bits)> Entries);
@@ -144,7 +144,7 @@ internal readonly record struct Cia408DefaultPdo(
 /// object is created, but the object is not frozen against a caller who keeps a reference to a list
 /// and changes it before reading. Every read computes from the values at that moment.</para>
 /// </remarks>
-internal sealed class Cia408Configuration
+public sealed class Cia408Configuration
 {
     /// <summary>The first bit of the dtprs field of the device-type word (Table 53).</summary>
     private const int ResolutionShift = 29;

@@ -3,7 +3,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// <summary>The states of the CiA 408 device state machine (CiA 408 v2.2.0 §7.6, Figure 1 and
 /// Table 4). <see cref="FaultReaction"/> is passed through within one call of
 /// <see cref="Cia408StateMachine.Fault"/> and is never a state the machine rests in.</summary>
-internal enum Cia408State
+public enum Cia408State
 {
     /// <summary>Entered after power on (D0); self test and initialisation may run.</summary>
     NotReady,

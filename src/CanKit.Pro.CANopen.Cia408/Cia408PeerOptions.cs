@@ -19,11 +19,11 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// <see cref="DefaultStatusReads"/> reads <see cref="DefaultStatusPause"/> apart. The norm gives no
 /// figure; the defaults are a choice that lets a valve take a second without the bus being polled
 /// back to back.</para>
-/// <para>The peer uses the local CanKit node's monotonic clock for status pauses. A foreign
-/// implementation of <see cref="ICanOpenNode"/> uses <see cref="Task.Delay(TimeSpan, CancellationToken)"/>.
+/// <para>The peer uses the local CanKit node's monotonic clock for status pauses. A node that omits
+/// <see cref="ICanOpenPeerClock"/> uses <see cref="Task.Delay(TimeSpan, CancellationToken)"/>.
 /// An explicit <see cref="Delay"/> overrides either clock.</para>
 /// </remarks>
-internal sealed class Cia408PeerOptions
+public sealed class Cia408PeerOptions
 {
     /// <summary>The default of <see cref="StatusReads"/>: 50.</summary>
     public const int DefaultStatusReads = 50;
