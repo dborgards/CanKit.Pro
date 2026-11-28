@@ -54,7 +54,7 @@ public class Cia408PeerTests
         internal ICanOpenNode Node { get; }
 
         internal Cia408Peer Peer(uint deviceType, int logicalDevice = 0)
-            => (Cia408Peer)new Cia408Profile().CreatePeer(Node, DeviceId,
+            => new Cia408Profile().CreatePeer(Node, DeviceId,
                 new CanOpenLogicalDevice(logicalDevice, new CanOpenDeviceType(deviceType)));
 
         public void Dispose()
