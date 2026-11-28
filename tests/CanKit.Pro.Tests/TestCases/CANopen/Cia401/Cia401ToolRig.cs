@@ -90,7 +90,7 @@ internal sealed class Cia401ToolRig : IDisposable
     internal Cia401Peer Peer(int logicalDevice = 0, Cia401Configuration? configuration = null)
     {
         var type = (configuration ?? FixtureConfiguration).DeviceType;
-        return (Cia401Peer)new Cia401Profile().CreatePeer(Tool, Cia401Rig.DeviceId, new CanOpenLogicalDevice(logicalDevice, type));
+        return new Cia401Profile().CreatePeer(Tool, Cia401Rig.DeviceId, new CanOpenLogicalDevice(logicalDevice, type));
     }
 
     public void Dispose()

@@ -120,7 +120,7 @@ internal sealed class Cia408ToolRig : IDisposable
     internal Cia408Peer Peer(int logicalDevice = 0, Cia408Configuration? configuration = null, Cia408PeerOptions? options = null)
     {
         var type = (configuration ?? FixtureConfiguration).DeviceType;
-        return (Cia408Peer)new Cia408Profile(options ?? Options())
+        return new Cia408Profile(options ?? Options())
             .CreatePeer(Tool, CanOpenProfileRig.DeviceId, new CanOpenLogicalDevice(logicalDevice, type));
     }
 
