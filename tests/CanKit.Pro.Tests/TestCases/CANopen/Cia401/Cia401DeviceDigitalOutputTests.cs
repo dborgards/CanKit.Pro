@@ -481,6 +481,14 @@ public class Cia401DeviceDigitalOutputTests
 
         rig.Node.State.Should().Be(NmtState.Operational, "the failure is a level: reporting it again is no new failure");
         rig.Device.OutputsInErrorState.Should().BeTrue();
+        await rig.SendRpdo1Async(0x5A);
+        (await rig.ReadU8Async(0x6200, 0x01)).Should().Be(0x5A);
+        rig.Device.ReadDigitalOutputs(1).Should().Be(0x00);
+
+        ReportDeviceFailure(rig, false);
+        rig.Device.ReadDigitalOutputs(1).Should().Be(0x00);
+        await rig.SendRpdo1Async(0x5A);
+        rig.Device.ReadDigitalOutputs(1).Should().Be(0x5A);
     }
 
     [Fact] // Review Focus 2 through Stop and Start

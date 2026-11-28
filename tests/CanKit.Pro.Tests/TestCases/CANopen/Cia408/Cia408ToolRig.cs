@@ -19,9 +19,8 @@ namespace CanKit.Pro.Tests.TestCases.CANopen.Cia408;
 /// <para>The description is <c>Fixtures/cia408-pq-valve.eds</c>, which describes the device of
 /// <see cref="FixtureConfiguration"/>. <c>Cia408PeerTests.The_Fixture_Describes_What_The_Device_Declares</c>
 /// holds the file to the catalogue and to the device.</para>
-/// <para>Both nodes run on a <see cref="ManualTimeSource"/> that no test advances for the tool, so its
-/// SDO timeout never fires: a transfer ends with the device's answer or not at all, and the timeouts
-/// of the callers are hang guards only.</para>
+/// <para>Both nodes run on independent manual clocks. Tests can advance the tool clock while the device clock
+/// remains paused. Wall-clock timeouts on callers only guard against hangs.</para>
 /// </remarks>
 internal sealed class Cia408ToolRig : IDisposable
 {
@@ -56,8 +55,7 @@ internal sealed class Cia408ToolRig : IDisposable
         try
         {
             _toolBus = VirtualAdapterFixture.Open(Rig.Session, 2);
-            Tool = new CanOpenNode(new CanBusService(_toolBus), ToolId, new CanOpenNodeOptions(), ownsService: true,
-                new ManualTimeSource());
+            Tool = new CanOpenNode(new CanBusService(_toolBus), ToolId, new CanOpenNodeOptions(), ownsService: true, ToolClock);
         }
         catch
         {
@@ -72,6 +70,8 @@ internal sealed class Cia408ToolRig : IDisposable
 
     /// <summary>The device node and the raw master.</summary>
     internal Cia408Rig Rig { get; }
+
+    internal ManualTimeSource ToolClock { get; } = new();
 
     /// <summary>The tool node.</summary>
     internal CanOpenNode Tool { get; }

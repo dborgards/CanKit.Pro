@@ -40,6 +40,12 @@ public partial class CanOpenApplicationSeamTests
         CommandEntries = new[] { ControlWord },
     };
 
+    private static RecordingApplication SecondCommands() => new("second", new CanOpenIndexRange(0x6800, 0x6FFF))
+    {
+        OnAttach = host => host.ObjectDictionary.AddU16(0x6840, 0x00, 0),
+        CommandEntries = new[] { new CanOpenObjectAddress(0x6840, 0x00) },
+    };
+
     private static IEnumerable<string> CommandCalls(RecordingApplication app)
         => app.Log.Where(e => e.StartsWith("command", StringComparison.Ordinal));
 
@@ -372,11 +378,7 @@ public partial class CanOpenApplicationSeamTests
     public void Another_Applications_Command_Write_From_Its_Callback_Is_Delivered()
     {
         var first = Entries("first");
-        var second = new RecordingApplication("second", new CanOpenIndexRange(0x6800, 0x6FFF))
-        {
-            OnAttach = host => host.ObjectDictionary.AddU16(0x6840, 0x00, 0),
-            CommandEntries = new[] { new CanOpenObjectAddress(0x6840, 0x00) },
-        };
+        var second = SecondCommands();
         first.WhenWritten = _ => first.Host!.WriteOwn(0x6840, 0x00, new byte[] { 3, 0 });
         using var rig = new EntryRig(With(first, second));
 
@@ -420,6 +422,33 @@ public partial class CanOpenApplicationSeamTests
         rig.Od.WriteUnsigned(0x6040, 0x00, 0x0001);
         Settle(rig.Node);
         CommandCalls(app).Last().Should().Be(Command(0x0001), "a drained queue takes writes again");
+    }
+
+    [Fact]
+    public async Task One_Application_Can_Fill_The_Node_Command_Queue_For_Another()
+    {
+        var first = Commands();
+        var second = SecondCommands();
+        using var rig = new EntryRig(With(first, second));
+
+        await WhileActorHeldAsync(rig.Node, async () =>
+        {
+            await QueueFramesAsync(rig, (SdoRequest, DownloadU16(0x6840, 0, 3)));
+            for (int i = 0; i < CommandQueueBound; i++) rig.Od.WriteUnsigned(0x6040, 0, (uint)i);
+        });
+        await rig.Wire.WaitForCountAsync(SdoResponse, 1);
+        Settle(rig.Node);
+
+        AbortCode(rig.Wire.Payloads(SdoResponse)[0]).Should().Be((uint)SdoAbortCode.DataCannotBeTransferredDeviceState);
+        rig.Od.ReadUnsigned(0x6840, 0).Should().Be(0);
+        CommandCalls(second).Should().BeEmpty();
+        CommandCalls(first).Should().HaveCount(CommandQueueBound);
+
+        rig.Wire.Transmit(SdoRequest, DownloadU16(0x6840, 0, 3));
+        await rig.Wire.WaitForCountAsync(SdoResponse, 2);
+        Settle(rig.Node);
+        rig.Od.ReadUnsigned(0x6840, 0).Should().Be(3);
+        CommandCalls(second).Should().Equal("command 6840:00=0300");
     }
 
     [Fact]

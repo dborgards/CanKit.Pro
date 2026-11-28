@@ -28,10 +28,11 @@ internal sealed class CanOpenApplicationRequirements
     /// Read with the rest of the requirements, before the node builds its dictionary, so the record
     /// exists as laid out from the first frame and a device description is loaded against it.
     /// Values outside <c>00h</c> to <c>02h</c>, more than 253 additional classes, two applications
-    /// asking for layouts that differ in any value, and a layout without
+    /// asking for different error classes or defaults at a shared sub-index, and a layout without
     /// <see cref="CanOpenNodeOptions.EnableErrorBehavior"/> fail the open with an
     /// <see cref="System.ArgumentException"/> for <c>options</c>. Two applications asking for the
-    /// same layout share the record. When one application asks for a layout and another for none, the
+    /// same classes share the record. A longer compatible layout adds its trailing classes at their
+    /// declared sub-indices. When one application asks for a layout and another for none, the
     /// record is the layout, for both: its defaults hold for the application that asked for none too —
     /// on a node with a CiA 401 and a CiA 408 device, <c>1029h:01</c> powers on as CiA 408's 01h, not as
     /// the generic 00h, so a communication failure leaves the node Operational.
@@ -226,7 +227,8 @@ internal interface ICanOpenApplication
     /// <see cref="CanOpenNode.CommandQueueCapacity"/> of them, for all applications together: the
     /// actor's mailbox is unbounded, and a master that writes a command
     /// entry faster than the actor loop comes round must not make the node hold an unbounded number
-    /// of values for it. A write that finds the queue full is refused before it is stored, so no
+    /// of values for it. One application can exhaust the capacity for another. Delivery of the
+    /// queued commands frees space for a new attempt. A write that finds the queue full is refused before it is stored, so no
     /// committed write is lost: an SDO download is aborted with <c>0800 0022h</c>, "data cannot be
     /// transferred or stored to the application because of the present device state" (CiA 301
     /// v4.2.0 §7.2.4.3.17, Table 22); a local write throws the <see cref="System.ArgumentException"/>

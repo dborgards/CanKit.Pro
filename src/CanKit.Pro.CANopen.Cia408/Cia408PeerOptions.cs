@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using CanKit.Pro.CANopen.Application;
 
 namespace CanKit.Pro.CANopen.Cia408;
 
@@ -18,10 +19,9 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// <see cref="DefaultStatusReads"/> reads <see cref="DefaultStatusPause"/> apart. The norm gives no
 /// figure; the defaults are a choice that lets a valve take a second without the bus being polled
 /// back to back.</para>
-/// <para><b>The clock.</b> The pause is taken by <see cref="Delay"/>, <see cref="Task.Delay(TimeSpan, CancellationToken)"/>
-/// unless set. The peer has no clock of its own and the node offers none to its users
-/// (<see cref="ICanOpenNode"/> has no time source), so a caller that runs the node on a virtual clock
-/// passes a delay on that clock, as the tests do.</para>
+/// <para>The peer uses the local CanKit node's monotonic clock for status pauses. A foreign
+/// implementation of <see cref="ICanOpenNode"/> uses <see cref="Task.Delay(TimeSpan, CancellationToken)"/>.
+/// An explicit <see cref="Delay"/> overrides either clock.</para>
 /// </remarks>
 internal sealed class Cia408PeerOptions
 {
@@ -41,20 +41,20 @@ internal sealed class Cia408PeerOptions
     /// <summary>The pause before each read but the first; zero or positive. Zero reads back to back.</summary>
     public TimeSpan StatusPause { get; init; } = DefaultStatusPause;
 
-    /// <summary>What takes a pause: a task that completes once the time has passed, or is cancelled
-    /// by the token (see the remarks on the class).</summary>
-    public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = static (pause, token) => Task.Delay(pause, token);
+    /// <summary>An optional override that completes when the pause elapses, or cancels with the token.</summary>
+    public Func<TimeSpan, CancellationToken, Task>? Delay { get; init; }
+
+    internal Func<TimeSpan, CancellationToken, Task> ResolveDelay(ICanOpenPeerClock? clock)
+        => Delay ?? (clock is null ? Task.Delay : clock.DelayAsync);
 
     /// <summary>Checks the options.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="StatusReads"/> is below 1, or
     /// <see cref="StatusPause"/> is negative.</exception>
-    /// <exception cref="ArgumentNullException"><see cref="Delay"/> is null.</exception>
     internal void Validate()
     {
         if (StatusReads < 1)
             throw new ArgumentOutOfRangeException(nameof(StatusReads), StatusReads, "A command sequence reads the status word at least once.");
         if (StatusPause < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(StatusPause), StatusPause, "A pause is zero or positive.");
-        if (Delay is null) throw new ArgumentNullException(nameof(Delay));
     }
 }

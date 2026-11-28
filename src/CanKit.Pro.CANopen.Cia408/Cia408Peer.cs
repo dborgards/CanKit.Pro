@@ -74,7 +74,7 @@ internal readonly record struct Cia408Observation(ForeignPdoObserveResult Result
 /// <summary>
 /// The tool side of CiA 408 v2.2.0: typed access to one logical device of a foreign CiA 408 device —
 /// its state machine, modes, error code, source of the control word and value records — made by
-/// <see cref="Cia408Profile.CreatePeer"/>. It talks to nothing but <see cref="ICanOpenNode"/>: every
+/// <see cref="Cia408Profile.CreatePeer"/>. It uses <see cref="ICanOpenNode"/> for every SDO transfer: each
 /// read and write is one SDO upload or download, so it passes the SDO client's peer gate, and without
 /// a description of the device bound in the node (<see cref="ICanOpenNode.BindPeerDeviceDescription"/>)
 /// the profile objects are refused with <see cref="PeerSdoAccessException"/> before a frame is sent.
@@ -137,6 +137,7 @@ internal sealed class Cia408Peer : ICanOpenProfilePeer
 
     private readonly ICanOpenNode _node;
     private readonly Cia408PeerOptions _options;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
 
     internal Cia408Peer(ICanOpenProfile profile, ICanOpenNode node, byte peerNodeId, CanOpenLogicalDevice logicalDevice,
         Cia408PeerOptions options)
@@ -144,6 +145,7 @@ internal sealed class Cia408Peer : ICanOpenProfilePeer
         Profile = profile;
         _node = node;
         _options = options;
+        _delay = options.ResolveDelay(node as ICanOpenPeerClock);
         PeerNodeId = peerNodeId;
         LogicalDevice = logicalDevice;
         SupportedControlModes = Cia408Configuration.ControlModesOf(logicalDevice.DeviceType);
@@ -400,7 +402,7 @@ internal sealed class Cia408Peer : ICanOpenProfilePeer
         for (int read = 0; read < _options.StatusReads; read++)
         {
             if (read > 0 && _options.StatusPause > TimeSpan.Zero)
-                await _options.Delay(_options.StatusPause, cancellationToken).ConfigureAwait(false);
+                await _delay(_options.StatusPause, cancellationToken).ConfigureAwait(false);
             status = await ReadStatusCoreAsync(words, cancellationToken).ConfigureAwait(false);
             if (status.Local)
             {
