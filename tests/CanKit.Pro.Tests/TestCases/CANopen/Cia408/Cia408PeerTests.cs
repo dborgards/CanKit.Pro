@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using AwesomeAssertions;
 using CanKit.Pro.CANopen;
@@ -880,19 +881,59 @@ public class Cia408PeerTests
         Downloads(requests, 0x6044).Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task The_Default_Pause_Runs_On_The_Clock()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_Default_Status_Pause_Ends_At_The_Node_Deadline_Or_On_Cancellation(bool cancel)
     {
-        // The options' own delay, with the shortest pause there is: the refused reset reads twice and
-        // pauses once between, on Task.Delay. Nothing is asserted about time.
-        using var rig = new Cia408ToolRig(new[] { new Cia408Device(Cia408ToolRig.FixtureConfiguration) }, Cia408ToolRig.FixtureDescription);
-        var peer = rig.Peer(options: new Cia408PeerOptions { StatusReads = 2, StatusPause = TimeSpan.FromTicks(1) });
-        rig.Rig.Device.ReportFault(0x2110, Cia408FaultState.FaultInit);
-        rig.Rig.Settle();
+        using var rig = new Cia408ToolRig();
+        using var caller = new CancellationTokenSource();
+        var pause = TimeSpan.FromMilliseconds(20);
+        var peer = rig.Peer(options: new Cia408PeerOptions { StatusReads = 2, StatusPause = pause });
+        rig.Rig.Od.WriteRawUnchecked(StatusWord16, 0, new byte[] { 0x07, 0 }); // FAULT_REACTION
+        var command = peer.EnableAsync(caller.Token);
+        await CanOpenProfileRig.WaitUntilAsync(
+            () => rig.Tool.ActorForTests.NextTimerDelayAsync().GetAwaiter().GetResult() == pause, "the status pause on the tool node");
 
-        Func<Task> reset = () => peer.ResetFaultAsync().WithTimeoutAsync(HangGuard);
+        rig.ToolClock.Advance(pause - TimeSpan.FromTicks(1));
+        (await rig.Tool.ActorForTests.NextTimerDelayAsync()).Should().Be(TimeSpan.FromTicks(1));
+        Uploads(await RequestsAsync(rig), StatusWord16).Should().Be(1);
+        if (cancel)
+        {
+            caller.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => command.WithTimeoutAsync(HangGuard));
+            rig.ToolClock.Advance(TimeSpan.FromTicks(1));
+            Uploads(await RequestsAsync(rig), StatusWord16).Should().Be(1);
+        }
+        else
+        {
+            rig.ToolClock.Advance(TimeSpan.FromTicks(1));
+            var failure = await Assert.ThrowsAsync<Cia408CommandException>(() => command.WithTimeoutAsync(HangGuard));
+            failure.Reason.Should().Be(Cia408CommandFailure.NotReached);
+            Uploads(await RequestsAsync(rig), StatusWord16).Should().Be(2);
+        }
+    }
 
-        (await reset.Should().ThrowExactlyAsync<Cia408CommandException>()).Which.Reason.Should().Be(Cia408CommandFailure.NotReached);
+    [Fact]
+    public async Task Disposing_The_Node_Cancels_A_Pending_Peer_Pause()
+    {
+        using var rig = new Cia408ToolRig();
+        var clock = (ICanOpenPeerClock)rig.Tool;
+        var pause = clock.DelayAsync(TimeSpan.FromHours(1), CancellationToken.None);
+        rig.Tool.Dispose();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pause.WithTimeoutAsync(HangGuard));
+    }
+
+    [Fact]
+    public async Task A_Node_Without_A_Peer_Clock_Uses_A_Cancellable_System_Delay()
+    {
+        using var caller = new CancellationTokenSource();
+        var delay = Cia408PeerOptions.Default.ResolveDelay(null);
+        await delay(TimeSpan.Zero, caller.Token);
+        var pending = delay(TimeSpan.FromHours(1), caller.Token);
+        pending.IsCompleted.Should().BeFalse();
+        caller.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WithTimeoutAsync(HangGuard));
     }
 
     [Fact]
@@ -902,8 +943,6 @@ public class Cia408PeerTests
             .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("StatusReads");
         FluentActions.Invoking(() => new Cia408Profile(new Cia408PeerOptions { StatusPause = TimeSpan.FromTicks(-1) }))
             .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("StatusPause");
-        FluentActions.Invoking(() => new Cia408Profile(new Cia408PeerOptions { Delay = null! }))
-            .Should().Throw<ArgumentNullException>().WithParameterName("Delay");
         new Cia408Profile().PeerOptions.Should().BeSameAs(Cia408PeerOptions.Default);
     }
 

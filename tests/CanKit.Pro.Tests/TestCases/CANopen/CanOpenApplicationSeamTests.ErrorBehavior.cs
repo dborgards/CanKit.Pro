@@ -17,7 +17,7 @@ namespace CanKit.Pro.Tests.TestCases.CANopen;
 // Table 56) is :00 = 02h, communication error at :01 and internal device error at :02, both 01h.
 public partial class CanOpenApplicationSeamTests
 {
-    private static readonly CanOpenErrorBehaviorLayout Layout408 = new() { CommunicationErrorDefault = 1, AdditionalDefaults = new byte[] { 1 } };
+    private static readonly CanOpenErrorBehaviorLayout Layout408 = new() { CommunicationErrorDefault = 1, AdditionalClasses = new[] { new CanOpenErrorClass("CiA408.InternalDeviceError", 1) } };
 
     private static RecordingApplication LayingOut(CanOpenErrorBehaviorLayout layout, string name = "layout", bool monitoring = true)
         => new(name)
@@ -144,20 +144,55 @@ public partial class CanOpenApplicationSeamTests
         OpenFails(With(app)).Message.Should().Contain("layout").And.Contain("EnableErrorBehavior").And.Contain("1029h");
     }
 
-    [Fact]
-    public void Two_Different_Layouts_Fail_The_Open()
+    [Theory]
+    [InlineData(0, "CiA408.InternalDeviceError", 0, "01h")]
+    [InlineData(1, "CiA408.InternalDeviceError", 0, "02h")]
+    [InlineData(1, "other-error", 1, "02h")]
+    public void A_Conflict_Names_Both_Applications_And_The_First_Shared_Subindex(byte communication, string identifier, byte value, string subindex)
     {
         var first = LayingOut(Layout408, "first");
-        var second = LayingOut(new CanOpenErrorBehaviorLayout { CommunicationErrorDefault = 1, AdditionalDefaults = new byte[] { 0 } }, "second");
+        var second = LayingOut(new CanOpenErrorBehaviorLayout
+        {
+            CommunicationErrorDefault = communication,
+            AdditionalClasses = new[] { new CanOpenErrorClass(identifier, value) },
+        }, "second");
 
-        OpenFails(WithErrorBehavior(first, second)).Message.Should().Contain("first").And.Contain("second").And.Contain("1029h");
+        OpenFails(WithErrorBehavior(first, second)).Message.Should().Contain("first").And.Contain("second").And.Contain("1029h:" + subindex);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Compatible_Layouts_Keep_Their_Fixed_Subindices_In_Either_Order(bool longerFirst)
+    {
+        var shorter = LayingOut(Layout408, "shorter");
+        var longer = LayingOut(new CanOpenErrorBehaviorLayout
+        {
+            CommunicationErrorDefault = 1,
+            AdditionalClasses = new[] { new CanOpenErrorClass("CiA408.InternalDeviceError", 1), new CanOpenErrorClass("extra", 2) },
+        }, "longer");
+        using var rig = new EntryRig(longerFirst ? WithErrorBehavior(longer, shorter) : WithErrorBehavior(shorter, longer));
+
+        rig.Od.ReadUnsigned(0x1029, 0).Should().Be(3);
+        rig.Od.ReadUnsigned(0x1029, 1).Should().Be(1);
+        rig.Od.ReadUnsigned(0x1029, 2).Should().Be(1);
+        rig.Od.ReadUnsigned(0x1029, 3).Should().Be(2);
+    }
+
+    [Fact]
+    public void Missing_Class_Declarations_Are_Reported_During_Open()
+    {
+        OpenFails(WithErrorBehavior(LayingOut(new CanOpenErrorBehaviorLayout { AdditionalClasses = null! })))
+            .Message.Should().Contain("AdditionalClasses");
+        OpenFails(WithErrorBehavior(LayingOut(new CanOpenErrorBehaviorLayout { AdditionalClasses = new CanOpenErrorClass[1] })))
+            .Message.Should().Contain("1029h:02h").And.Contain("identifier");
     }
 
     [Fact]
     public async Task Two_Equal_Layouts_Share_The_Record()
     {
         var first = LayingOut(Layout408, "first");
-        var second = LayingOut(new CanOpenErrorBehaviorLayout { CommunicationErrorDefault = 1, AdditionalDefaults = new List<byte> { 1 } }, "second");
+        var second = LayingOut(new CanOpenErrorBehaviorLayout { CommunicationErrorDefault = 1, AdditionalClasses = new List<CanOpenErrorClass> { new("CiA408.InternalDeviceError", 1) } }, "second");
         using var rig = new EntryRig(WithErrorBehavior(first, second));
 
         UploadedU8(await rig.Wire.UploadAsync(0x1029, 0x00)).Should().Be(0x02);
@@ -171,7 +206,7 @@ public partial class CanOpenApplicationSeamTests
         var app = LayingOut(new CanOpenErrorBehaviorLayout
         {
             CommunicationErrorDefault = (byte)communication,
-            AdditionalDefaults = new[] { (byte)additional },
+            AdditionalClasses = new[] { new CanOpenErrorClass("test", (byte)additional) },
         });
 
         OpenFails(WithErrorBehavior(app)).Message.Should().Contain("layout").And.Contain("03h");
@@ -180,7 +215,7 @@ public partial class CanOpenApplicationSeamTests
     [Fact]
     public void A_Layout_With_More_Classes_Than_The_Record_Holds_Fails_The_Open()
     {
-        var app = LayingOut(new CanOpenErrorBehaviorLayout { AdditionalDefaults = new byte[254] });
+        var app = LayingOut(new CanOpenErrorBehaviorLayout { AdditionalClasses = new CanOpenErrorClass[254] });
 
         OpenFails(WithErrorBehavior(app)).Message.Should().Contain("254");
     }
@@ -190,7 +225,7 @@ public partial class CanOpenApplicationSeamTests
     {
         // 253 additional classes: sub-indices 02h to FEh, the last a record may hold (CiA 301 v4.2.0
         // §7.5.2.32); one more is refused above.
-        var app = LayingOut(new CanOpenErrorBehaviorLayout { AdditionalDefaults = Enumerable.Repeat((byte)2, 253).ToArray() });
+        var app = LayingOut(new CanOpenErrorBehaviorLayout { AdditionalClasses = Enumerable.Range(1, 253).Select(i => new CanOpenErrorClass($"test.{i}", 2)).ToArray() });
         using var bus = Open(NewSession(), 1);
         using var node = OpenNode(bus, WithErrorBehavior(app));
 

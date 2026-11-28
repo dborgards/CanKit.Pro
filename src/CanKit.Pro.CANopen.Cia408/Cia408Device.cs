@@ -246,7 +246,7 @@ internal sealed partial class Cia408Device : ICanOpenApplication
     internal static CanOpenErrorBehaviorLayout ErrorBehaviorLayout { get; } = new()
     {
         CommunicationErrorDefault = 0x01,
-        AdditionalDefaults = new byte[] { 0x01 },
+        AdditionalClasses = new[] { new CanOpenErrorClass("CiA408.InternalDeviceError", 0x01) },
     };
 
     /// <summary>Returns <paramref name="options"/> with <paramref name="device"/> appended to the

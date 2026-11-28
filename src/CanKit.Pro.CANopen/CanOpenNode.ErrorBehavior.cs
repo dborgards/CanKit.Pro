@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using CanKit.Pro.CANopen.Application;
 using CanKit.Pro.CANopen.Nmt;
 using CanKit.Pro.CANopen.Sdo;
@@ -12,14 +11,14 @@ internal sealed partial class CanOpenNode
 {
     private byte _communicationErrorBehavior;
 
-    // The defaults of the error classes an application laid out for 1029h
+    // The classes and defaults an application laid out for 1029h
     // (CanOpenApplicationRequirements.ErrorBehavior): [0] is sub-index 01h, the communication error,
     // and [n] sub-index n + 1; so the highest sub-index is the length. Null for the generic record,
-    // which is all a node without applications ever has. Written once, on the constructing thread,
+    // which is all a node without applications ever has. Combined on the constructing thread,
     // before the dictionary is built (ReadApplicationRequirements).
-    private byte[]? _errorBehaviorLayout;
+    private CanOpenErrorClass[]? _errorBehaviorLayout;
 
-    // The application that laid it out first, for the messages that name it.
+    // An application declaring the entire current layout, for the messages that name it.
     private string? _errorBehaviorLayoutOwner;
 
     // The value range of every error class: Table 63 of CiA 301 v4.2.0 §7.5.2.32 defines 00h to 02h,
@@ -30,37 +29,38 @@ internal sealed partial class CanOpenNode
     private const int MostErrorClasses = 0xFE;
 
     /// <summary>Takes the layout <paramref name="application"/> asks for, checked: values within
-    /// Table 63, at most 254 classes, and the same as any layout an earlier application asked for.
+    /// Table 63, at most 254 classes, and matching meanings and defaults at every shared sub-index.
     /// Constructing thread, before the dictionary is built.</summary>
     /// <exception cref="ArgumentException">A check fails; the parameter is <c>options</c>.</exception>
     private void TakeErrorBehaviorLayout(ICanOpenApplication application, CanOpenErrorBehaviorLayout layout)
     {
-        var additional = layout.AdditionalDefaults
-            ?? throw OptionsError($"Application '{application.Name}' lays out 1029h with null AdditionalDefaults: " +
-                "a layout without further error classes gives an empty list.");
-        if (additional.Count + 1 > MostErrorClasses)
+        var additional = layout.AdditionalClasses
+            ?? throw OptionsError($"Application '{application.Name}' lays out 1029h with null AdditionalClasses.");
+        if (additional.Count >= MostErrorClasses)
         {
             throw OptionsError($"Application '{application.Name}' lays out 1029h with {additional.Count} additional error classes: " +
                 "sub-indices 02h to FEh hold at most 253 (CiA 301 v4.2.0 §7.5.2.32).");
         }
-        var defaults = new byte[additional.Count + 1];
-        defaults[0] = layout.CommunicationErrorDefault;
-        for (int i = 0; i < additional.Count; i++) defaults[i + 1] = additional[i];
-        for (int i = 0; i < defaults.Length; i++)
+        var classes = new CanOpenErrorClass[additional.Count + 1];
+        classes[0] = new CanOpenErrorClass("CiA301.CommunicationError", layout.CommunicationErrorDefault);
+        for (int i = 1; i < classes.Length; i++) classes[i] = additional[i - 1];
+        for (int i = 0; i < classes.Length; i++)
         {
-            if (defaults[i] <= HighestErrorClassValue) continue;
-            throw OptionsError($"Application '{application.Name}' lays out 1029h with {defaults[i]:X2}h at sub-index {i + 1:X2}h: " +
-                "an error class takes 00h, 01h or 02h (CiA 301 v4.2.0 §7.5.2.32, Table 63).");
+            var entry = classes[i];
+            if (string.IsNullOrWhiteSpace(entry.Identifier))
+                throw OptionsError($"Application '{application.Name}' gives 1029h:{i + 1:X2}h an empty error class identifier.");
+            if (entry.DefaultValue > HighestErrorClassValue)
+                throw OptionsError($"Application '{application.Name}' lays out 1029h with {entry.DefaultValue:X2}h at sub-index {i + 1:X2}h: " +
+                    "an error class takes 00h, 01h or 02h (CiA 301 v4.2.0 §7.5.2.32, Table 63).");
+            if (_errorBehaviorLayout is { } earlier && i < earlier.Length && earlier[i] != entry)
+                throw OptionsError($"Applications '{_errorBehaviorLayoutOwner}' and '{application.Name}' conflict at 1029h:{i + 1:X2}h: " +
+                    $"'{earlier[i].Identifier}' (default {earlier[i].DefaultValue:X2}h) and '{entry.Identifier}' (default {entry.DefaultValue:X2}h).");
         }
-        if (_errorBehaviorLayout is null)
+        if (_errorBehaviorLayout is null || classes.Length > _errorBehaviorLayout.Length)
         {
-            _errorBehaviorLayout = defaults;
+            _errorBehaviorLayout = classes;
             _errorBehaviorLayoutOwner = application.Name;
-            return;
         }
-        if (_errorBehaviorLayout.SequenceEqual(defaults)) return;
-        throw OptionsError($"Applications '{_errorBehaviorLayoutOwner}' and '{application.Name}' lay out 1029h differently: " +
-            "a node has one error behaviour record.");
     }
 
     /// <summary>Declares <c>1029h</c> with <c>EnableErrorBehavior</c>: the generic record (sub-index
@@ -75,7 +75,7 @@ internal sealed partial class CanOpenNode
             return;
         }
         _od.AddU8(Co.ErrorBehavior, 0, (byte)layout.Length, ro, pdoMappable);
-        for (int i = 0; i < layout.Length; i++) _od.AddU8(Co.ErrorBehavior, (byte)(i + 1), layout[i], rw, pdoMappable);
+        for (int i = 0; i < layout.Length; i++) _od.AddU8(Co.ErrorBehavior, (byte)(i + 1), layout[i].DefaultValue, rw, pdoMappable);
     }
 
     /// <summary>What the error class at <c>1029h:<paramref name="subindex"/></c> asks for now

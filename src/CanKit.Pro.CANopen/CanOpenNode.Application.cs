@@ -16,8 +16,16 @@ namespace CanKit.Pro.CANopen;
 // The application seam: device profiles that attach to the node when it opens
 // (CanOpenNodeOptions.ApplicationFactories). Attaching, the claims on object indices, and the host the
 // node gives each application live here.
-internal sealed partial class CanOpenNode
+internal sealed partial class CanOpenNode : ICanOpenPeerClock
 {
+    async Task ICanOpenPeerClock.DelayAsync(TimeSpan pause, CancellationToken cancellationToken)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _readerCts.Token);
+        var clock = _actor.TimeSource;
+        long due = TickMath.DueAt(clock.GetTimestamp(), pause, clock.Frequency);
+        await ClockTimeout.WaitUntilAsync(_actor, due, lifetime.Token).ConfigureAwait(false);
+    }
+
     // The lowest index an application may claim: below it lie the communication profile and the
     // reserved areas, which belong to the node.
     private const ushort FirstClaimableIndex = 0x2000;

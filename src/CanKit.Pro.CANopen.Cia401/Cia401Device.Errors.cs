@@ -100,10 +100,10 @@ internal sealed partial class Cia401Device
     /// them.
     /// </para>
     /// <para>
-    /// That is all. A master that starts the node while the failure lasts is not refused, and the
-    /// outputs stay in the error state: the node redirects a Start for its own communication failure,
-    /// but the application seam offers a profile no way to take part in that, which is recorded for
-    /// the seam's publication review (issue #548). When the failure ends, the node stays where it is.
+    /// A master may start the node again while the device failure lasts. The node still applies
+    /// its own communication-error behaviour to that Start. In Operational, RPDO writes update the
+    /// dictionary while the terminals retain their error-state outputs. Clearing the failure leaves
+    /// the NMT state unchanged.
     /// </para>
     /// </remarks>
     /// <exception cref="System.InvalidOperationException">No node has attached the device yet.</exception>

@@ -23,7 +23,7 @@ namespace CanKit.Pro.CANopen.Application;
 /// <para>
 /// The CiA 408 v2.2.0 record (§8.6.8, Table 56), for one: communication error and internal device
 /// error, both defaulting to <c>01h</c> — <c>CommunicationErrorDefault = 1</c>,
-/// <c>AdditionalDefaults = [1]</c>.
+/// an internal-device-error class at 02h.
 /// </para>
 /// </remarks>
 internal sealed class CanOpenErrorBehaviorLayout
@@ -32,7 +32,11 @@ internal sealed class CanOpenErrorBehaviorLayout
     /// <c>02h</c>. CiA 301 v4.2.0 §7.5.2.32 gives <c>00h</c>, which a profile may change.</summary>
     public byte CommunicationErrorDefault { get; init; }
 
-    /// <summary>The power-on values of sub-index 02h on, one per additional error class, each
-    /// <c>00h</c> to <c>02h</c>; at most 253 of them (sub-indices 02h to FEh). Empty for none.</summary>
-    public IReadOnlyList<byte> AdditionalDefaults { get; init; } = Array.Empty<byte>();
+    /// <summary>Classes at fixed sub-indices 02h to FEh, in order. Profiles sharing a sub-index
+    /// use the same case-sensitive class identifier and power-on value.</summary>
+    public IReadOnlyList<CanOpenErrorClass> AdditionalClasses { get; init; } = Array.Empty<CanOpenErrorClass>();
 }
+
+/// <summary>A profile-defined error class. The identifier names the meaning defined by its
+/// specification and is independent of the application instance and its display name.</summary>
+internal readonly record struct CanOpenErrorClass(string Identifier, byte DefaultValue);
