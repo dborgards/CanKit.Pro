@@ -7,7 +7,7 @@ namespace CanKit.Pro.CANopen.Application;
 /// peer to typed access to each. It holds what it was given: there is no global registry and no
 /// assembly scan, and it performs no bus access. A device whose profile it does not hold is not an
 /// error, it has no access.</summary>
-internal sealed class CanOpenProfileCatalog
+public sealed class CanOpenProfileCatalog
 {
     private readonly Dictionary<ushort, ICanOpenProfile> _byNumber = new();
 

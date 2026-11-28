@@ -56,7 +56,7 @@ if (!Array.isArray(config.branches) || config.branches.length === 0) {
 // tells them apart by the group's name in the subject. Run through the analyser
 // itself, with the configured rules, because the matching is not obvious: a later `release: false`
 // rule beats an earlier match, a glob negation lives in the subject, and a typo in either passes
-// every resolvability check above while releasing nine packages for a coverlet bump.
+// every resolvability check above while releasing all packages for a coverlet bump.
 const analyzerOptions = (config.plugins ?? [])
   .filter(Array.isArray)
   .find(([name]) => name === '@semantic-release/commit-analyzer')?.[1];

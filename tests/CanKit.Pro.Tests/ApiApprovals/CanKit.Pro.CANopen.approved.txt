@@ -1,3 +1,133 @@
+namespace CanKit.Pro.CANopen.Application
+{
+    public sealed class CanOpenApplicationRequirements
+    {
+        public CanOpenApplicationRequirements() { }
+        public bool CommunicationFailureMonitoring { get; init; }
+        public CanKit.Pro.CANopen.Application.CanOpenErrorBehaviorLayout? ErrorBehavior { get; init; }
+        public int PdoCount { get; init; }
+        public static CanKit.Pro.CANopen.Application.CanOpenApplicationRequirements None { get; }
+    }
+    public sealed class CanOpenErrorBehaviorLayout
+    {
+        public CanOpenErrorBehaviorLayout() { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenErrorClass> AdditionalClasses { get; init; }
+        public byte CommunicationErrorDefault { get; init; }
+    }
+    public readonly struct CanOpenErrorClass : System.IEquatable<CanKit.Pro.CANopen.Application.CanOpenErrorClass>
+    {
+        public CanOpenErrorClass(string Identifier, byte DefaultValue) { }
+        public byte DefaultValue { get; init; }
+        public string Identifier { get; init; }
+    }
+    public readonly struct CanOpenIndexRange : System.IEquatable<CanKit.Pro.CANopen.Application.CanOpenIndexRange>
+    {
+        public CanOpenIndexRange(ushort first, ushort last) { }
+        public ushort First { get; }
+        public ushort Last { get; }
+        public bool Contains(ushort index) { }
+        public bool Overlaps(CanKit.Pro.CANopen.Application.CanOpenIndexRange other) { }
+        public override string ToString() { }
+        public static CanKit.Pro.CANopen.Application.CanOpenIndexRange ForLogicalDevice(int logicalDevice) { }
+    }
+    public static class CanOpenLogicalDeviceAddressing
+    {
+        public const int MaxLogicalDevices = 8;
+        public static ushort Index(int logicalDevice, ushort indexInDevice0) { }
+        public static int PdoNumber(int logicalDevice, int pdoInDevice0) { }
+    }
+    public readonly struct CanOpenObjectAddress : System.IEquatable<CanKit.Pro.CANopen.Application.CanOpenObjectAddress>
+    {
+        public CanOpenObjectAddress(ushort Index, byte Subindex) { }
+        public ushort Index { get; init; }
+        public byte Subindex { get; init; }
+    }
+    public sealed class CanOpenProfileCatalog
+    {
+        public CanOpenProfileCatalog(params CanKit.Pro.CANopen.Application.ICanOpenProfile[] profiles) { }
+        public CanOpenProfileCatalog(System.Collections.Generic.IEnumerable<CanKit.Pro.CANopen.Application.ICanOpenProfile> profiles) { }
+        public System.Collections.Generic.IReadOnlyCollection<CanKit.Pro.CANopen.Application.ICanOpenProfile> Profiles { get; }
+        public CanKit.Pro.CANopen.Application.ICanOpenProfilePeer? CreatePeer(CanKit.Pro.CANopen.ICanOpenNode node, byte peerNodeId, CanKit.Pro.CANopen.CanOpenLogicalDevice logicalDevice) { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.ICanOpenProfilePeer?> CreatePeers(CanKit.Pro.CANopen.ICanOpenNode node, byte peerNodeId, CanKit.Pro.CANopen.CanOpenLogicalDeviceReadResult result) { }
+        public bool TryGetProfile(ushort profileNumber, out CanKit.Pro.CANopen.Application.ICanOpenProfile? profile) { }
+    }
+    public static class CanOpenProfileParameter
+    {
+        public static long Read(CanKit.Pro.CANopen.ObjectDictionary od, ushort index, byte subindex, CanKit.Pro.CANopen.OdDataType type, long fallback) { }
+    }
+    public static class CanOpenValueCodec
+    {
+        public static long Decode(CanKit.Pro.CANopen.OdDataType type, byte[] raw) { }
+        public static long DecodeBits(byte[] value, int bits, bool signed) { }
+        public static byte[] Encode(CanKit.Pro.CANopen.OdDataType type, long value) { }
+        public static bool IsInRange(CanKit.Pro.CANopen.OdDataType type, long value) { }
+        public static bool IsSigned(CanKit.Pro.CANopen.OdDataType type) { }
+    }
+    public readonly struct CanOpenWriteOrigins
+    {
+        public bool Contains(CanKit.Pro.CANopen.CanOpenWriteKind kind) { }
+    }
+    public readonly struct CanOpenWrittenEntry : System.IEquatable<CanKit.Pro.CANopen.Application.CanOpenWrittenEntry>
+    {
+        public CanOpenWrittenEntry(CanKit.Pro.CANopen.Application.CanOpenObjectAddress Address, CanKit.Pro.CANopen.Application.CanOpenWriteOrigins Origins) { }
+        public CanKit.Pro.CANopen.Application.CanOpenObjectAddress Address { get; init; }
+        public CanKit.Pro.CANopen.Application.CanOpenWriteOrigins Origins { get; init; }
+    }
+    public interface ICanOpenApplication
+    {
+        System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenIndexRange> ClaimedRanges { get; }
+        System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress> CommandEntries { get; }
+        string Name { get; }
+        System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress>? OperationalTransmissionEntries { get; }
+        CanKit.Pro.CANopen.Application.CanOpenApplicationRequirements Requirements { get; }
+        System.IDisposable? Attach(CanKit.Pro.CANopen.Application.ICanOpenApplicationHost host);
+        void OnCommandWritten(CanKit.Pro.CANopen.Application.CanOpenObjectAddress entry, byte[] value, CanKit.Pro.CANopen.CanOpenWriteSource source);
+        void OnCommunicationFailureChanged(bool active);
+        void OnEntriesWritten(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenWrittenEntry> entries);
+        void OnNmtStateChanged(CanKit.Pro.CANopen.Nmt.NmtState previous, CanKit.Pro.CANopen.Nmt.NmtState current);
+        void OnReset(CanKit.Pro.CANopen.Nmt.NmtCommand command);
+        void OnRpdoReceived(int pdoNumber);
+        CanKit.Pro.CANopen.OdWriteDecision ValidateWrite(ushort index, byte subindex, byte[] value, bool isOwnWrite);
+    }
+    public interface ICanOpenApplicationHost
+    {
+        bool CommunicationFailureActive { get; }
+        bool IsOnActor { get; }
+        System.TimeSpan Now { get; }
+        CanKit.Pro.CANopen.ObjectDictionary ObjectDictionary { get; }
+        CanKit.Pro.CANopen.Nmt.NmtState State { get; }
+        CanKit.Pro.Reliability.IDeadline Arm(System.TimeSpan delay, System.Action onExpired);
+        System.IDisposable ArmPeriodic(System.TimeSpan period, System.Action onTick);
+        void ClearError(ushort errorCode);
+        CanKit.Pro.CANopen.Nmt.NmtState? ErrorBehaviorTarget(byte subindex);
+        void Post(System.Action action);
+        void RaiseError(ushort errorCode, byte errorRegisterBits, System.ReadOnlySpan<byte> manufacturerSpecific = default);
+        void RequestNmtState(CanKit.Pro.CANopen.Nmt.NmtState target);
+        void RequestTransmission(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress> entries, int? answeringRpdo = default);
+        void RequestTransmissionOfTpdo(int pdoNumber);
+        void SendWarning(ushort errorCode, System.ReadOnlySpan<byte> manufacturerSpecific = default);
+        void SetDefaultRpdo(int pdoNumber, CanKit.Pro.CANopen.Pdo.PdoMapping mapping);
+        void SetDefaultTpdo(int pdoNumber, CanKit.Pro.CANopen.Pdo.PdoMapping mapping, bool enabled = true);
+        void SetDeviceType(int logicalDevice, CanKit.Pro.CANopen.CanOpenDeviceType deviceType);
+        void WriteOwn(ushort index, byte subindex, byte[] value);
+    }
+    public interface ICanOpenPeerClock
+    {
+        System.Threading.Tasks.Task DelayAsync(System.TimeSpan pause, System.Threading.CancellationToken cancellationToken);
+    }
+    public interface ICanOpenProfile
+    {
+        string Name { get; }
+        ushort ProfileNumber { get; }
+        CanKit.Pro.CANopen.Application.ICanOpenProfilePeer CreatePeer(CanKit.Pro.CANopen.ICanOpenNode node, byte peerNodeId, CanKit.Pro.CANopen.CanOpenLogicalDevice logicalDevice);
+    }
+    public interface ICanOpenProfilePeer
+    {
+        CanKit.Pro.CANopen.CanOpenLogicalDevice LogicalDevice { get; }
+        byte PeerNodeId { get; }
+        CanKit.Pro.CANopen.Application.ICanOpenProfile Profile { get; }
+    }
+}
 namespace CanKit.Pro.CANopen
 {
     public static class CanOpen
@@ -201,6 +331,9 @@ namespace CanKit.Pro.CANopen
                     int? srdoCount = default,
                     bool? enableChangeOfStateSrdo = default,
                     int? pdoCount = default) { }
+        public CanKit.Pro.CANopen.CanOpenNodeOptions WithApplication(CanKit.Pro.CANopen.Application.ICanOpenApplication application) { }
+        public CanKit.Pro.CANopen.CanOpenNodeOptions WithApplicationFactory(System.Func<CanKit.Pro.CANopen.Application.ICanOpenApplication> factory) { }
+        public CanKit.Pro.CANopen.CanOpenNodeOptions WithErrorBehavior(bool enabled) { }
         public CanKit.Pro.CANopen.CanOpenNodeOptions WithErrorHistoryCapacity(int capacity) { }
         public CanKit.Pro.CANopen.CanOpenNodeOptions WithLss(CanKit.Pro.CANopen.Lss.LssSlaveOptions? lss) { }
         public CanKit.Pro.CANopen.CanOpenNodeOptions WithSrdoConfigurationCheckInterval(System.TimeSpan? interval) { }
@@ -222,6 +355,20 @@ namespace CanKit.Pro.CANopen
     {
         public CanOpenTransportException(string message) { }
         public CanOpenTransportException(string message, System.Exception inner) { }
+    }
+    public enum CanOpenWriteKind
+    {
+        Dictionary = 0,
+        Sdo = 1,
+        Rpdo = 2,
+        Mpdo = 3,
+        Srdo = 4,
+    }
+    public readonly struct CanOpenWriteSource : System.IEquatable<CanKit.Pro.CANopen.CanOpenWriteSource>
+    {
+        public CanOpenWriteSource(CanKit.Pro.CANopen.CanOpenWriteKind Kind, int? AnsweringRpdo = default) { }
+        public int? AnsweringRpdo { get; init; }
+        public CanKit.Pro.CANopen.CanOpenWriteKind Kind { get; init; }
     }
     public sealed class DeviceDescriptionFinding
     {
@@ -424,6 +571,7 @@ namespace CanKit.Pro.CANopen
         public CanKit.Pro.CANopen.OdEntry AddU32(ushort index, byte subindex, uint value, CanKit.Pro.CANopen.OdAccess access = 3, bool pdoMappable = true) { }
         public CanKit.Pro.CANopen.OdEntry AddU8(ushort index, byte subindex, byte value, CanKit.Pro.CANopen.OdAccess access = 3, bool pdoMappable = true) { }
         public bool ContainsIndex(ushort index) { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress> GetAddresses() { }
         public byte[] ReadRaw(ushort index, byte subindex) { }
         public int ReadSigned(ushort index, byte subindex) { }
         public uint ReadUnsigned(ushort index, byte subindex) { }
@@ -473,6 +621,20 @@ namespace CanKit.Pro.CANopen
         public bool PdoMappable { get; }
         public int Size { get; }
         public byte[] GetRawValue() { }
+    }
+    public static class OdEntryLayout
+    {
+        public static int FixedSize(CanKit.Pro.CANopen.OdDataType type) { }
+    }
+    public readonly struct OdWriteDecision
+    {
+        public CanKit.Pro.CANopen.Sdo.SdoAbortCode? Abort { get; }
+        public byte[]? Replacement { get; }
+        public bool Store { get; }
+        public static CanKit.Pro.CANopen.OdWriteDecision Accept { get; }
+        public static CanKit.Pro.CANopen.OdWriteDecision Handled { get; }
+        public static CanKit.Pro.CANopen.OdWriteDecision AcceptAs(byte[] value) { }
+        public static CanKit.Pro.CANopen.OdWriteDecision Reject(CanKit.Pro.CANopen.Sdo.SdoAbortCode code) { }
     }
     public sealed class PeerSdoAccessException : System.InvalidOperationException
     {

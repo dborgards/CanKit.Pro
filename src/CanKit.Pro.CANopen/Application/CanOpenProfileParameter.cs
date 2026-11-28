@@ -2,7 +2,7 @@ namespace CanKit.Pro.CANopen.Application;
 
 /// <summary>How a device profile reads a parameter it acts on, for every profile alike: what the
 /// dictionary holds, or the profile's default where the dictionary has no such entry.</summary>
-internal static class CanOpenProfileParameter
+public static class CanOpenProfileParameter
 {
     /// <summary>
     /// The value of <paramref name="index"/>:<paramref name="subindex"/> as the device acts on it:
@@ -19,6 +19,6 @@ internal static class CanOpenProfileParameter
     /// <paramref name="type"/>: a profile checks the declared types against its catalogue before it
     /// reads.
     /// </remarks>
-    internal static long Read(ObjectDictionary od, ushort index, byte subindex, OdDataType type, long fallback)
+    public static long Read(ObjectDictionary od, ushort index, byte subindex, OdDataType type, long fallback)
         => od.TryReadRaw(index, subindex, out var raw) ? CanOpenValueCodec.Decode(type, raw) : fallback;
 }

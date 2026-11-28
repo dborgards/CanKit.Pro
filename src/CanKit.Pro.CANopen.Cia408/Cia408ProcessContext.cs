@@ -10,7 +10,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// only, and on the thread of the step, the node's actor loop; afterwards, and from another
 /// thread, every member throws <see cref="InvalidOperationException"/>.
 /// </summary>
-internal sealed class Cia408ProcessContext
+public sealed class Cia408ProcessContext
 {
     private readonly Cia408Device _device;
     private readonly ICanOpenApplicationHost _host;

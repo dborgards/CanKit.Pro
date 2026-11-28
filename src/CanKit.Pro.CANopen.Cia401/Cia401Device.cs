@@ -206,7 +206,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 /// </description></item>
 /// </list>
 /// </remarks>
-internal sealed partial class Cia401Device : ICanOpenApplication
+public sealed partial class Cia401Device : ICanOpenApplication
 {
     private readonly int _logicalDevice;
     private readonly CanOpenDeviceType _deviceType;

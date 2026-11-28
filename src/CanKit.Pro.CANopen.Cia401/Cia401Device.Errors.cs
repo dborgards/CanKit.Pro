@@ -4,7 +4,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 
 // The error state of the outputs, digital and analog (CiA 401-1 §5.2, §6.2.4, §8.3.3, §8.3.4,
 // §8.7.4, §8.7.5), and the device failure the application reports.
-internal sealed partial class Cia401Device
+public sealed partial class Cia401Device
 {
     /// <summary>The error class of <c>1029h</c>, error behavior (CiA 301 v4.2.0 §7.5.2.32), that CiA
     /// 401-1 §6.2.4 gives the values for a device failure in: sub-index 01h.</summary>

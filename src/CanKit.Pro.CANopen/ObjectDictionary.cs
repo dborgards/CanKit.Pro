@@ -530,6 +530,10 @@ public sealed class ObjectDictionary
         return entry;
     }
 
+    /// <summary>Returns a snapshot of the declared addresses in ascending index and sub-index order.</summary>
+    public IReadOnlyList<CanOpenObjectAddress> GetAddresses()
+        => Array.ConvertAll(SnapshotKeys(), key => new CanOpenObjectAddress((ushort)(key >> 8), (byte)key));
+
     /// <summary>The <c>(index &lt;&lt; 8 | subindex)</c> keys present right now, for callers that
     /// walk the dictionary (power-on snapshots and restores).</summary>
     internal uint[] SnapshotKeys()
@@ -572,7 +576,7 @@ public sealed class ObjectDictionary
 /// value in its place, reject it with an SDO abort code, or treat the write as a command that was
 /// carried out and leaves the stored value unchanged.
 /// </summary>
-internal readonly struct OdWriteDecision
+public readonly struct OdWriteDecision
 {
     private OdWriteDecision(bool store, SdoAbortCode? abort, byte[]? replacement = null)
     {

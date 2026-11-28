@@ -14,7 +14,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 /// shifted by <c>n·800h</c> for logical device <c>n</c>, CiA 301 v4.2.0 §7.4.1), sub-index and
 /// length in bits. A read-only view, so the caller cannot change a default; it compares by
 /// reference, as a list does, so compare its elements.</param>
-internal readonly record struct Cia401DefaultPdo(
+public readonly record struct Cia401DefaultPdo(
     int Number,
     bool IsTpdo,
     IReadOnlyList<(ushort Index, byte Subindex, byte Bits)> Entries);
@@ -33,7 +33,7 @@ internal readonly record struct Cia401DefaultPdo(
 /// object is created, but the object is not frozen against a caller who keeps a reference and sets
 /// them again before reading; every read computes from the values at that moment.</para>
 /// </remarks>
-internal sealed class Cia401Configuration
+public sealed class Cia401Configuration
 {
     /// <summary>The digital channels one sub-index of an 8-bit digital object carries, a group
     /// (CiA 401-1 §7.2.1.3). The one place the device and the configuration take it from.</summary>

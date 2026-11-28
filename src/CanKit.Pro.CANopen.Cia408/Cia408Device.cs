@@ -109,7 +109,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// §9.3.4 gives it, and the first supported device mode otherwise (<see cref="Attach"/>).</description></item>
 /// </list>
 /// </remarks>
-internal sealed partial class Cia408Device : ICanOpenApplication
+public sealed partial class Cia408Device : ICanOpenApplication
 {
     /// <summary>The error class of <c>1029h</c> for an internal device error (CiA 408 v2.2.0 §8.6.8,
     /// Table 56): sub-index 02h, which "shall be valid when the device is in error state".</summary>

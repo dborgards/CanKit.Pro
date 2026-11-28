@@ -1319,7 +1319,7 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   adapter callback (README § "Not built, and why").
 - **Addendum 2026-11-21:** CiA 302-2 v4.1.0 is now available as an identified standalone full text. The source and outstanding audit are recorded in the [DS302 follow-up](https://github.com/dborgards/CanKit.Pro/blob/main/docs/reviews/2026-11-21-ds302-boot-followup.md); this does not retroactively establish conformance of the original implementation based on public descriptions.
 
-### ADR-14 (decided, not implemented): Application seam in the core, device profiles as packages of their own
+### ADR-14 (implemented): Application seam in the core, device profiles as packages of their own
 - **Context:** Device profiles (CiA 401, CiA 408) sit above the communication profile and each
   describe one logical device; a CANopen device has one to eight of them (CiA 301 §4.1, §7.5.2.1).
   They are to be usable on both sides: the tool reads and controls a foreign device through typed
@@ -1344,20 +1344,7 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   same one a manufacturer-specific device application needs; no major release. − the seam is
   frozen from publication on (SemVer); − until then the profile packages are not packed and see
   the seam through `InternalsVisibleTo`; − more packages to maintain.
-- **Status:** Decided on 2026-11-17. The device type and the logical devices are public
-  (FR-CO-063); the seam, the profile descriptor and the catalogue exist as `internal` types in the
-  namespace `CanKit.Pro.CANopen.Application`. CiA 401 exists as an unpackaged project,
-  `CanKit.Pro.CANopen.Cia401`, against the internal seam: object catalogue, device side (first
-  slice) and tool side. The seam gained two calls while it was being built: default PDOs and posting
-  work to the node's loop. CiA 408 exists likewise, as the unpackaged project
-  `CanKit.Pro.CANopen.Cia408`: object catalogue, device side (first slice: device control, state
-  machine, faults, modes, the setpoint and actual value records of each control mode — those its
-  default PDOs map and those clause 9 makes mandatory with it at its width — a process model, a
-  device from an EDS/DCF) and tool side. For it the seam gained ordered delivery of every committed
-  write to a command entry (#557), the report of each received RPDO and the transmission of a TPDO
-  by number (#558), and an error behaviour record `1029h` laid out by the profile (#559). Publication
-  is next. The ADR stays "decided, not
-  implemented" until the seam is published.
+- **Status:** Implemented. The public contracts under `CanKit.Pro.CANopen.Application` attach device applications to nodes and map logical devices to typed peers. Both profile packages use the public core API. API approvals cover both target frameworks (FR-CO-078 through FR-CO-080).
 
 ---
 

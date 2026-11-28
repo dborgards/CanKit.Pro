@@ -20,7 +20,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// step (see <see cref="Cia408Device"/>).
 /// </para>
 /// </remarks>
-internal interface ICia408Process
+public interface ICia408Process
 {
     /// <summary>One step of the model. The context is valid during the call only.</summary>
     void Step(Cia408ProcessContext context);

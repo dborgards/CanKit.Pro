@@ -6,7 +6,7 @@ namespace CanKit.Pro.CANopen.Application;
 
 /// <summary>What an application asks of the node it is attached to, checked when the node opens.
 /// Asking for more than the node was opened with fails the open.</summary>
-internal sealed class CanOpenApplicationRequirements
+public sealed class CanOpenApplicationRequirements
 {
     /// <summary>Asks for nothing.</summary>
     public static CanOpenApplicationRequirements None { get; } = new();
@@ -60,7 +60,7 @@ internal sealed class CanOpenApplicationRequirements
 
 /// <summary>
 /// What a device profile gives the node: the object indices it owns, and the callbacks the node
-/// makes into it. Handed to the node in <see cref="CanOpenNodeOptions.ApplicationFactories"/> and attached
+/// makes into it. Handed to the node in <see cref="CanOpenNodeOptions.WithApplicationFactory"/> and attached
 /// when the node opens.
 /// </summary>
 /// <remarks>
@@ -79,7 +79,7 @@ internal sealed class CanOpenApplicationRequirements
 /// The node owns only the resource returned by a successful <see cref="Attach"/>.
 /// </para>
 /// </remarks>
-internal interface ICanOpenApplication
+public interface ICanOpenApplication
 {
     /// <summary>The name that error messages use for this application.</summary>
     string Name { get; }
@@ -224,7 +224,7 @@ internal interface ICanOpenApplication
     /// </para>
     /// <para>
     /// The writes wait in a queue of the node's, which holds at most
-    /// <see cref="CanOpenNode.CommandQueueCapacity"/> of them, for all applications together: the
+    /// 256 of them, for all applications together: the
     /// actor's mailbox is unbounded, and a master that writes a command
     /// entry faster than the actor loop comes round must not make the node hold an unbounded number
     /// of values for it. One application can exhaust the capacity for another. Delivery of the

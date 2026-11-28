@@ -8,7 +8,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 // The control word that drives the device state machine (CiA 408 v2.2.0 §7.7, Table 7; §9.3.2,
 // §9.3.6), its source (§9.3.9), and the status word that shows the state (§7.6, Table 4; §9.3.3,
 // §9.3.7).
-internal sealed partial class Cia408Device
+public sealed partial class Cia408Device
 {
     // The control word last fed to the machine, from either object or the local source: the
     // "previous" word of the next one. Kept across every state, NOT_READY and the fault states

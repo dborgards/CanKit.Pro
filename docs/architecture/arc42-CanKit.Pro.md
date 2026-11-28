@@ -1319,7 +1319,7 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   (README § „Not built, and why").
 - **Nachtrag 21.11.2026:** Der Volltext CiA 302-2 v4.1.0 liegt nun separat identifiziert vor. Normquelle und verbleibender Audit stehen im [DS302-Nachtrag](https://github.com/dborgards/CanKit.Pro/blob/main/docs/reviews/2026-11-21-ds302-boot-followup.md); die ursprüngliche Umsetzung nach öffentlichen Beschreibungen ist damit nicht rückwirkend als konform geprüft.
 
-### ADR-14 (entschieden, nicht umgesetzt): Anwendungsnaht im Kern, Geräteprofile als eigene Pakete
+### ADR-14 (umgesetzt): Anwendungsnaht im Kern, Geräteprofile als eigene Pakete
 - **Kontext:** Geräteprofile (CiA 401, CiA 408) liegen oberhalb des Kommunikationsprofils und
   beschreiben je ein logisches Gerät; ein CANopen-Gerät hat eins bis acht davon (CiA 301 §4.1,
   §7.5.2.1). Sie sollen auf beiden Seiten nutzbar sein: das Werkzeug liest und steuert ein fremdes
@@ -1344,20 +1344,7 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   Naht ist dieselbe, die eine herstellerspezifische Geräteanwendung braucht; kein Major-Release.
   − die Naht ist ab Veröffentlichung eingefroren (SemVer); − bis dahin sind die Profilpakete nicht
   paketiert und sehen die Naht über `InternalsVisibleTo`; − mehr Pakete zu pflegen.
-- **Status:** Entschieden am 17.11.2026. Der Gerätetyp und die logischen Geräte sind öffentlich
-  (FR-CO-063); die Naht, der Profilbeschreiber und der Katalog existieren als `internal`-Typen im
-  Namespace `CanKit.Pro.CANopen.Application`. CiA 401 gibt es als nicht paketiertes Projekt
-  `CanKit.Pro.CANopen.Cia401` gegen die interne Naht: Objektkatalog, Geräteseite (erste Scheibe) und
-  Tool-Seite. Beim Bauen ist die Naht um zwei Aufrufe gewachsen: Standard-PDOs und das Einreihen von
-  Arbeit in die Schleife des Knotens. CiA 408 gibt es ebenso, als nicht paketiertes Projekt
-  `CanKit.Pro.CANopen.Cia408`: Objektkatalog, Geräteseite (erste Scheibe: Gerätesteuerung,
-  Zustandsmaschine, Fehler, Betriebsarten, die Soll- und Istwert-Records jeder Regelungsart — die ihre
-  Standard-PDOs abbilden und die Abschnitt 9 bei ihrer Breite verbindlich macht —, ein
-  Prozessmodell, ein Gerät aus einer EDS/DCF) und Tool-Seite. Dafür ist die Naht gewachsen um die
-  geordnete Zustellung jedes übernommenen Schreibzugriffs auf einen Kommandoeintrag (#557), die
-  Meldung jedes empfangenen RPDO und das Senden eines TPDO nach Nummer (#558) sowie einen vom Profil
-  ausgelegten Fehlerverhaltens-Record `1029h` (#559). Als Nächstes steht die Veröffentlichung an. Der ADR
-  bleibt „entschieden, nicht umgesetzt", bis die Naht veröffentlicht ist.
+- **Status:** Umgesetzt. Die öffentliche Schnittstelle unter `CanKit.Pro.CANopen.Application` bindet Geräteanwendungen an einen Knoten und ordnet logischen Geräten typisierte Peers zu. Beide Profilpakete verwenden ausschließlich die öffentliche Schnittstelle. Ihre API und die des Kernpakets werden für beide Zielframeworks geprüft (FR-CO-078 bis FR-CO-080).
 
 ---
 

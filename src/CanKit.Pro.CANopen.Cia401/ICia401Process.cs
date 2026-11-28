@@ -18,7 +18,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 /// every NMT reset.
 /// </para>
 /// </remarks>
-internal interface ICia401Process
+public interface ICia401Process
 {
     /// <summary>The outputs of <paramref name="device"/> may have changed: read them
     /// (<see cref="Cia401Device.ReadDigitalOutputs"/>, <see cref="Cia401Device.ReadAnalogOutput"/>)

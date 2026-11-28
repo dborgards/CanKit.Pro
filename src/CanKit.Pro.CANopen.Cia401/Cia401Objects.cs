@@ -22,7 +22,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 /// neighbours, or is missing, the member says what was read and how
 /// (<see cref="DeviceType"/>).</para>
 /// </remarks>
-internal static class Cia401Objects
+public static class Cia401Objects
 {
     /// <summary>The highest sub-index, <c>FEh</c>, of the arrays of clause 8 that carry one group of
     /// eight digital channels or one analog channel per sub-index (CiA 401-1 §8.2.1: "a maximum of

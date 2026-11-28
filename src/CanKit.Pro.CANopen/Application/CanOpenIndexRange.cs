@@ -3,7 +3,7 @@ using System;
 namespace CanKit.Pro.CANopen.Application;
 
 /// <summary>An inclusive range of object indices, as an application claims one for the objects it owns.</summary>
-internal readonly record struct CanOpenIndexRange
+public readonly record struct CanOpenIndexRange
 {
     /// <summary>The range <paramref name="first"/> to <paramref name="last"/>, both included.</summary>
     /// <exception cref="ArgumentException"><paramref name="first"/> is above <paramref name="last"/>.</exception>

@@ -80,10 +80,7 @@ dotnet gitversion
 
 ## Which packages the release publishes
 
-Nine projects build; all nine ship. The split used to hold four of them back is expressed once,
-in the project files, so a project that becomes packable is always a one-line change: drop its
-`IsPackable` property, and add it to `PublicApiSurfaceTests.Tracked` so its surface is tracked
-from its first release.
+The shipping projects live under `src/`. Each has a tracked public API and is included in package, symbol and SBOM verification.
 
 | Package | Layer | Ships |
 | --- | --- | --- |
@@ -94,6 +91,8 @@ from its first release.
 | `CanKit.Pro.IsoTp` | L3 — ISO 15765-2 | yes |
 | `CanKit.Pro.J1939Tp` | L3 — SAE J1939-21 transport | yes |
 | `CanKit.Pro.CANopen` | L4 — CiA 301 | yes |
+| `CanKit.Pro.CANopen.Cia401` | L4 — Generic digital and analog I/O | yes |
+| `CanKit.Pro.CANopen.Cia408` | L4 — Proportional valves and hydrostatic transmissions | yes |
 | `CanKit.Pro.J1939` | L4 — J1939 node and address claim | yes |
 | `CanKit.Pro.Uds` | L4 — ISO 14229-1 | yes |
 
@@ -139,8 +138,8 @@ Each plugin runs in the order it appears in `.releaserc.json`, within each lifec
 analyze        →  nothing to release? stop here
 verifyRelease  →  re-check the release configuration for the version about to go out  (exec)
 prepare        →  CHANGELOG.md regenerated                     (@semantic-release/changelog)
-               →  verify the nine packages `verify` packed     (@semantic-release/exec, prepareCmd)
-               →  verify their nine SBOMs against the packages (same prepareCmd)
+               →  verify the packages `verify` packed     (@semantic-release/exec, prepareCmd)
+               →  verify their SBOMs against the packages (same prepareCmd)
                →  changelog committed and PUSHED to main       (@semantic-release/git)
    ↓
   TAG          →  vX.Y.Z created and pushed                    (semantic-release core)
@@ -158,7 +157,7 @@ aborts the run having changed nothing on the remote: no tag, no commit, nothing 
 
 What `prepare` does instead is re-check the artifact it was handed: `eng/verify-packages.py` runs
 against the downloaded `.nupkg` files with the version about to be tagged, and fails unless all
-nine are there, each carries a README, a license expression and a `.snupkg`, and every one of
+expected packages are there, each carries a README, a license expression and a `.snupkg`, and every one of
 them is stamped at exactly that version. It is the same script the CI pack job runs, so a package
 that would be rejected on a pull request is rejected here too — this time with a version to check
 against.
@@ -184,7 +183,7 @@ leaves behind:
 - **possibly some packages on nuget.org**, and no GitHub Release.
 
 That third point is the awkward one: `dotnet nuget push` walks the `.nupkg` files one at a time
-and is not atomic, so a failure part-way through can leave a subset of the nine packages
+and is not atomic, so a failure part-way through can leave a subset of the packages
 published at that version. Check which package IDs actually landed before choosing a recovery
 route.
 
@@ -199,13 +198,15 @@ the next unrelated documentation change.
 
 ## Package validation
 
-Every `dotnet pack` compares the public surface of each of the nine packages, per target
+Every `dotnet pack` compares the public surface of each existing package, per target
 framework, with the last release on nuget.org — `PackageValidationBaselineVersion` in
 `src/Directory.Build.props`, set by the release that published it, after the publish (above). The
 API approval tests
 show *that* the surface changed; this says whether the change is additive or breaking, and fails
 the pack on the pull request that introduces a break rather than after the release that shipped
 it (#257).
+
+A new profile package has no earlier release to compare with. It runs cross-target validation on its first pack and joins the common baseline after publication.
 
 A pack at version 0.0.0 — a plain `dotnet pack` on a developer machine, or CI's
 `0.0.0-unversioned.<run>` fallback for a ref GitVersion could not name — has the assembly-version

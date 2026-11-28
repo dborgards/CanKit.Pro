@@ -1,6 +1,6 @@
 # Supply chain: SBOMs and attestations
 
-Every release publishes, next to the nine NuGet packages, **one CycloneDX SBOM per package** and two
+Every release publishes, next to the NuGet packages, **one CycloneDX SBOM per package** and two
 signed attestations per package. This page says what is in them, what is deliberately not, and how to
 check them.
 

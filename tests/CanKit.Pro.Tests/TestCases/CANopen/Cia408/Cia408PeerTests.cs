@@ -915,6 +915,16 @@ public class Cia408PeerTests
     }
 
     [Fact]
+    public async Task The_Node_Peer_Clock_Rejects_A_Negative_Pause()
+    {
+        using var tool = new LoneTool();
+        var clock = (ICanOpenPeerClock)tool.Node;
+        var error = await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => clock.DelayAsync(TimeSpan.FromTicks(-1), CancellationToken.None));
+        error.ParamName.Should().Be("pause");
+    }
+
+    [Fact]
     public async Task Disposing_The_Node_Cancels_A_Pending_Peer_Pause()
     {
         using var rig = new Cia408ToolRig();

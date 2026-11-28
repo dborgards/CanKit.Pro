@@ -4,7 +4,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 
 /// <summary>Why a command sequence of <see cref="Cia408Peer"/> failed: what a caller needs to decide
 /// whether a retry makes sense.</summary>
-internal enum Cia408CommandFailure
+public enum Cia408CommandFailure
 {
     /// <summary>The device is in local control (status bit 4, <c>604Fh</c> = 1, CiA 408 v2.2.0 §9.3.9)
     /// and ignores a control word from the bus. Switch it to the bus first; a retry alone changes
@@ -32,7 +32,7 @@ internal enum Cia408CommandFailure
 /// <remarks>A sequence that failed after it wrote leaves the last control word it wrote in the
 /// device, and the device follows that word: it may keep moving after the call has failed. The
 /// sequence does not write a word back.</remarks>
-internal sealed class Cia408CommandException : InvalidOperationException
+public sealed class Cia408CommandException : InvalidOperationException
 {
     internal Cia408CommandException(Cia408CommandFailure reason, Cia408State state, string message)
         : base(message)

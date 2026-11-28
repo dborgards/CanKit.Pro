@@ -23,7 +23,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 /// <c>SdoAbortException</c> when the device aborts, and an <see cref="System.IO.InvalidDataException"/>
 /// when the device answers with a value of another length than the data type's.</para>
 /// </remarks>
-internal interface ICia401DigitalInputs
+public interface ICia401DigitalInputs
 {
     /// <summary>Sub-index <c>00h</c> of <c>6000h</c>: the number of groups of eight inputs.</summary>
     Task<int> ReadGroupCountAsync(CancellationToken cancellationToken = default);

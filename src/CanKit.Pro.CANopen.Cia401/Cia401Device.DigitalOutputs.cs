@@ -8,7 +8,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 
 // The digital output block, 8-bit access (CiA 401-1 §7.2.3, §8.3.1 to §8.3.5). Its error state is
 // in Cia401Device.Errors.cs.
-internal sealed partial class Cia401Device
+public sealed partial class Cia401Device
 {
     // Null when the configuration has no digital outputs; for a device built from a description,
     // null until Attach finds 6200h. Written before the host is published.

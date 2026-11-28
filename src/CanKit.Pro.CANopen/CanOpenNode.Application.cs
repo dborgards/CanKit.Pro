@@ -20,6 +20,7 @@ internal sealed partial class CanOpenNode : ICanOpenPeerClock
 {
     async Task ICanOpenPeerClock.DelayAsync(TimeSpan pause, CancellationToken cancellationToken)
     {
+        if (pause < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(pause));
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _readerCts.Token);
         var clock = _actor.TimeSource;
         long due = TickMath.DueAt(clock.GetTimestamp(), pause, clock.Frequency);

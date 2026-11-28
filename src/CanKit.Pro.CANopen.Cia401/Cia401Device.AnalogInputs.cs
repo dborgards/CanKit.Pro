@@ -5,7 +5,7 @@ using CanKit.Pro.CANopen.Application;
 namespace CanKit.Pro.CANopen.Cia401;
 
 // The analog input block, 16-bit access (CiA 401-1 §5.3, §6.2.8, §7.2.4, §8.4.2, §8.6.2 to §8.6.9).
-internal sealed partial class Cia401Device
+public sealed partial class Cia401Device
 {
     /// <summary>Error code <c>0080h</c>, "Warning: Analog inputs disabled" (CiA 401-1 §5.3, §5.4
     /// Table 1), of the class "error reset or no error" (CiA 301 v4.2.0 §7.2.7.1, Table 25). An

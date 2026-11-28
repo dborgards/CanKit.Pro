@@ -325,6 +325,15 @@ public partial class CanOpenApplicationSeamTests
     private static IEnumerable<CanOpenWriteKind> OriginsOf(CanOpenWrittenEntry entry)
         => Enum.GetValues(typeof(CanOpenWriteKind)).Cast<CanOpenWriteKind>().Where(entry.Origins.Contains);
 
+    [Theory]
+    [InlineData(32)]
+    [InlineData(-32)]
+    public void Unknown_Write_Kinds_Do_Not_Alias_A_Present_Origin(int kind)
+    {
+        var origins = default(CanOpenWriteOrigins).Including(CanOpenWriteKind.Dictionary);
+        origins.Contains((CanOpenWriteKind)kind).Should().BeFalse();
+    }
+
     [Fact]
     public async Task Coalesced_Entries_Keep_Every_Origin_Per_Address_And_Per_Batch()
     {

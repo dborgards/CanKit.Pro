@@ -9,7 +9,7 @@ namespace CanKit.Pro.CANopen.Cia401;
 /// carries outputs <c>8g − 7</c> to <c>8g</c> (CiA 401-1 v3.1.0 §7.2.1.3). Groups and exceptions are as for
 /// <see cref="ICia401DigitalInputs"/>.
 /// </summary>
-internal interface ICia401DigitalOutputs
+public interface ICia401DigitalOutputs
 {
     /// <summary>Sub-index <c>00h</c> of <c>6200h</c>: the number of groups of eight outputs.</summary>
     Task<int> ReadGroupCountAsync(CancellationToken cancellationToken = default);

@@ -52,7 +52,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// file says what was read; the members of <see cref="Cia408ObjectDefinition"/> name the cases
 /// that touch one of its fields.</para>
 /// </remarks>
-internal static partial class Cia408Objects
+public static partial class Cia408Objects
 {
     // ---- the catalogue ----------------------------------------------------------------------------
 

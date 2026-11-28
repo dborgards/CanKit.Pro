@@ -8,7 +8,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 
 // The coupling of the device state machine to NMT (CiA 408 v2.2.0 §7.8, Table 10, Figure 2; §7.6,
 // Table 6).
-internal sealed partial class Cia408Device
+public sealed partial class Cia408Device
 {
     // A fault asked for the 1029h:02 state while the node was in Initialisation, where the node takes
     // no request — a reset raised a fault the application still reports, or a fault was reported

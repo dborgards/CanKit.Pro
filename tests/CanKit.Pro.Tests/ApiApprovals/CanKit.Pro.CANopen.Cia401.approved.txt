@@ -1,0 +1,307 @@
+namespace CanKit.Pro.CANopen.Cia401
+{
+    [System.Flags]
+    public enum Cia401AnalogInterruptTrigger : byte
+    {
+        None = 0,
+        UpperLimit = 1,
+        LowerLimit = 2,
+        Delta = 4,
+        NegativeDelta = 8,
+        PositiveDelta = 16,
+    }
+    public sealed class Cia401Configuration
+    {
+        public const int MaxAnalogChannels = 254;
+        public const int MaxDigitalChannels = 2032;
+        public Cia401Configuration() { }
+        public int AnalogInputs { get; init; }
+        public int AnalogOutputs { get; init; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401DefaultPdo> DefaultPdos { get; }
+        public CanKit.Pro.CANopen.CanOpenDeviceType DeviceType { get; }
+        public int DigitalInputs { get; init; }
+        public int DigitalOutputs { get; init; }
+        public int LogicalDevice { get; init; }
+        public int RequiredPdoCount { get; }
+        public void Validate() { }
+    }
+    public readonly struct Cia401DefaultPdo : System.IEquatable<CanKit.Pro.CANopen.Cia401.Cia401DefaultPdo>
+    {
+        public Cia401DefaultPdo(int Number, bool IsTpdo, [System.Runtime.CompilerServices.TupleElementNames(new string[] {
+                "Index",
+                "Subindex",
+                "Bits"})] System.Collections.Generic.IReadOnlyList<System.ValueTuple<ushort, byte, byte>> Entries) { }
+        [System.Runtime.CompilerServices.TupleElementNames(new string[] {
+                "Index",
+                "Subindex",
+                "Bits"})]
+        public System.Collections.Generic.IReadOnlyList<System.ValueTuple<ushort, byte, byte>> Entries { get; init; }
+        public bool IsTpdo { get; init; }
+        public int Number { get; init; }
+    }
+    public sealed class Cia401Device : CanKit.Pro.CANopen.Application.ICanOpenApplication
+    {
+        public Cia401Device(CanKit.Pro.CANopen.Cia401.Cia401Configuration configuration, CanKit.Pro.CANopen.Cia401.ICia401Process? process = null) { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenIndexRange> ClaimedRanges { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress> CommandEntries { get; }
+        public string Name { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress> OperationalTransmissionEntries { get; }
+        public bool OutputsInErrorState { get; }
+        public CanKit.Pro.CANopen.Application.CanOpenApplicationRequirements Requirements { get; }
+        public event System.EventHandler<CanKit.Pro.CANopen.Cia401.Cia401OutputsChangedEventArgs>? OutputsChanged;
+        public System.IDisposable? Attach(CanKit.Pro.CANopen.Application.ICanOpenApplicationHost host) { }
+        public void OnCommandWritten(CanKit.Pro.CANopen.Application.CanOpenObjectAddress entry, byte[] value, CanKit.Pro.CANopen.CanOpenWriteSource source) { }
+        public void OnCommunicationFailureChanged(bool active) { }
+        public void OnEntriesWritten(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenWrittenEntry> entries) { }
+        public void OnNmtStateChanged(CanKit.Pro.CANopen.Nmt.NmtState previous, CanKit.Pro.CANopen.Nmt.NmtState current) { }
+        public void OnReset(CanKit.Pro.CANopen.Nmt.NmtCommand command) { }
+        public void OnRpdoReceived(int pdoNumber) { }
+        public short ReadAnalogInput(int channel) { }
+        public short ReadAnalogOutput(int channel) { }
+        public byte ReadDigitalInputs(int group) { }
+        public bool ReadDigitalOutput(int channel) { }
+        public byte ReadDigitalOutputs(int group) { }
+        public void ReportDeviceFailure(bool active) { }
+        public void SetAnalogInput(int channel, short value) { }
+        public void SetAnalogInputs(int firstChannel, System.ReadOnlySpan<short> values) { }
+        public void SetDigitalInput(int channel, bool level) { }
+        public void SetDigitalInputs(int group, byte levels) { }
+        public CanKit.Pro.CANopen.OdWriteDecision ValidateWrite(ushort index, byte subindex, byte[] value, bool isOwnWrite) { }
+        public static CanKit.Pro.CANopen.CanOpenNodeOptions AddTo(CanKit.Pro.CANopen.CanOpenNodeOptions options, CanKit.Pro.CANopen.Cia401.Cia401Device device) { }
+        public static CanKit.Pro.CANopen.Cia401.Cia401Device FromDescription(int logicalDevice = 0, CanKit.Pro.CANopen.Cia401.ICia401Process? process = null) { }
+    }
+    public enum Cia401FunctionBlock
+    {
+        DigitalInput = 0,
+        DigitalOutput = 1,
+        AnalogInput = 2,
+        AnalogOutput = 3,
+        General = 4,
+    }
+    public sealed class Cia401ObjectDefinition
+    {
+        public CanKit.Pro.CANopen.OdAccess Access { get; }
+        public int BitsPerElement { get; }
+        public CanKit.Pro.CANopen.Cia401.Cia401FunctionBlock Block { get; }
+        public string Clause { get; }
+        public CanKit.Pro.CANopen.OdDataType DataType { get; }
+        public long? DefaultValue { get; }
+        public string ElementNoun { get; }
+        public int FirstChannel { get; }
+        public ushort Index { get; }
+        public bool IsArray { get; }
+        public bool IsManufacturerSpecific { get; }
+        public byte MaxSubindex { get; }
+        public string Name { get; }
+        public CanKit.Pro.CANopen.Cia401.Cia401PdoMapping PdoMapping { get; }
+        public override string ToString() { }
+    }
+    public static class Cia401Objects
+    {
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> All { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputGlobalInterruptEnable { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptDeltaFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptDeltaUnsigned { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptLowerLimitFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptLowerLimitInteger { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptNegativeDeltaFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptNegativeDeltaUnsigned { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptPositiveDeltaFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptPositiveDeltaUnsigned { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptSource { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptTriggerSelection { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptUpperLimitFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputInterruptUpperLimitInteger { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputOffsetFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputOffsetInteger { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputPreScalingFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputPreScalingInteger { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogInputSiUnit { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogOutputErrorMode { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogOutputErrorValueFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogOutputErrorValueInteger { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogOutputOffsetFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogOutputOffsetInteger { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogOutputScalingFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogOutputScalingInteger { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition AnalogOutputSiUnit { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ChangePolarityDigitalOutput16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ChangePolarityDigitalOutput32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ChangePolarityDigitalOutput8 { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> ChangePolarityDigitalOutputBit { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition DeviceType { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition DigitalFilterEnable16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition DigitalFilterEnable32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition DigitalFilterEnable8 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition DigitalInterruptMaskAnyChange8 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition DigitalInterruptMaskHighToLow8 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition DigitalInterruptMaskLowToHigh8 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ErrorModeDigitalOutput16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ErrorModeDigitalOutput32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ErrorModeDigitalOutput8 { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> ErrorModeDigitalOutputBit { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ErrorValueDigitalOutput16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ErrorValueDigitalOutput32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ErrorValueDigitalOutput8 { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> ErrorValueDigitalOutputBit { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> FilterConstantDigitalInputBit { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition FilterMaskDigitalOutput16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition FilterMaskDigitalOutput32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition FilterMaskDigitalOutput8 { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> FilterMaskDigitalOutputBit { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition GlobalInterruptEnableDigital8 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition InterruptMaskDigitalInputAnyChange16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition InterruptMaskDigitalInputAnyChange32 { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> InterruptMaskDigitalInputBitAnyChange { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> InterruptMaskDigitalInputBitHighToLow { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> InterruptMaskDigitalInputBitLowToHigh { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition InterruptMaskDigitalInputHighToLow16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition InterruptMaskDigitalInputHighToLow32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition InterruptMaskDigitalInputLowToHigh16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition InterruptMaskDigitalInputLowToHigh32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition PolarityDigitalInput16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition PolarityDigitalInput32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition PolarityDigitalInput8 { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> PolarityDigitalInputBit { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ReadAnalogInput16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ReadAnalogInput32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ReadAnalogInput8 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ReadAnalogInputFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ReadDigitalInput16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ReadDigitalInput32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ReadDigitalInput8 { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> ReadDigitalInputBit { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition ReadManufacturerSpecificAnalogInput { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition WriteAnalogOutput16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition WriteAnalogOutput32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition WriteAnalogOutput8 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition WriteAnalogOutputFloat { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition WriteDigitalOutput16 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition WriteDigitalOutput32 { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition WriteDigitalOutput8 { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition> WriteDigitalOutputBit { get; }
+        public static CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition WriteManufacturerSpecificAnalogOutput { get; }
+        public static string Describe(ushort indexInDevice0, byte subindex) { }
+        public static bool TryGet(ushort indexInDevice0, out CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition definition) { }
+    }
+    public readonly struct Cia401Observation : System.IEquatable<CanKit.Pro.CANopen.Cia401.Cia401Observation>
+    {
+        public Cia401Observation(CanKit.Pro.CANopen.ForeignPdoObserveResult Result, System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401PdoValue> Values) { }
+        public CanKit.Pro.CANopen.ForeignPdoObserveResult Result { get; init; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia401.Cia401PdoValue> Values { get; init; }
+    }
+    public sealed class Cia401OutputsChangedEventArgs : System.EventArgs
+    {
+        public System.Collections.Generic.IReadOnlyList<short> AnalogLevels { get; }
+        public CanKit.Pro.CANopen.Cia401.Cia401FunctionBlock Block { get; }
+        public int Channel { get; }
+        public int Group { get; }
+        public System.Collections.Generic.IReadOnlyList<byte> Levels { get; }
+    }
+    public enum Cia401PdoMapping
+    {
+        No = 0,
+        Optional = 1,
+        Default = 2,
+        Tpdo = 3,
+        Rpdo = 4,
+    }
+    public readonly struct Cia401PdoValue : System.IEquatable<CanKit.Pro.CANopen.Cia401.Cia401PdoValue>
+    {
+        public Cia401PdoValue(ushort Index, byte Subindex, CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition? Definition, string Description, long Value) { }
+        public CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition? Definition { get; init; }
+        public string Description { get; init; }
+        public ushort Index { get; init; }
+        public byte Subindex { get; init; }
+        public long Value { get; init; }
+    }
+    public sealed class Cia401Peer : CanKit.Pro.CANopen.Application.ICanOpenProfilePeer
+    {
+        public CanKit.Pro.CANopen.Cia401.ICia401AnalogInputs? AnalogInputs { get; }
+        public CanKit.Pro.CANopen.Cia401.ICia401AnalogOutputs? AnalogOutputs { get; }
+        public CanKit.Pro.CANopen.Cia401.ICia401DigitalInputs? DigitalInputs { get; }
+        public CanKit.Pro.CANopen.Cia401.ICia401DigitalOutputs? DigitalOutputs { get; }
+        public CanKit.Pro.CANopen.CanOpenLogicalDevice LogicalDevice { get; }
+        public byte PeerNodeId { get; }
+        public CanKit.Pro.CANopen.Application.ICanOpenProfile Profile { get; }
+        public CanKit.Pro.CANopen.Cia401.Cia401PdoValue[] Interpret(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.ForeignPdoSignal> signals) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia401.Cia401Observation> ObserveAsync(uint cobId, System.ReadOnlyMemory<byte> payload, CanKit.Pro.CANopen.CanOpenDeviceDescription peerDescription, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<byte[]> ReadAsync(CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition definition, byte subindex, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteAsync(CanKit.Pro.CANopen.Cia401.Cia401ObjectDefinition definition, byte subindex, byte[] value, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class Cia401Profile : CanKit.Pro.CANopen.Application.ICanOpenProfile
+    {
+        public Cia401Profile() { }
+        public string Name { get; }
+        public ushort ProfileNumber { get; }
+        public CanKit.Pro.CANopen.Cia401.Cia401Peer CreatePeer(CanKit.Pro.CANopen.ICanOpenNode node, byte peerNodeId, CanKit.Pro.CANopen.CanOpenLogicalDevice logicalDevice) { }
+    }
+    public interface ICia401AnalogInputs
+    {
+        System.Threading.Tasks.Task<short> ReadAsync(int channel, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<int> ReadChannelCountAsync(System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<bool> ReadGlobalInterruptEnableAsync(System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<uint> ReadInterruptDeltaAsync(int channel, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<int> ReadInterruptLowerLimitAsync(int channel, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<uint> ReadInterruptNegativeDeltaAsync(int channel, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<uint> ReadInterruptPositiveDeltaAsync(int channel, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<uint> ReadInterruptSourceAsync(int bank, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia401.Cia401AnalogInterruptTrigger> ReadInterruptTriggerAsync(int channel, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<int> ReadInterruptUpperLimitAsync(int channel, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteGlobalInterruptEnableAsync(bool enabled, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteInterruptDeltaAsync(int channel, uint delta, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteInterruptLowerLimitAsync(int channel, int limit, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteInterruptLowerLimitLeftAdjustedAsync(int channel, short threshold, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteInterruptNegativeDeltaAsync(int channel, uint delta, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteInterruptPositiveDeltaAsync(int channel, uint delta, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteInterruptTriggerAsync(int channel, CanKit.Pro.CANopen.Cia401.Cia401AnalogInterruptTrigger trigger, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteInterruptUpperLimitAsync(int channel, int limit, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteInterruptUpperLimitLeftAdjustedAsync(int channel, short threshold, System.Threading.CancellationToken cancellationToken = default);
+    }
+    public interface ICia401AnalogOutputs
+    {
+        System.Threading.Tasks.Task<short> ReadAsync(int channel, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<int> ReadChannelCountAsync(System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<bool> ReadErrorModeAsync(int channel, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<int> ReadErrorValueAsync(int channel, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteAsync(int channel, short value, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteErrorModeAsync(int channel, bool useErrorValue, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteErrorValueAsync(int channel, int value, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteErrorValueLeftAdjustedAsync(int channel, short value, System.Threading.CancellationToken cancellationToken = default);
+    }
+    public interface ICia401DigitalInputs
+    {
+        System.Threading.Tasks.Task<byte> ReadAsync(int group, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<byte> ReadFilterEnableAsync(int group, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<bool> ReadGlobalInterruptEnableAsync(System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<int> ReadGroupCountAsync(System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<byte> ReadInterruptMaskAnyChangeAsync(int group, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<byte> ReadInterruptMaskHighToLowAsync(int group, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<byte> ReadInterruptMaskLowToHighAsync(int group, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<byte> ReadPolarityAsync(int group, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteFilterEnableAsync(int group, byte mask, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteGlobalInterruptEnableAsync(bool enabled, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteInterruptMaskAnyChangeAsync(int group, byte mask, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteInterruptMaskHighToLowAsync(int group, byte mask, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteInterruptMaskLowToHighAsync(int group, byte mask, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WritePolarityAsync(int group, byte mask, System.Threading.CancellationToken cancellationToken = default);
+    }
+    public interface ICia401DigitalOutputs
+    {
+        System.Threading.Tasks.Task<byte> ReadAsync(int group, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<byte> ReadErrorModeAsync(int group, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<byte> ReadErrorValueAsync(int group, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<byte> ReadFilterMaskAsync(int group, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<int> ReadGroupCountAsync(System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<byte> ReadPolarityAsync(int group, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteAsync(int group, byte levels, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteErrorModeAsync(int group, byte mask, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteErrorValueAsync(int group, byte levels, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WriteFilterMaskAsync(int group, byte mask, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task WritePolarityAsync(int group, byte mask, System.Threading.CancellationToken cancellationToken = default);
+    }
+    public interface ICia401Process
+    {
+        void OnOutputsChanged(CanKit.Pro.CANopen.Cia401.Cia401Device device);
+    }
+}

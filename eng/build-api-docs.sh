@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Generates docs/api/ — the website's API reference — from the XML documentation comments of the
-# nine shipping packages, using DefaultDocumentation (.config/dotnet-tools.json). Run it before
+# shipping packages, using DefaultDocumentation (.config/dotnet-tools.json). Run it before
 # mkdocs; .github/workflows/docs.yml does exactly that.
 #
 #   eng/build-api-docs.sh              # build the solution, then generate
@@ -32,6 +32,8 @@ packages=(
   CanKit.Pro.J1939Tp
   CanKit.Pro.Uds
   CanKit.Pro.CANopen
+  CanKit.Pro.CANopen.Cia401
+  CanKit.Pro.CANopen.Cia408
   CanKit.Pro.J1939
 )
 

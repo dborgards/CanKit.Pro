@@ -9,7 +9,7 @@ namespace CanKit.Pro.CANopen.Application;
 /// <summary>What the node gives an attached application: its dictionary, its clock and state, and the
 /// ways to ask it to transmit, report an error or change state. The node implements it, one host
 /// per application. The thread each member may be called on is given on the member.</summary>
-internal interface ICanOpenApplicationHost
+public interface ICanOpenApplicationHost
 {
     /// <summary>The node's object dictionary. Any thread.</summary>
     ObjectDictionary ObjectDictionary { get; }

@@ -31,7 +31,7 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// (<c>1010b</c>, <c>1100b</c> to <c>1110b</c>) has no reading in either passage and is
 /// <see cref="InvalidDataException"/>.</para>
 /// </remarks>
-internal readonly record struct Cia408Status(uint Word, Cia408State State)
+public readonly record struct Cia408Status(uint Word, Cia408State State)
 {
     /// <summary>Bit 4, L: local operation active, the control word comes from the device's local
     /// source and a written one is ignored (<c>604Fh</c> = 1, §9.3.9).</summary>
@@ -57,7 +57,7 @@ internal readonly record struct Cia408Status(uint Word, Cia408State State)
 /// <c>2000h:01h</c>, for an entry without a definition.</param>
 /// <param name="Value">The mapped bits as an integer: sign-extended where the entry is of a signed
 /// type (the value of a signed object, the prefix of a value record), zero-extended otherwise.</param>
-internal readonly record struct Cia408PdoValue(
+public readonly record struct Cia408PdoValue(
     ushort Index,
     byte Subindex,
     Cia408ObjectDefinition? Definition,
@@ -69,7 +69,7 @@ internal readonly record struct Cia408PdoValue(
 /// <see cref="Result"/> says why.</summary>
 /// <param name="Result">The result of <see cref="ICanOpenNode.ObserveForeignPdoAsync"/>.</param>
 /// <param name="Values">The decoded entries in mapping order (<see cref="Cia408Peer.Interpret"/>).</param>
-internal readonly record struct Cia408Observation(ForeignPdoObserveResult Result, IReadOnlyList<Cia408PdoValue> Values);
+public readonly record struct Cia408Observation(ForeignPdoObserveResult Result, IReadOnlyList<Cia408PdoValue> Values);
 
 /// <summary>
 /// The tool side of CiA 408 v2.2.0: typed access to one logical device of a foreign CiA 408 device —
@@ -118,7 +118,7 @@ internal readonly record struct Cia408Observation(ForeignPdoObserveResult Result
 /// and caches no value. It can be used from any thread; the node's SDO client allows one transfer per
 /// server at a time and refuses a second with <see cref="InvalidOperationException"/>.</para>
 /// </remarks>
-internal sealed class Cia408Peer : ICanOpenProfilePeer
+public sealed class Cia408Peer : ICanOpenProfilePeer
 {
     // The states that have an encoding of their own (Table 4), in the order a status is matched;
     // NOT_READY shares 0000b with FAULT_INIT, and FAULT_REACTION is every other pattern with R = 0

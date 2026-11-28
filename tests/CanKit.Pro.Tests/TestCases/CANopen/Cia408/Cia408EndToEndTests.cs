@@ -16,6 +16,7 @@ using Xunit;
 
 namespace CanKit.Pro.Tests.TestCases.CANopen.Cia408;
 
+// FR-CO-080, ADR-14.
 /// <summary>
 /// The one test per profile that the scope record asks for (<c>docs/reviews/2026-11-17-canopen-device-profiles-scope.md</c>,
 /// step 4): a <see cref="Cia408Device"/> at one node and a <see cref="Cia408Peer"/> at another, both

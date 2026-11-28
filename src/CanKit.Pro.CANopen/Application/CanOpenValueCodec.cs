@@ -10,14 +10,14 @@ namespace CanKit.Pro.CANopen.Application;
 /// v4.2.0 §7.1.4.5 for the unsigned and §7.1.4.6 for the signed integers, and §7.1.1: "little endian
 /// style", the least significant byte first).
 /// </summary>
-internal static class CanOpenValueCodec
+public static class CanOpenValueCodec
 {
     private const int BitsPerByte = 8;
     private const int MaxBits = 64;
 
     /// <summary>Whether <paramref name="type"/> is one of the signed integer types, whose value is two's
     /// complement (CiA 301 v4.2.0 §7.1.4.6).</summary>
-    internal static bool IsSigned(OdDataType type) => type switch
+    public static bool IsSigned(OdDataType type) => type switch
     {
         OdDataType.Integer8 or OdDataType.Integer16 or OdDataType.Integer24 or OdDataType.Integer32
             or OdDataType.Integer40 or OdDataType.Integer48 or OdDataType.Integer56 or OdDataType.Integer64 => true,
@@ -31,7 +31,7 @@ internal static class CanOpenValueCodec
     /// (a string or <see cref="OdDataType.Domain"/>).</exception>
     /// <exception cref="NotSupportedException"><paramref name="type"/> is REAL32 or REAL64: a real is
     /// not an integer, and its bit pattern is not what a caller of a typed value means.</exception>
-    internal static byte[] Encode(OdDataType type, long value)
+    public static byte[] Encode(OdDataType type, long value)
     {
         var bytes = new byte[IntegerWidth(type)];
         for (int i = 0; i < bytes.Length; i++) bytes[i] = unchecked((byte)(value >> (BitsPerByte * i)));
@@ -44,7 +44,7 @@ internal static class CanOpenValueCodec
     /// <see cref="long.MaxValue"/> cannot be given as a <see cref="long"/>).</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> has no fixed width.</exception>
     /// <exception cref="NotSupportedException"><paramref name="type"/> is REAL32 or REAL64.</exception>
-    internal static bool IsInRange(OdDataType type, long value)
+    public static bool IsInRange(OdDataType type, long value)
     {
         int bits = IntegerWidth(type) * BitsPerByte;
         if (IsSigned(type))
@@ -59,7 +59,7 @@ internal static class CanOpenValueCodec
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> has no fixed width.</exception>
     /// <exception cref="NotSupportedException"><paramref name="type"/> is REAL32 or REAL64, as for
     /// <see cref="Encode"/>.</exception>
-    internal static long Decode(OdDataType type, byte[] raw)
+    public static long Decode(OdDataType type, byte[] raw)
     {
         int width = IntegerWidth(type);
         if (raw.Length != width)
@@ -79,7 +79,7 @@ internal static class CanOpenValueCodec
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="bits"/> is outside 1 to 64.</exception>
     /// <exception cref="InvalidDataException"><paramref name="value"/> has fewer bytes than
     /// <paramref name="bits"/> need.</exception>
-    internal static long DecodeBits(byte[] value, int bits, bool signed)
+    public static long DecodeBits(byte[] value, int bits, bool signed)
     {
         if (bits is < 1 or > MaxBits)
             throw new ArgumentOutOfRangeException(nameof(bits), bits, "A mapped entry has 1 to 64 bits.");
