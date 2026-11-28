@@ -9,5 +9,6 @@ namespace CanKit.Pro.CANopen.Application;
 public interface ICanOpenPeerClock
 {
     /// <summary>Waits for a nonnegative duration on the node clock. A zero pause is already due.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The pause is negative.</exception>
     Task DelayAsync(TimeSpan pause, CancellationToken cancellationToken);
 }

@@ -11,7 +11,8 @@ public readonly struct CanOpenWriteOrigins
     private CanOpenWriteOrigins(int bits) => _bits = bits;
 
     /// <summary>Whether the batch includes a write by the given service.</summary>
-    public bool Contains(CanOpenWriteKind kind) => (_bits & (1 << (int)kind)) != 0;
+    public bool Contains(CanOpenWriteKind kind)
+        => (uint)kind < sizeof(int) * 8 && (_bits & (1 << (int)kind)) != 0;
 
     internal CanOpenWriteOrigins Including(CanOpenWriteKind kind) => new(_bits | (1 << (int)kind));
 }
