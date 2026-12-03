@@ -145,9 +145,10 @@ prepare        →  CHANGELOG.md regenerated                     (@semantic-rele
   TAG          →  vX.Y.Z created and pushed                    (semantic-release core)
    ↓
 publish        →  dotnet nuget push … --skip-duplicate         (@semantic-release/exec, publishCmd)
-               →  package-validation baseline set to X.Y.Z,
-                  committed and pushed [skip ci]               (same publishCmd, chained behind the push)
                →  GitHub Release with the .nupkg and SBOMs attached  (@semantic-release/github)
+   ↓
+baseline job   →  wait for every released package to be listed and downloadable on nuget.org
+               →  package-validation baseline set to X.Y.Z, committed and pushed [skip ci]
 ```
 
 Two boundaries matter here.
@@ -162,18 +163,21 @@ them is stamped at exactly that version. It is the same script the CI pack job r
 that would be rejected on a pull request is rejected here too — this time with a version to check
 against.
 
-**The package-validation baseline moves the moment the packages are on nuget.org.** Chained
-behind `dotnet nuget push` in the same `publishCmd`, `eng/set-package-validation-baseline.py`
-writes the version into `PackageValidationBaselineVersion` in `src/Directory.Build.props`,
-commits it as `chore(release): point package validation at X.Y.Z [skip ci]` and pushes, with the
-same token the changelog commit used. From the next pull request on, every pack is compared with
-the release that just went out (see § *Package validation* below). The place is deliberate: not
-with the changelog commit, because a publish that fails would then point every later pack at a
-version nuget.org never got; and not in semantic-release's `success` step, because that runs only
-once every publish plugin is through, so a GitHub Release failing after the push would have left
-the baseline behind. Directly behind the push, it moves exactly when the packages exist. If the
-commit or its push fails, `publishCmd` fails with the packages already out: that is the case
-Option A below finishes by hand, and the baseline is part of what it finishes.
+**The package-validation baseline moves only after all released packages are restorable.**
+The separate `advance package validation baseline` job waits up to five minutes for every
+`.nupkg` in the release batch to be listed and downloadable from nuget.org. A successful
+`dotnet nuget push` alone does not establish that (#642). After the check passes,
+`eng/set-package-validation-baseline.py` updates `PackageValidationBaselineVersion` in
+`src/Directory.Build.props` and pushes a `chore(release): point package validation at X.Y.Z
+[skip ci]` commit using the release token. It checks the current `main` value, so rerunning an
+older release job cannot move the baseline backwards. The push is not forced; if `main`
+changes between checkout and push, rerun the job from a fresh checkout.
+
+If this non-blocking job times out or fails, inspect its logs and rerun **only that job**
+from the original Release run while its artifacts are retained. The GitHub Release and
+attestations do not depend on it. Keeping the last known baseline also lets Docs and other
+consumers of `main` restore while the new packages are still being indexed. If the GitHub
+Release itself fails after the NuGet push, this job does not run; use Option A below.
 
 **The tag is created after `prepare` and before `publish`.** So a failed `dotnet nuget push`
 leaves behind:
@@ -248,7 +252,8 @@ the GitHub Release for the tag by hand and attach the `.nupkg` files, and move t
 baseline to the version that is now published, which the failed run did not get to:
 
 ```bash
-python3 eng/set-package-validation-baseline.py X.Y.Z   # edits src/Directory.Build.props
+python3 eng/wait-for-nuget-packages.py X.Y.Z artifacts/nuget && \
+  python3 eng/set-package-validation-baseline.py X.Y.Z   # edits src/Directory.Build.props
 # commit as "chore(release): point package validation at X.Y.Z [skip ci]" and get it onto main
 ```
 
