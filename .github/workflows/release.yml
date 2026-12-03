@@ -20,8 +20,8 @@ concurrency:
   cancel-in-progress: false
 
 # Every write this workflow performs goes through RELEASE_TOKEN, not the default GITHUB_TOKEN:
-# the tag, the CHANGELOG commit and the GitHub Release are all created by semantic-release, which
-# is handed the PAT in the release step's `env`. So the default token needs read access only.
+# semantic-release writes the tag, changelog and GitHub Release; the baseline job writes its own
+# commit after checking NuGet.org. Both use the PAT, so the default token needs read access only.
 #
 # `issues`/`pull-requests: write` were doubly unnecessary -- .releaserc.json sets
 # `successComment: false` and `failComment: false`, so semantic-release does not comment at all.
@@ -300,6 +300,54 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           NUGET_API_KEY: ${{ steps.nuget_login.outputs.NUGET_API_KEY }}
+
+  # This is deliberately separate from publish: a slow NuGet index must not prevent the GitHub
+  # Release or the Docs workflow. Keep the old restorable baseline on failure and rerun this job
+  # alone once NuGet recovers. No NuGet publish credentials or OIDC permission are needed.
+  baseline:
+    name: advance package validation baseline
+    needs: [verify, release]
+    if: ${{ !inputs.dry_run && needs.verify.outputs.version != '' && needs.release.result == 'success' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - name: Checkout the release workflow's revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nuget-packages
+          path: artifacts/nuget
+
+      - name: Wait for packages on NuGet.org
+        run: python3 eng/wait-for-nuget-packages.py "$VERSION" artifacts/nuget
+
+      - name: Checkout current main for the baseline commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: baseline-main
+          persist-credentials: false
+
+      - name: Advance the baseline
+        # Run the updater from the triggering revision, not executable code that may have
+        # changed on main while this job waited. The commit targets the separately checked out main.
+        run: python3 eng/set-package-validation-baseline.py "$VERSION" --commit-and-push main --worktree baseline-main
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+
+      - name: Summarize deferred baseline update
+        if: failure()
+        run: |
+          echo "::warning title=Package validation baseline deferred::Check this job's logs and rerun only this job. Do not republish the release."
+          echo "Package validation baseline update did not complete for $VERSION. After resolving the reported error, rerun only this job." >> "$GITHUB_STEP_SUMMARY"
 
   # Signed statements about what was released, made after the release and in a job of their own.
   #
