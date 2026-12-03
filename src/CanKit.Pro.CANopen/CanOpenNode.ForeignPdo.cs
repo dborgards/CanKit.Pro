@@ -431,14 +431,15 @@ internal sealed partial class CanOpenNode
     /// An upload that did not yield a value: the server aborted or the transport failed, the
     /// peer-SDO gate refused the pair (<see cref="PeerSdoAccessException"/>), or the client
     /// already has a transfer with that server (<see cref="InvalidOperationException"/>).
-    /// Cancellation is not one of these — it propagates.
+    /// Cancellation and a disposed node are not among these — they propagate.
     /// </summary>
     private static bool IsPeerUnavailableForPdoSnapshot(Exception ex)
         => ex is CanOpenTransportException
            || ex is SdoAbortException { Origin: SdoAbortOrigin.Local, AbortCode: (uint)SdoAbortCode.SdoProtocolTimedOut };
 
     private static bool IsLiveReadUnavailable(Exception ex)
-        => ex is SdoAbortException or CanOpenTransportException or InvalidOperationException;
+        => ex is SdoAbortException or CanOpenTransportException
+           || ex is InvalidOperationException and not ObjectDisposedException;
 
     private static bool TryDescribedMapping(CanOpenDeviceDescription description, DescribedPdo pdo, byte peerNodeId,
         out PdoMappingEntry[] entries, out string reason)

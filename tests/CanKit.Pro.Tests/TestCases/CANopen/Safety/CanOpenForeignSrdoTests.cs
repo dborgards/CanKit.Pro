@@ -379,6 +379,35 @@ public class CanOpenForeignSrdoTests : IClassFixture<VirtualAdapterFixture>
         sink.Signals[1].Value.Should().Equal(0x5A);
     }
 
+    /// <summary>A node disposed while it waits for the peer is no failed live read: the
+    /// observation ends with the node's exception, and the file does not stand in for it. The
+    /// clock never moves, so the request stays pending until the node is disposed.</summary>
+    [Fact]
+    public async Task Disposing_The_Node_Mid_Observation_Throws_And_Does_Not_Fall_Back_To_The_File()
+    {
+        var session = VirtualAdapterFixture.NewSession("co-foreign-srdo");
+        using var busA = Open(session, 1);
+        using var observer = Open(session, 2);
+        var requested = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        observer.FrameObserved += (_, e) =>
+        {
+            var f = e.CanFrame;
+            if (!f.IsExtendedFrame && !f.IsRemoteFrame && (uint)f.ID == CanOpenCobId.SdoRx(Device)) requested.TrySetResult(true);
+        };
+        using var master = OpenOnVirtualClock(busA, Master, new CanOpenNodeOptions());
+        master.BindPeerDeviceDescription(Device, PeerFile());
+        var sink = new ListSink();
+
+        var pending = master.Safety().ObserveForeignSrdoAsync(Device, 0x109,
+            new byte[] { 0x34, 0x12, 0x5A }, new byte[] { 0xCB, 0xED, 0xA5 }, PeerFile(), sink);
+        await requested.Task.WithTimeoutAsync(ShortTimeout);
+        master.Dispose();
+
+        Func<Task> wait = () => pending.WithTimeoutAsync(ShortTimeout);
+        await wait.Should().ThrowAsync<ObjectDisposedException>();
+        sink.Signals.Should().BeEmpty("the file's mapping must not stand in for a node that is gone");
+    }
+
     /// <summary>A deleted record keeps its COB-IDs, and another SRDO may take them over: the
     /// device refuses only the ids of an existing SRDO (§8.4.2.2). The pair belongs to the SRDO
     /// that exists, so a record whose live direction is 0 does not match.</summary>

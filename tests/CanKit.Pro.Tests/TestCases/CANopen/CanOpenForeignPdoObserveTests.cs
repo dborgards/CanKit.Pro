@@ -918,6 +918,31 @@ PDOMapping=0
         // read, and it is invoked here because no upload throws it.
         LiveReadUnavailable(new CanOpenTransportException("tx failed")).Should().BeTrue();
         LiveReadUnavailable(new OperationCanceledException()).Should().BeFalse();
+        LiveReadUnavailable(new ObjectDisposedException(nameof(CanOpenNode))).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Disposing_the_node_mid_observation_throws_and_does_not_fall_back_to_the_file()
+    {
+        var session = NewSession();
+        using var responder = Open(session, 0);
+        using var toolBus = Open(session, 1);
+        using var observer = Open(session, 2);
+        using var tool = CanOpen.OpenNode(toolBus, Tool, new CanOpenNodeOptions { SdoTimeout = TimeSpan.FromSeconds(2) });
+        var file = PeerFile();
+        tool.BindPeerDeviceDescription(Peer, file);
+        using var server = new ScriptedUploadServer(responder, Peer, (_, _) => null,
+            suppress: (index, sub) => index == 0x1800 && sub == 0x01);
+        var uploads = new SdoTap(observer, Peer);
+        var sink = new ListSink();
+
+        var pending = tool.ObserveForeignPdoAsync(Peer, Tpdo1, new byte[] { 0x34, 0x12, 0x00 }, file, sink);
+        await uploads.Recorded((0x1800, 0x01)).WithTimeoutAsync(ShortTimeout);
+        tool.Dispose();
+
+        Func<Task> wait = () => pending.WithTimeoutAsync(ShortTimeout);
+        await wait.Should().ThrowAsync<ObjectDisposedException>();
+        sink.Signals.Should().BeEmpty("the file's mapping must not stand in for a node that is gone");
     }
 
     [Fact]
