@@ -569,7 +569,10 @@ public interface ICanOpenNode : IDisposable
     /// when the live read of that record fails.</param>
     /// <param name="sink">Where each decoded object is written.</param>
     /// <param name="cancellationToken">Cancels an in-flight mapping upload. Cancellation is not a
-    /// failed read: the file is not used in its place.</param>
+    /// failed read: the file is not used in its place. It is checked last when the reads are
+    /// done, before the first signal is written; from then on the observation is delivered, and a
+    /// token cancelled or a node disposed meanwhile, from inside <paramref name="sink"/> say, no
+    /// longer turns it into an exception.</param>
     /// <exception cref="ArgumentNullException"><paramref name="peerDescription"/> or
     /// <paramref name="sink"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="peerNodeId"/> is outside

@@ -213,7 +213,10 @@ public interface ICanOpenSafety
     /// taken without waiting and held to the end, so a safety transaction that starts meanwhile
     /// waits for it and another SDO call of this node to that peer is refused as in flight; a
     /// channel busy at the start makes every live read of that observation "already in flight",
-    /// and the whole snapshot is the file's.</summary>
+    /// and the whole snapshot is the file's. A cancelled token or a node disposed during the
+    /// reads ends the observation with that exception, never with the file's values; both are
+    /// checked last when the reads are done, before the first signal is written, and from then on
+    /// the observation is delivered.</summary>
     Task<ForeignSrdoObserveResult> ObserveForeignSrdoAsync(byte peerNodeId, uint cobId1, ReadOnlyMemory<byte> frame1,
         ReadOnlyMemory<byte> frame2, CanOpenDeviceDescription peerDescription, IForeignPdoSink sink,
         CancellationToken cancellationToken = default);

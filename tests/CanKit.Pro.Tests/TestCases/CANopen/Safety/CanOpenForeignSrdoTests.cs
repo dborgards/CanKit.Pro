@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using AwesomeAssertions;
 using CanKit.Abstractions.API.Can;
@@ -138,6 +139,18 @@ public class CanOpenForeignSrdoTests : IClassFixture<VirtualAdapterFixture>
     {
         public readonly List<ForeignPdoSignal> Signals = new();
         public void Write(ForeignPdoSignal signal) => Signals.Add(signal);
+    }
+
+    private sealed class CancellingSink : IForeignPdoSink
+    {
+        private readonly CancellationTokenSource _cancellation;
+        public CancellingSink(CancellationTokenSource cancellation) => _cancellation = cancellation;
+        public readonly List<ForeignPdoSignal> Signals = new();
+        public void Write(ForeignPdoSignal signal)
+        {
+            Signals.Add(signal);
+            _cancellation.Cancel();
+        }
     }
 
     /// <summary>The device from the file, but with its live SRDO 1 moved to 0x111/0x112 and a
@@ -406,6 +419,87 @@ public class CanOpenForeignSrdoTests : IClassFixture<VirtualAdapterFixture>
         Func<Task> wait = () => pending.WithTimeoutAsync(ShortTimeout);
         await wait.Should().ThrowAsync<ObjectDisposedException>();
         sink.Signals.Should().BeEmpty("the file's mapping must not stand in for a node that is gone");
+    }
+
+    /// <summary>A channel busy at the start refuses every upload of the observation without
+    /// asking the peer, so no failing request notices a node disposed meanwhile. Each upload asks
+    /// the node first: the observation ends with the node's exception, and the file's mapping does
+    /// not stand in for it. The clock never moves, so the call in flight stays pending.</summary>
+    [Fact]
+    public async Task Disposing_The_Node_Mid_Observation_On_A_Busy_Channel_Throws_And_Does_Not_Fall_Back_To_The_File()
+    {
+        var session = VirtualAdapterFixture.NewSession("co-foreign-srdo");
+        using var busA = Open(session, 1);
+        using var observer = Open(session, 2);
+        var requested = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        observer.FrameObserved += (_, e) =>
+        {
+            var f = e.CanFrame;
+            if (!f.IsExtendedFrame && !f.IsRemoteFrame && (uint)f.ID == CanOpenCobId.SdoRx(Device)) requested.TrySetResult(true);
+        };
+        using var master = OpenOnVirtualClock(busA, Master, new CanOpenNodeOptions());
+        master.BindPeerDeviceDescription(Device, PeerFile());
+        var inFlight = master.SdoUploadAsync(Device, 0x1000, 0x00);
+        await requested.Task.WithTimeoutAsync(ShortTimeout);
+        var matched = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        master.AfterSrdoMatchForTests = () =>
+        {
+            // The COB-ID came from the file, the channel being busy; the mapping reads come next.
+            matched.TrySetResult(true);
+            return resume.Task;
+        };
+        var sink = new ListSink();
+
+        var pending = master.Safety().ObserveForeignSrdoAsync(Device, 0x109,
+            new byte[] { 0x34, 0x12, 0x5A }, new byte[] { 0xCB, 0xED, 0xA5 }, PeerFile(), sink);
+        await matched.Task.WithTimeoutAsync(ShortTimeout);
+        master.Dispose();
+        resume.TrySetResult(true);
+
+        Func<Task> wait = () => pending.WithTimeoutAsync(ShortTimeout);
+        await wait.Should().ThrowAsync<ObjectDisposedException>();
+        sink.Signals.Should().BeEmpty("the file's mapping must not stand in for a node that is gone");
+        Func<Task> waitInFlight = () => inFlight.WithTimeoutAsync(ShortTimeout);
+        await waitInFlight.Should().ThrowAsync<ObjectDisposedException>();
+    }
+
+    /// <summary>Once the reads are done and the first signal is in the sink, the observation is
+    /// delivered: a token the sink cancels from inside <c>Write</c> does not turn it into an
+    /// exception (as in FR-CO-030). The channel is busy, so the pair is split with the file's
+    /// mapping; the clock never moves, so the call in flight stays pending.</summary>
+    [Fact]
+    public async Task A_Sink_That_Cancels_On_Its_First_Write_Gets_The_Observation_Delivered()
+    {
+        var session = VirtualAdapterFixture.NewSession("co-foreign-srdo");
+        using var busA = Open(session, 1);
+        using var observer = Open(session, 2);
+        var requested = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        observer.FrameObserved += (_, e) =>
+        {
+            var f = e.CanFrame;
+            if (!f.IsExtendedFrame && !f.IsRemoteFrame && (uint)f.ID == CanOpenCobId.SdoRx(Device)) requested.TrySetResult(true);
+        };
+        using var master = OpenOnVirtualClock(busA, Master, new CanOpenNodeOptions());
+        master.BindPeerDeviceDescription(Device, PeerFile());
+        using var inFlightCancellation = new CancellationTokenSource();
+        var inFlight = master.SdoUploadAsync(Device, 0x1000, 0x00, inFlightCancellation.Token);
+        await requested.Task.WithTimeoutAsync(ShortTimeout);
+        using var cancellation = new CancellationTokenSource();
+        var sink = new CancellingSink(cancellation);
+
+        var result = await master.Safety().ObserveForeignSrdoAsync(Device, 0x109,
+            new byte[] { 0x34, 0x12, 0x5A }, new byte[] { 0xCB, 0xED, 0xA5 }, PeerFile(), sink, cancellation.Token)
+            .WithTimeoutAsync(ShortTimeout);
+
+        cancellation.IsCancellationRequested.Should().BeTrue();
+        result.Observation!.Decoded.Should().BeTrue(result.Observation.Reason);
+        result.Observation.Origin.Should().Be(ForeignPdoMappingOrigin.DeviceDescription);
+        result.Observation.SignalsWritten.Should().Be(2);
+        sink.Signals.Select(s => s.Index).Should().Equal((ushort)0x2000, (ushort)0x2001);
+        inFlightCancellation.Cancel();
+        Func<Task> waitInFlight = () => inFlight.WithTimeoutAsync(ShortTimeout);
+        await waitInFlight.Should().ThrowAsync<OperationCanceledException>();
     }
 
     /// <summary>A deleted record keeps its COB-IDs, and another SRDO may take them over: the

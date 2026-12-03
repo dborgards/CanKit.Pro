@@ -91,8 +91,9 @@ public readonly struct ForeignPdoSignal
 public interface IForeignPdoSink
 {
     /// <summary>Accepts one mapped object. Called in mapping order, on the thread that is
-    /// finishing <c>ObserveForeignPdoAsync</c>, once the whole payload has been checked against
-    /// the mapping — a payload that is shorter than the mapping writes nothing.</summary>
+    /// finishing <c>ObserveForeignPdoAsync</c> or calling <see cref="ForeignPdoConfiguration.Decode(uint, ReadOnlySpan{byte}, IForeignPdoSink)"/>,
+    /// once the whole payload has been checked against the mapping — a payload that is shorter
+    /// than the mapping writes nothing.</summary>
     void Write(ForeignPdoSignal signal);
 }
 
@@ -133,7 +134,8 @@ public sealed class ForeignPdoObservation
 }
 
 /// <summary>
-/// The outcome of <c>ObserveForeignPdoAsync</c> for one COB-ID. A COB-ID that no live
+/// The outcome of <c>ObserveForeignPdoAsync</c>, or of <see cref="ForeignPdoConfiguration.Decode(uint, ReadOnlySpan{byte}, IForeignPdoSink)"/>
+/// against the records it read, for one COB-ID. A COB-ID that no live
 /// communication record assigns — and that the peer file does not assign either, when that live
 /// read failed — has no <see cref="Observations"/> and a <see cref="Reason"/>. A COB-ID assigned
 /// to more than one PDO has one observation per PDO, in transmit-record order and

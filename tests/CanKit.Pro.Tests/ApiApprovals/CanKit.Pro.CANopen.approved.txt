@@ -267,6 +267,7 @@ namespace CanKit.Pro.CANopen
         public static System.Threading.Tasks.ValueTask DisposeAsync(this CanKit.Pro.CANopen.ICanOpenNode node) { }
         public static System.Threading.Tasks.Task DownloadConciseDcfAsync(this CanKit.Pro.CANopen.ICanOpenNode node, byte peerNodeId, System.ReadOnlyMemory<byte> conciseDcf, System.Threading.CancellationToken cancellationToken = default) { }
         public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Nmt.SlaveBootResult> GetSlaveBootResults(this CanKit.Pro.CANopen.ICanOpenNode node) { }
+        public static System.Threading.Tasks.Task<CanKit.Pro.CANopen.ForeignPdoConfiguration> ReadForeignPdoConfigurationAsync(this CanKit.Pro.CANopen.ICanOpenNode node, byte peerNodeId, CanKit.Pro.CANopen.CanOpenDeviceDescription peerDescription, System.Threading.CancellationToken cancellationToken = default) { }
         public static System.Threading.Tasks.Task<byte[]> ReadStoredConciseDcfAsync(this CanKit.Pro.CANopen.ICanOpenNode node, byte managerNodeId, byte targetNodeId, CanKit.Pro.CANopen.Sdo.SdoTransferMode mode = 0, System.Threading.CancellationToken cancellationToken = default) { }
         public static System.Threading.Tasks.Task RequestAllConfigurationsAsync(this CanKit.Pro.CANopen.ICanOpenNode node, byte managerNodeId, System.Threading.CancellationToken cancellationToken = default) { }
         public static System.Threading.Tasks.Task RequestConfigurationAsync(this CanKit.Pro.CANopen.ICanOpenNode node, byte managerNodeId, byte targetNodeId, System.Threading.CancellationToken cancellationToken = default) { }
@@ -412,6 +413,13 @@ namespace CanKit.Pro.CANopen
         public CanKit.Pro.CANopen.Nmt.FlyingMasterRole Role { get; }
         public CanKit.Pro.CANopen.Nmt.FlyingMasterSignal Signal { get; }
     }
+    public sealed class ForeignPdoConfiguration
+    {
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.ForeignPdoRecord> Pdos { get; }
+        public byte PeerNodeId { get; }
+        public CanKit.Pro.CANopen.ForeignPdoObserveResult Decode(uint cobId, System.ReadOnlySpan<byte> payload, CanKit.Pro.CANopen.IForeignPdoSink sink) { }
+        public CanKit.Pro.CANopen.ForeignPdoObserveResult Decode(uint cobId, System.ReadOnlySpan<byte> payload, CanKit.Pro.CANopen.IForeignPdoSink sink, CanKit.Pro.CANopen.ForeignPdoMatch match) { }
+    }
     public enum ForeignPdoKind
     {
         Tpdo = 0,
@@ -422,6 +430,11 @@ namespace CanKit.Pro.CANopen
     {
         LiveMapping = 0,
         DeviceDescription = 1,
+    }
+    public enum ForeignPdoMatch
+    {
+        ValidOnly = 0,
+        IncludeMarkedInvalid = 1,
     }
     public sealed class ForeignPdoObservation
     {
@@ -438,6 +451,34 @@ namespace CanKit.Pro.CANopen
         public bool Decoded { get; }
         public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.ForeignPdoObservation> Observations { get; }
         public string? Reason { get; }
+    }
+    public readonly struct ForeignPdoParameter
+    {
+        public CanKit.Pro.CANopen.ForeignPdoParameterOrigin Origin { get; }
+        public uint Value { get; }
+    }
+    public enum ForeignPdoParameterOrigin
+    {
+        None = 0,
+        Device = 1,
+        DeviceDescription = 2,
+    }
+    public sealed class ForeignPdoRecord
+    {
+        public uint? CobId { get; }
+        public CanKit.Pro.CANopen.ForeignPdoParameter CobIdWord { get; }
+        public ushort CommunicationIndex { get; }
+        public CanKit.Pro.CANopen.ForeignPdoParameter? EventTimer { get; }
+        public CanKit.Pro.CANopen.ForeignPdoParameter? InhibitTime { get; }
+        public bool IsMarkedInvalid { get; }
+        public CanKit.Pro.CANopen.ForeignPdoKind Kind { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Pdo.PdoMappingEntry>? Mapping { get; }
+        public string? MappingFailure { get; }
+        public ushort MappingIndex { get; }
+        public CanKit.Pro.CANopen.ForeignPdoMappingOrigin? MappingOrigin { get; }
+        public CanKit.Pro.CANopen.Pdo.MpdoAddressMode? MultiplexedMode { get; }
+        public int Number { get; }
+        public CanKit.Pro.CANopen.ForeignPdoParameter? TransmissionType { get; }
     }
     public readonly struct ForeignPdoSignal
     {
