@@ -118,6 +118,7 @@ architecture or maintainer decision behind each one.
 | FR-CO-076 | Store a concise DCF on a remote configuration manager ([Remote configuration](#remote-configuration-request)) |
 | FR-CO-077 | Read and validate a stored concise DCF ([Remote configuration](#remote-configuration-request)) |
 | FR-CO-068 | Explicit concise-DCF download with complete preflight, ordered SDOs and a shared channel lease ([Concise DCF](#concise-dcf-download)) |
+| FR-CO-081 | `ReadForeignPdoConfigurationAsync` reads a peer's PDO records once — COB-ID, transmission type, inhibit time, event timer, mapping — and `ForeignPdoConfiguration.Decode` splits its frames against them without a bus access ([Reading a peer's PDO configuration](#reading-a-peers-pdo-configuration)) |
 
 ## Not built, and why
 
@@ -459,6 +460,58 @@ description](#sdo-client-and-a-peers-device-description)). A channel busy at the
 in flight, a transaction — makes every live read of that observation "already in flight", so the
 whole snapshot is the file's; a live COB-ID is never combined with the file's mapping because a
 caller came in between (#295).
+
+### Reading a peer's PDO configuration
+
+`ReadForeignPdoConfigurationAsync` reads a peer's PDO records once, so that every frame after
+that is split without a bus access. A tool that shows a peer's PDOs live reads the configuration
+once — after the peer's boot-up, or whenever the peer may have been reconfigured — and decodes
+each received frame against it:
+
+```csharp
+node.BindPeerDeviceDescription(0x11, peerEds);
+var config = await node.ReadForeignPdoConfigurationAsync(0x11, peerEds);
+
+foreach (var pdo in config.Pdos)
+{
+    Console.WriteLine($"{pdo.Kind} {pdo.Number}: COB-ID 0x{pdo.CobId:X3}, " +
+        $"type {pdo.TransmissionType?.Value}, event timer {pdo.EventTimer?.Value} ms");
+}
+
+// For each received frame; no SDO transfer. cobId has bit 29 set for an extended frame.
+var result = config.Decode(cobId, payload, sink);
+```
+
+The reads are those of an observation, in one snapshot of the peer, plus the transmission type
+(sub-index `02h`), the inhibit time of a TPDO (`03h`, in 100 µs) and the event timer (`05h`, in
+ms; for an RPDO the deadline it is monitored against). Each value is a `ForeignPdoParameter` with
+its `Origin`: `Device` when the live read returned a value in the width of its type,
+`DeviceDescription` when the file passed to the call supplied it instead (`None` is only the
+origin of a `default` instance, never of a read value). A value of another width is not cut to
+its low bytes. An offline peer costs one failed request, and the rest comes from the file.
+Cancellation and disposing the node end the read with an exception, not with file values. A PDO
+for which neither source has a COB-ID is not listed; a PDO whose COB-ID names no usable CAN-ID is
+listed with that word only, because no frame can carry it; a PDO whose mapping neither source can
+supply is listed with `Mapping` null and the reason in `MappingFailure`.
+
+Like an observation, the read holds the peer's SDO channel to its end, and it makes several
+uploads per PDO: meanwhile another SDO call of this node to that peer is refused as already in
+flight, and a safety transaction waits. A channel busy when the read starts makes the whole
+configuration the file's, which the `Origin` of each value shows. Read the configuration once,
+before decoding, not per frame.
+
+`Decode` applies the split rules of `ObserveForeignPdoAsync` to the records as read, so for the
+same records both give the same result. The records can differ, though, and not only when the
+peer was reconfigured in between: when the peer stops answering partway, both take the rest from
+the file, but an observation reads every COB-ID before any mapping while the read goes PDO by
+PDO, so the two switch to the file at different entries. Where the device and the file disagree,
+they can then match a frame to different PDOs; the `Origin` of each value shows its source.
+By default `Decode` matches valid PDOs only, as the observer does. Some devices report bit 31
+(invalid) set in the COB-ID word of a TPDO they do transmit;
+`Decode(cobId, payload, sink, ForeignPdoMatch.IncludeMarkedInvalid)` matches such a PDO too, and
+`ForeignPdoRecord.IsMarkedInvalid` shows which ones are marked. With the default, a COB-ID used
+only by PDOs marked invalid gets a `Reason` that says so. A restricted CAN-ID is never matched.
+The configuration is immutable and safe to use from several threads.
 
 ## Discovery
 

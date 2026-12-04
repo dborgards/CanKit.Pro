@@ -53,8 +53,7 @@ internal sealed partial class CanOpenNode
         if (peerNodeId is < CanOpenCobId.MinNodeId or > CanOpenCobId.MaxNodeId)
             throw new ArgumentOutOfRangeException(nameof(peerNodeId), peerNodeId,
                 $"CANopen node-id must be in [{CanOpenCobId.MinNodeId}, {CanOpenCobId.MaxNodeId}].");
-        if ((cobId & 0xC000_0000) != 0
-            || ((cobId & CanOpenCobId.ExtendedFrameBit) == 0 && cobId > CanOpenCobId.CanIdMask))
+        if (!IsPdoKey(cobId))
             throw new ArgumentOutOfRangeException(nameof(cobId), cobId,
                 "A PDO key is an 11-bit ID, or a 29-bit ID with bit 29 set.");
         if (payload.Length > 8)
@@ -65,6 +64,14 @@ internal sealed partial class CanOpenNode
         // Copy before the first wait, as SdoDownloadAsync does.
         var payloadCopy = payload.ToArray();
 
+        return await InForeignPdoSnapshotAsync(peerNodeId,
+            upload => ObserveForeignPdoCoreAsync(peerNodeId, cobId, payloadCopy, peerDescription, sink, upload, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<T> InForeignPdoSnapshotAsync<T>(byte peerNodeId, Func<LiveUpload, Task<T>> snapshot,
+        CancellationToken cancellationToken)
+    {
         var gate = _foreignPdoObserve.GetOrAdd(peerNodeId, static _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         // The live snapshot — COB-IDs, mapping — is one state of the peer: the peer's SDO channel
@@ -76,9 +83,13 @@ internal sealed partial class CanOpenNode
         var channel = PeerSdoChannel(peerNodeId);
         bool held = channel.Wait(0);
         Exception? unavailable = null;
+        // A failure replayed after a timeout and the refusal of a busy channel ask neither the
+        // token nor the node, so every upload asks them first: a cancelled call and a node
+        // disposed during it end with their exception and never with the file's values
+        // (FR-CO-030, FR-CO-081). The caller asks once more when its reads are done.
         Task<byte[]> UploadLive(ushort index, byte subindex, CancellationToken ct)
         {
-            ct.ThrowIfCancellationRequested();
+            ThrowIfEnded(ct);
             return unavailable is { } failure ? Task.FromException<byte[]>(failure) : ReadLiveAsync(index, subindex, ct);
         }
         async Task<byte[]> ReadLiveAsync(ushort index, byte subindex, CancellationToken ct)
@@ -93,11 +104,14 @@ internal sealed partial class CanOpenNode
             }
         }
         LiveUpload upload = held ? UploadLive
-            : (_, _, _) => Task.FromException<byte[]>(InFlightRefusal(peerNodeId));
+            : (_, _, ct) =>
+            {
+                ThrowIfEnded(ct);
+                return Task.FromException<byte[]>(InFlightRefusal(peerNodeId));
+            };
         try
         {
-            return await ObserveForeignPdoCoreAsync(peerNodeId, cobId, payloadCopy, peerDescription, sink, upload, cancellationToken)
-                .ConfigureAwait(false);
+            return await snapshot(upload).ConfigureAwait(false);
         }
         finally
         {
@@ -106,27 +120,53 @@ internal sealed partial class CanOpenNode
         }
     }
 
+    private void ThrowIfEnded(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ThrowIfDisposed();
+    }
+
     private async Task<ForeignPdoObserveResult> ObserveForeignPdoCoreAsync(byte peerNodeId, uint cobId,
         ReadOnlyMemory<byte> payload, CanOpenDeviceDescription peerDescription, IForeignPdoSink sink,
         LiveUpload upload, CancellationToken cancellationToken)
     {
         var matches = await MatchPdosAsync(peerDescription, peerNodeId, cobId, upload, cancellationToken)
             .ConfigureAwait(false);
+        if (matches.Count > 0 && AfterPdoMatchForTests is { } pause) await pause().ConfigureAwait(false);
+        var resolved = new ResolvedMapping[matches.Count];
+        for (int i = 0; i < matches.Count; i++)
+        {
+            resolved[i] = await ResolveMappingAsync(peerNodeId, peerDescription, matches[i], upload, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        // The reads are done; this is the last check. From the first signal on the observation
+        // is delivered: a token cancelled or a node disposed afterwards, from inside the sink say,
+        // does not turn signals already written into an exception (FR-CO-030).
+        ThrowIfEnded(cancellationToken);
         if (matches.Count == 0)
         {
-            return new ForeignPdoObserveResult(cobId, Array.Empty<ForeignPdoObservation>(),
-                "no PDO communication record uses this COB-ID");
+            return new ForeignPdoObserveResult(cobId, Array.Empty<ForeignPdoObservation>(), NoPdoRecordReason);
         }
-        if (AfterPdoMatchForTests is { } pause) await pause().ConfigureAwait(false);
 
         var observations = new ForeignPdoObservation[matches.Count];
         for (int i = 0; i < matches.Count; i++)
         {
-            observations[i] = await DecodeOneAsync(peerNodeId, cobId, payload, peerDescription, matches[i], sink, upload, cancellationToken)
-                .ConfigureAwait(false);
+            var pdo = matches[i];
+            observations[i] = resolved[i].Mapping is { } mapping
+                ? SplitForeignPdo(peerNodeId, cobId, payload.Span, pdo.Kind, pdo.Number, mapping, resolved[i].Mode,
+                    resolved[i].Origin, sink)
+                : FailedObservation(pdo.Kind, pdo.Number, resolved[i].Failure!);
         }
         return new ForeignPdoObserveResult(cobId, observations, reason: null);
     }
+
+    internal const string NoPdoRecordReason = "no PDO communication record uses this COB-ID";
+
+    /// <summary>Whether <paramref name="cobId"/> is a PDO key: an 11-bit ID, or a 29-bit ID with
+    /// bit 29 set, and neither bit 31 nor bit 30.</summary>
+    internal static bool IsPdoKey(uint cobId)
+        => (cobId & 0xC000_0000) == 0
+           && ((cobId & CanOpenCobId.ExtendedFrameBit) != 0 || cobId <= CanOpenCobId.CanIdMask);
 
     private readonly struct DescribedPdo
     {
@@ -231,9 +271,24 @@ internal sealed partial class CanOpenNode
         return canId;
     }
 
-    private static async Task<ForeignPdoObservation> DecodeOneAsync(byte peerNodeId, uint cobId,
-        ReadOnlyMemory<byte> payload, CanOpenDeviceDescription description, DescribedPdo pdo,
-        IForeignPdoSink sink, LiveUpload upload, CancellationToken cancellationToken)
+    private readonly struct ResolvedMapping
+    {
+        public ResolvedMapping(PdoMappingEntry[]? mapping, ForeignPdoMappingOrigin origin, byte mode, string? failure)
+        {
+            Mapping = mapping;
+            Origin = origin;
+            Mode = mode;
+            Failure = failure;
+        }
+
+        public PdoMappingEntry[]? Mapping { get; }
+        public ForeignPdoMappingOrigin Origin { get; }
+        public byte Mode { get; }
+        public string? Failure { get; }
+    }
+
+    private static async Task<ResolvedMapping> ResolveMappingAsync(byte peerNodeId, CanOpenDeviceDescription description,
+        DescribedPdo pdo, LiveUpload upload, CancellationToken cancellationToken)
     {
         var live = await TryReadLiveMappingAsync(pdo.MapIndex, upload, cancellationToken).ConfigureAwait(false);
         PdoMappingEntry[] mapping;
@@ -245,7 +300,8 @@ internal sealed partial class CanOpenNode
         }
         else if (!TryDescribedMapping(description, pdo, peerNodeId, out mapping, out var why))
         {
-            return Failed(pdo, "the live mapping record could not be read, and the description's mapping could not be used: " + why);
+            return new ResolvedMapping(null, default, 0,
+                "the live mapping record could not be read, and the description's mapping could not be used: " + why);
         }
         else
         {
@@ -256,21 +312,32 @@ internal sealed partial class CanOpenNode
         if (live.Entries is null && TryDescribedObject(description, pdo.MapIndex, out var record)
             && TryDescribedValue(record, 0, out var text) && ParseDescribedUnsigned(text, peerNodeId) is { } count)
             mode = (byte)count;
+        return new ResolvedMapping(mapping, origin, mode, failure: null);
+    }
+
+    /// <summary>Splits one payload with a mapping already resolved: the rules of
+    /// <see cref="ObserveForeignPdoAsync"/> and of <see cref="ForeignPdoConfiguration.Decode(uint, ReadOnlySpan{byte}, IForeignPdoSink, ForeignPdoMatch)"/>
+    /// alike, with no bus access. A mapping count of <c>FEh</c> or <c>FFh</c> in
+    /// <paramref name="mode"/> decodes an MPDO.</summary>
+    internal static ForeignPdoObservation SplitForeignPdo(byte peerNodeId, uint cobId, ReadOnlySpan<byte> payload,
+        ForeignPdoKind kind, int number, PdoMappingEntry[] mapping, byte mode,
+        ForeignPdoMappingOrigin origin, IForeignPdoSink sink)
+    {
         if (mode >= 0xFE)
         {
-            if (payload.Length != 8) return Failed(pdo, "an MPDO must have eight bytes");
-            bool destination = (payload.Span[0] & 0x80) != 0;
-            byte node = (byte)(payload.Span[0] & 0x7F);
+            if (payload.Length != 8) return FailedObservation(kind, number, "an MPDO must have eight bytes");
+            bool destination = (payload[0] & 0x80) != 0;
+            byte node = (byte)(payload[0] & 0x7F);
             if (destination != (mode == (byte)MpdoAddressMode.Destination) || (!destination && node == 0))
-                return Failed(pdo, "the MPDO addressing mode does not match its mapping record");
-            if (pdo.Kind == ForeignPdoKind.Rpdo && destination && node != 0 && node != peerNodeId)
-                return Failed(pdo, "the DAM-MPDO addresses another node");
-            if (pdo.Kind == ForeignPdoKind.Tpdo && !destination && node != peerNodeId)
-                return Failed(pdo, "the SAM-MPDO names another producer");
-            var bytes = payload.Span.Slice(4, 4).ToArray();
-            sink.Write(new ForeignPdoSignal(peerNodeId, pdo.Kind, pdo.Number, cobId,
-                (ushort)(payload.Span[1] | (payload.Span[2] << 8)), payload.Span[3], bytes, origin));
-            return new ForeignPdoObservation(pdo.Kind, pdo.Number, true, origin, 1, null);
+                return FailedObservation(kind, number, "the MPDO addressing mode does not match its mapping record");
+            if (kind == ForeignPdoKind.Rpdo && destination && node != 0 && node != peerNodeId)
+                return FailedObservation(kind, number, "the DAM-MPDO addresses another node");
+            if (kind == ForeignPdoKind.Tpdo && !destination && node != peerNodeId)
+                return FailedObservation(kind, number, "the SAM-MPDO names another producer");
+            var bytes = payload.Slice(4, 4).ToArray();
+            sink.Write(new ForeignPdoSignal(peerNodeId, kind, number, cobId,
+                (ushort)(payload[1] | (payload[2] << 8)), payload[3], bytes, origin));
+            return new ForeignPdoObservation(kind, number, true, origin, 1, null);
         }
 
         int total = 0;
@@ -278,7 +345,7 @@ internal sealed partial class CanOpenNode
         total = (total + 7) / 8;
         if (payload.Length < total)
         {
-            return Failed(pdo, $"the payload has {payload.Length} byte(s) and the mapping needs {total}");
+            return FailedObservation(kind, number, $"the payload has {payload.Length} byte(s) and the mapping needs {total}");
         }
 
         int offset = 0;
@@ -287,18 +354,18 @@ internal sealed partial class CanOpenNode
         {
             if (!entry.IsDummy)
             {
-                var chunk = PdoBits.Extract(payload.Span, offset, entry.BitLength);
-                sink.Write(new ForeignPdoSignal(peerNodeId, pdo.Kind, pdo.Number, cobId,
+                var chunk = PdoBits.Extract(payload, offset, entry.BitLength);
+                sink.Write(new ForeignPdoSignal(peerNodeId, kind, number, cobId,
                     entry.Index, entry.Subindex, chunk, origin, entry.BitLength));
                 written++;
             }
             offset += entry.BitLength;
         }
-        return new ForeignPdoObservation(pdo.Kind, pdo.Number, decoded: true, origin, written, reason: null);
+        return new ForeignPdoObservation(kind, number, decoded: true, origin, written, reason: null);
     }
 
-    private static ForeignPdoObservation Failed(DescribedPdo pdo, string reason)
-        => new(pdo.Kind, pdo.Number, decoded: false, origin: null, signalsWritten: 0, reason);
+    internal static ForeignPdoObservation FailedObservation(ForeignPdoKind kind, int number, string reason)
+        => new(kind, number, decoded: false, origin: null, signalsWritten: 0, reason);
 
     /// <summary>
     /// Uploads sub-index 0 and then each mapped entry, whether or not the description lists them.
@@ -431,14 +498,15 @@ internal sealed partial class CanOpenNode
     /// An upload that did not yield a value: the server aborted or the transport failed, the
     /// peer-SDO gate refused the pair (<see cref="PeerSdoAccessException"/>), or the client
     /// already has a transfer with that server (<see cref="InvalidOperationException"/>).
-    /// Cancellation is not one of these — it propagates.
+    /// Cancellation and a disposed node are not among these — they propagate.
     /// </summary>
     private static bool IsPeerUnavailableForPdoSnapshot(Exception ex)
         => ex is CanOpenTransportException
            || ex is SdoAbortException { Origin: SdoAbortOrigin.Local, AbortCode: (uint)SdoAbortCode.SdoProtocolTimedOut };
 
     private static bool IsLiveReadUnavailable(Exception ex)
-        => ex is SdoAbortException or CanOpenTransportException or InvalidOperationException;
+        => ex is SdoAbortException or CanOpenTransportException
+           || ex is InvalidOperationException and not ObjectDisposedException;
 
     private static bool TryDescribedMapping(CanOpenDeviceDescription description, DescribedPdo pdo, byte peerNodeId,
         out PdoMappingEntry[] entries, out string reason)

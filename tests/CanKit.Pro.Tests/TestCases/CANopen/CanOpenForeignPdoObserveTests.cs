@@ -918,6 +918,109 @@ PDOMapping=0
         // read, and it is invoked here because no upload throws it.
         LiveReadUnavailable(new CanOpenTransportException("tx failed")).Should().BeTrue();
         LiveReadUnavailable(new OperationCanceledException()).Should().BeFalse();
+        LiveReadUnavailable(new ObjectDisposedException(nameof(CanOpenNode))).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Disposing_the_node_mid_observation_throws_and_does_not_fall_back_to_the_file()
+    {
+        var session = NewSession();
+        using var responder = Open(session, 0);
+        using var toolBus = Open(session, 1);
+        using var observer = Open(session, 2);
+        using var tool = CanOpen.OpenNode(toolBus, Tool, new CanOpenNodeOptions { SdoTimeout = TimeSpan.FromSeconds(2) });
+        var file = PeerFile();
+        tool.BindPeerDeviceDescription(Peer, file);
+        using var server = new ScriptedUploadServer(responder, Peer, (_, _) => null,
+            suppress: (index, sub) => index == 0x1800 && sub == 0x01);
+        var uploads = new SdoTap(observer, Peer);
+        var sink = new ListSink();
+
+        var pending = tool.ObserveForeignPdoAsync(Peer, Tpdo1, new byte[] { 0x34, 0x12, 0x00 }, file, sink);
+        await uploads.Recorded((0x1800, 0x01)).WithTimeoutAsync(ShortTimeout);
+        tool.Dispose();
+
+        Func<Task> wait = () => pending.WithTimeoutAsync(ShortTimeout);
+        await wait.Should().ThrowAsync<ObjectDisposedException>();
+        sink.Signals.Should().BeEmpty("the file's mapping must not stand in for a node that is gone");
+    }
+
+    /// <summary>After a timeout no upload of the observation asks the peer, so no failing request
+    /// notices a node disposed meanwhile. Each upload asks the node first: the observation ends
+    /// with the node's exception, and the file's mapping does not stand in for it.</summary>
+    [Fact]
+    public async Task Disposing_the_node_after_a_timeout_mid_observation_throws_and_does_not_fall_back_to_the_file()
+    {
+        var session = NewSession();
+        using var responder = Open(session, 0);
+        using var toolBus = Open(session, 1);
+        using var observer = Open(session, 2);
+        using var tool = CanOpen.OpenNode(toolBus, Tool, new CanOpenNodeOptions { SdoTimeout = TimeSpan.FromMilliseconds(200) });
+        var file = PeerFile();
+        tool.BindPeerDeviceDescription(Peer, file);
+        using var server = new ScriptedUploadServer(responder, Peer, (_, _) => null,
+            suppress: (index, sub) => index == 0x1800 && sub == 0x01);
+        var uploads = new SdoTap(observer, Peer);
+        var matched = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((CanOpenNode)tool).AfterPdoMatchForTests = () =>
+        {
+            // The COB-ID came from the file after the timeout; the mapping reads come next.
+            matched.TrySetResult(true);
+            return resume.Task;
+        };
+        var sink = new ListSink();
+
+        var pending = tool.ObserveForeignPdoAsync(Peer, Tpdo1, new byte[] { 0x34, 0x12, 0x00 }, file, sink);
+        await matched.Task.WithTimeoutAsync(ShortTimeout);
+        tool.Dispose();
+        resume.TrySetResult(true);
+
+        Func<Task> wait = () => pending.WithTimeoutAsync(ShortTimeout);
+        await wait.Should().ThrowAsync<ObjectDisposedException>();
+        sink.Signals.Should().BeEmpty("the file's mapping must not stand in for a node that is gone");
+        uploads.Uploads.Should().Equal(new[] { ((ushort)0x1800, (byte)0x01) }, "after the timeout no upload asks the peer");
+    }
+
+    /// <summary>Once the reads are done and the first signal is in the sink, the observation is
+    /// delivered: a token the sink cancels from inside <c>Write</c> does not turn it into an
+    /// exception. RPDO1 listens on TPDO1's COB-ID here, so the frame matches two records, and both
+    /// mappings are read before the first signal is written. Nothing is bound, so the gate refuses
+    /// every live read and both come from the file.</summary>
+    [Fact]
+    public async Task A_sink_that_cancels_on_its_first_write_gets_every_matching_PDO_delivered()
+    {
+        var session = NewSession();
+        using var toolBus = Open(session, 1);
+        using var tool = CanOpen.OpenNode(toolBus, Tool);
+        var file = CanOpenDeviceDescription.ParseEds(Eds(
+            optional: @"SupportedObjects=4
+1=0x1400
+2=0x1600
+3=0x1800
+4=0x1A00",
+            manufacturer: @"SupportedObjects=2
+1=0x2000
+2=0x2001",
+            sections: @"
+" + Comm("1400", "$NODEID+0x180", tpdo: false) + @"
+" + Map("1600", "1", "0x20010008") + @"
+" + Comm("1800", "$NODEID+0x180", tpdo: true) + @"
+" + Map("1A00", "2", "0x20000010", "0x00050008") + @"
+" + Var("2000", "0x0006", "0x1234") + @"
+" + Var("2001", "0x0005", "7")));
+        using var cancellation = new CancellationTokenSource();
+        var sink = new CancellingSink(cancellation);
+
+        var result = await tool.ObserveForeignPdoAsync(Peer, Tpdo1, new byte[] { 0x34, 0x12, 0x00 }, file, sink,
+            cancellation.Token).WithTimeoutAsync(ShortTimeout);
+
+        cancellation.IsCancellationRequested.Should().BeTrue();
+        result.Observations.Select(o => (o.Kind, o.PdoNumber)).Should().Equal((ForeignPdoKind.Tpdo, 1), (ForeignPdoKind.Rpdo, 1));
+        result.Observations.Should().OnlyContain(o => o.Decoded && o.Origin == ForeignPdoMappingOrigin.DeviceDescription);
+        sink.Signals.Select(s => (s.Kind, s.Index)).Should().Equal((ForeignPdoKind.Tpdo, (ushort)0x2000), (ForeignPdoKind.Rpdo, (ushort)0x2001));
+        sink.Signals[0].Value.Should().Equal(0x34, 0x12);
+        sink.Signals[1].Value.Should().Equal(0x34);
     }
 
     [Fact]
@@ -1395,6 +1498,21 @@ PDOMapping=1
         public List<ForeignPdoSignal> Signals { get; } = new();
 
         public void Write(ForeignPdoSignal signal) => Signals.Add(signal);
+    }
+
+    private sealed class CancellingSink : IForeignPdoSink
+    {
+        private readonly CancellationTokenSource _cancellation;
+
+        public CancellingSink(CancellationTokenSource cancellation) => _cancellation = cancellation;
+
+        public List<ForeignPdoSignal> Signals { get; } = new();
+
+        public void Write(ForeignPdoSignal signal)
+        {
+            Signals.Add(signal);
+            _cancellation.Cancel();
+        }
     }
 
     /// <summary>SDO upload initiates addressed to one server, in the order the tapped bus saw them.</summary>

@@ -44,22 +44,50 @@ internal sealed partial class CanOpenNode
         // in flight" refusal every upload below meets, so the whole snapshot is the file's.
         var channel = PeerSdoChannel(peerNodeId);
         bool held = channel.Wait(0);
-        LiveUpload upload = held
-            ? (index, subindex, ct) => SdoUploadCoreAsync(peerNodeId, index, subindex, SdoTransferMode.Auto, ct)
-            : (_, _, _) => Task.FromException<byte[]>(InFlightRefusal(peerNodeId));
+        // The refusal of a busy channel asks neither the token nor the node, so every upload asks
+        // them first: a cancelled call and a node disposed during it end with their exception and
+        // never with the file's values (FR-CO-046), as for a PDO (InForeignPdoSnapshotAsync).
+        Task<byte[]> UploadLive(ushort index, byte subindex, CancellationToken ct)
+        {
+            ThrowIfEnded(ct);
+            return SdoUploadCoreAsync(peerNodeId, index, subindex, SdoTransferMode.Auto, ct);
+        }
+        LiveUpload upload = held ? UploadLive
+            : (_, _, ct) =>
+            {
+                ThrowIfEnded(ct);
+                return Task.FromException<byte[]>(InFlightRefusal(peerNodeId));
+            };
         try
         {
+            return await ObserveAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            if (held) channel.Release();
+            gate.Release();
+        }
+
+        async Task<ForeignSrdoObserveResult> ObserveAsync()
+        {
             int? number = await MatchSrdoAsync(peerDescription, peerNodeId, cobId1, upload, cancellationToken).ConfigureAwait(false);
+            bool inverse = SrdoFrames.IsInversePair(first, second);
+            if (number is not null && AfterSrdoMatchForTests is { } pause) await pause().ConfigureAwait(false);
+            var read = number is { } matched && inverse
+                ? await TryReadLiveMappingCoreAsync(SrdoRecords.MapIndex(matched), 2, SrdoRecords.MappingSubindices, upload, cancellationToken)
+                    .ConfigureAwait(false)
+                : default;
+            // The reads are done; this is the last check. From the first signal on the observation
+            // is delivered: a token cancelled or a node disposed afterwards, from inside the sink
+            // say, does not turn signals already written into an exception (FR-CO-046).
+            ThrowIfEnded(cancellationToken);
             if (number is not { } n)
                 return new ForeignSrdoObserveResult(cobId1, null, "no SRDO communication record of the peer uses this COB-ID 1");
-            if (AfterSrdoMatchForTests is { } pause) await pause().ConfigureAwait(false);
-            if (!SrdoFrames.IsInversePair(first, second))
+            if (!inverse)
                 return new ForeignSrdoObserveResult(cobId1, new ForeignPdoObservation(ForeignPdoKind.Srdo, n, decoded: false, origin: null, signalsWritten: 0,
                     "the second frame is not the bitwise inverse of the first with the same length (§8.1)"), null);
             PdoMappingEntry[] mapping;
             ForeignPdoMappingOrigin origin;
-            var read = await TryReadLiveMappingCoreAsync(SrdoRecords.MapIndex(n), 2, SrdoRecords.MappingSubindices, upload, cancellationToken)
-                .ConfigureAwait(false);
             // The gate never refuses part of a live SRDO mapping: whenever it lets the count through,
             // it lets all 16 slots through (the implied SRDO records, CanOpenNode.PeerSdo.cs).
             // A live record that was read and breaks the pairing rule is not decoded: live wins, so
@@ -92,11 +120,6 @@ internal sealed partial class CanOpenNode
                 offset += entry.ByteLength;
             }
             return new ForeignSrdoObserveResult(cobId1, new ForeignPdoObservation(ForeignPdoKind.Srdo, n, true, origin, written, null), null);
-        }
-        finally
-        {
-            if (held) channel.Release();
-            gate.Release();
         }
     }
 

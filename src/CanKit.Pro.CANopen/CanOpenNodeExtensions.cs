@@ -51,6 +51,50 @@ public static class CanOpenNodeExtensions
         return local.DownloadConciseDcfAsync(peerNodeId, conciseDcf, cancellationToken);
     }
 
+    /// <summary>Reads the PDO configuration of another node once, so that its PDOs can then be
+    /// split per frame without a bus access (<see cref="ForeignPdoConfiguration.Decode(uint, ReadOnlySpan{byte}, IForeignPdoSink)"/>).</summary>
+    /// <remarks>
+    /// For every PDO the description declares, and at least PDOs 1 to 4 in each direction, it
+    /// reads what <c>ObserveForeignPdoAsync</c> reads — the COB-ID (<c>1400h:01</c> /
+    /// <c>1800h:01</c>) and the mapping (<c>1600h</c>–<c>17FFh</c> / <c>1A00h</c>–<c>1BFFh</c>) —
+    /// and also the transmission type (sub-index <c>02h</c>), the inhibit time of a TPDO
+    /// (<c>03h</c>) and the event timer (<c>05h</c>). The reads follow the rules of an
+    /// observation: live through the SDO client and its peer-SDO gate, the file passed here when
+    /// that upload aborts, times out, is refused by the gate or does not come back in the width of
+    /// its type; one snapshot of the peer, holding its SDO channel taken without waiting, so a
+    /// busy channel at the start makes the whole configuration the file's; and after a local
+    /// timeout or transport failure the remaining reads use the file at once, so an offline peer
+    /// costs one failed request. Reads and observations of one peer run one at a time.
+    /// A PDO for which neither the device nor the file yields a COB-ID is not listed; a PDO whose
+    /// COB-ID names no usable CAN-ID is read no further than that word.
+    /// <para>The read holds the peer's SDO channel to its end, as an observation does, and it
+    /// makes several uploads per PDO: meanwhile another SDO call of this node to that peer is
+    /// refused as already in flight, and a safety transaction waits for it. Read the
+    /// configuration once, before frames are decoded, and again only when the peer may have been
+    /// reconfigured.</para>
+    /// </remarks>
+    /// <param name="node">The local node created by this library.</param>
+    /// <param name="peerNodeId">The peer node-id, 1–127.</param>
+    /// <param name="peerDescription">EDS or DCF of the peer. Supplies each value whose live read
+    /// fails, and the number of PDOs to read.</param>
+    /// <param name="cancellationToken">Cancels the read, whether it waits, has an upload in flight
+    /// or is taking values from the file. Cancellation is not a failed read: the file is not used
+    /// in its place, and neither is it when the node is disposed during the read.</param>
+    /// <returns>The configuration, immutable.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> or <paramref name="peerDescription"/> is null.</exception>
+    /// <exception cref="NotSupportedException">The node is a third-party implementation.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="peerNodeId"/> is outside 1..127.</exception>
+    /// <exception cref="ObjectDisposedException">The node has been disposed, before or during the read.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public static Task<ForeignPdoConfiguration> ReadForeignPdoConfigurationAsync(this ICanOpenNode node,
+        byte peerNodeId, CanOpenDeviceDescription peerDescription, CancellationToken cancellationToken = default)
+    {
+        if (node is null) throw new ArgumentNullException(nameof(node));
+        if (node is not CanOpenNode local)
+            throw new NotSupportedException("Reading a foreign PDO configuration requires a node created by CanKit.Pro.");
+        return local.ReadForeignPdoConfigurationAsync(peerNodeId, peerDescription, cancellationToken);
+    }
+
     /// <summary>Stores one complete binary concise DCF on a remote configuration manager
     /// at 1F22h (CiA 302-3 §3.3). Use <see cref="RequestConfigurationAsync"/> to request application separately.</summary>
     /// <param name="node">The local SDO client.</param>
