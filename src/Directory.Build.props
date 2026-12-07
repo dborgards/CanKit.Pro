@@ -35,4 +35,15 @@
     <None Include="README.md" Pack="true" PackagePath="" Condition="Exists('README.md')" />
   </ItemGroup>
 
+  <ItemGroup Label="Repository LICENSE shipped inside the .nupkg">
+    <!--
+      The .nuspec only declares <license type="expression">MIT</license>, so the package itself
+      carries no copyright holder. Shipping the root LICENSE next to it lets SBOM tools that read
+      root license files out of the .nupkg (SBOM.Licenses does this for expression licenses too)
+      pick up the actual "Copyright (c) 2026 Dietmar Borgards" notice instead of the SPDX template
+      with its <year> <copyright holders> placeholders.
+    -->
+    <None Include="$(MSBuildThisFileDirectory)../LICENSE" Pack="true" PackagePath="\" Visible="false" Condition="Exists('$(MSBuildThisFileDirectory)../LICENSE')" />
+  </ItemGroup>
+
 </Project>
