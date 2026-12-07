@@ -43,7 +43,7 @@
       pick up the actual "Copyright (c) 2026 Dietmar Borgards" notice instead of the SPDX template
       with its <year> <copyright holders> placeholders.
     -->
-    <None Include="$(MSBuildThisFileDirectory)../LICENSE" Pack="true" PackagePath="\" Visible="false" Condition="Exists('$(MSBuildThisFileDirectory)../LICENSE')" />
+    <None Include="$(MSBuildThisFileDirectory)../LICENSE" Pack="true" PackagePath="" Visible="false" Condition="Exists('$(MSBuildThisFileDirectory)../LICENSE')" />
   </ItemGroup>
 
 </Project>
