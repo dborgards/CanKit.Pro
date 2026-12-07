@@ -45,7 +45,7 @@
       the test filter syntax in CONTRIBUTING.md are all VSTest, so the suite stays on it.
     -->
     <PackageVersion Include="xunit.v3.mtp-off" Version="4.0.3" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     <!--
       AwesomeAssertions, not FluentAssertions: from 8.0.0 onwards FluentAssertions ships under the
       Xceed commercial license, which does not fit this MIT-licensed project. AwesomeAssertions is
