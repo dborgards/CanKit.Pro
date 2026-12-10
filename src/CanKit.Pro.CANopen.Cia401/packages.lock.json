@@ -52,7 +52,7 @@
           "EdsDcfNet": "[1.17.0, )",
           "Microsoft.Bcl.AsyncInterfaces": "[11.0.1, )",
           "System.Memory": "[4.6.3, )",
-          "System.Threading.Channels": "[11.0.0, )"
+          "System.Threading.Channels": "[11.0.1, )"
         }
       },
       "cankit.pro.rawcan": {
@@ -61,7 +61,7 @@
           "CanKit.Abstractions": "[0.5.6, )",
           "Microsoft.Bcl.AsyncInterfaces": "[11.0.1, )",
           "System.Memory": "[4.6.3, )",
-          "System.Threading.Channels": "[11.0.0, )"
+          "System.Threading.Channels": "[11.0.1, )"
         }
       },
       "cankit.pro.reliability": {
@@ -111,11 +111,11 @@
       },
       "System.Threading.Channels": {
         "type": "CentralTransitive",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "cnmBnl7mCHTyJkJwRo5TdeACGtgXJSqizUml0QYZdbatRk34D+QSA0bdOqABhGwm1Ar0CfWzxweKWn620rEEWA==",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "7ZLx3JXjJteh1LOeBtwjCLZasbFBH3wgRSRyeJkBt4CrrxJijh2bs8FqizTpgyCChKpHgfFBwd1fOgyEONpVSA==",
         "dependencies": {
-          "Microsoft.Bcl.AsyncInterfaces": "11.0.0",
+          "Microsoft.Bcl.AsyncInterfaces": "11.0.1",
           "System.Threading.Tasks.Extensions": "4.6.3"
         }
       }
