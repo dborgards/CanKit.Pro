@@ -8,7 +8,7 @@ public sealed partial class Cia410Device
 {
     /// <summary>Application CRC, acknowledgement and sensor validity. Communication validity
     /// is checked independently by the CANopen SRDO engine.</summary>
-    public bool IsSafetyValid => _configuration.Safety && _measurementValid && Read(0x63FE) == 0xA5 && Read(0x63FF, 1) == ApplicationSignature();
+    public bool IsSafetyValid => _configuration.Safety && _measurementValid && !SafetyCalibrationRequired() && Read(0x63FE) == 0xA5 && Read(0x63FF, 1) == ApplicationSignature();
 
     /// <summary>Installs the 410-C default SRDO after opening the node. The caller must then
     /// configure and acknowledge application parameters and commit the communication signature.
@@ -20,6 +20,20 @@ public sealed partial class Cia410Device
         if (!ReferenceEquals(node.ObjectDictionary, Host.ObjectDictionary)) throw new ArgumentException("This device belongs to another node.", nameof(node));
         node.Safety().ConfigureSrdoProducer(_configuration.LogicalDevice + 1,
             Cia410Safety.DefaultMapping(_configuration.Class, _configuration.LogicalDevice), TimeSpan.FromMilliseconds(25), cobId1, cobId2);
+    }
+
+    private void InvalidateSafetyCalibration()
+    {
+        Array.Clear(_safetyOffset, 0, _safetyOffset.Length);
+        for (int axis = 0; axis < _safetyCalibrationRequired.Length; axis++) _safetyCalibrationRequired[axis] = true;
+    }
+
+    private bool SafetyCalibrationRequired()
+    {
+        byte first = _configuration.Is32Bit ? (byte)7 : (byte)5;
+        for (int axis = 0; axis < (_configuration.HasLateral ? 2 : 1); axis++)
+            if (_safetyCalibrationRequired[axis] && (Read(0x6200, (byte)(first + axis)) & 2) != 0) return true;
+        return false;
     }
 
     private bool ActiveSafetySubindex(byte sub)

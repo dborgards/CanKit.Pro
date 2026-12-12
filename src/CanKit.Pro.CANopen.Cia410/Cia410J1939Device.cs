@@ -91,17 +91,18 @@ public sealed partial class Cia410J1939Device : IDisposable
         foreach (var message in CreateMessages()) await node.SendAsync(message, cancellationToken).ConfigureAwait(false);
     }
     /// <summary>Runs until cancellation or disposal, with a freshly sampled payload each cycle.
-    /// Await this task to observe transport failures; no errors are discarded.</summary>
+    /// Await this task to observe transport failures. After cancellation or a transport failure,
+    /// the device can be started again on the same node.</summary>
     public async Task StartAsync(IJ1939Node node, TimeSpan period, CancellationToken cancellationToken = default)
     {
         if (node is null) throw new ArgumentNullException(nameof(node));
         if (period <= TimeSpan.Zero || period.TotalMilliseconds > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(period));
         lock (_host.Gate) CheckDisposed();
-        if (Interlocked.Exchange(ref _started, 1) != 0) throw new InvalidOperationException("The device has already started.");
-        Attach(node);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, cancellationToken);
+        if (Interlocked.CompareExchange(ref _started, 1, 0) != 0) throw new InvalidOperationException("The device is already running.");
         try
         {
+            Attach(node);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, cancellationToken);
             while (true)
             {
                 linked.Token.ThrowIfCancellationRequested();
@@ -109,8 +110,9 @@ public sealed partial class Cia410J1939Device : IDisposable
                 await Task.Delay(period, linked.Token).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (_stop.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
-        catch (ObjectDisposedException) when (_stop.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { return; }
+        catch (ObjectDisposedException) when (_stop.IsCancellationRequested) { return; }
+        finally { Interlocked.Exchange(ref _started, 0); }
     }
     /// <summary>Cancels periodic transmission and refuses further parameter access.</summary>
     public void Dispose()
@@ -156,7 +158,7 @@ public sealed partial class Cia410J1939Device : IDisposable
             bool removed = _errors.Remove(code);
             byte register = _errors.Count == 0 ? (byte)0 : (byte)0x21;
             ObjectDictionary.WriteRaw(0x1001, 0, new[] { register });
-            if (removed && _errors.Count == 0) EmergencyRaised?.Invoke(new EmcyMessage(0, 0, register));
+            if (removed) EmergencyRaised?.Invoke(new EmcyMessage(0, 0, register));
         }
         public void SendWarning(ushort code, ReadOnlySpan<byte> manufacturerSpecific = default) { }
         public NmtState? ErrorBehaviorTarget(byte subindex) => null;

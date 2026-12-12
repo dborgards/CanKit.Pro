@@ -31,14 +31,21 @@ public sealed class Cia510Client : IDisposable
     public event EventHandler<EmcyMessage>? EmergencyReceived;
     /// <summary>Uploads an expedited dictionary entry from a specific ECU.</summary>
     public Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex = 0, CancellationToken cancellationToken = default)
-        => ExchangeAsync(serverAddress, index, subindex, SdoFrames.BuildUploadInit(index, subindex), true, cancellationToken);
+        => ExchangeAsync(serverAddress, index, subindex, SdoFrames.BuildUploadInit(index, subindex), true, 0, cancellationToken);
+    /// <summary>Uploads a known-width entry. An unspecified wire size uses expectedSize;
+    /// an explicitly indicated, different size is refused with a local SDO abort.</summary>
+    public Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex, int expectedSize, CancellationToken cancellationToken = default)
+    {
+        if (expectedSize is < 1 or > 4) throw new ArgumentOutOfRangeException(nameof(expectedSize));
+        return ExchangeAsync(serverAddress, index, subindex, SdoFrames.BuildUploadInit(index, subindex), true, expectedSize, cancellationToken);
+    }
     /// <summary>Downloads one through four bytes to a specific ECU.</summary>
     public async Task DownloadAsync(byte serverAddress, ushort index, byte subindex, ReadOnlyMemory<byte> value, CancellationToken cancellationToken = default)
     {
         if (value.Length is < 1 or > 4) throw new ArgumentOutOfRangeException(nameof(value), "Expedited downloads contain one through four bytes.");
-        await ExchangeAsync(serverAddress, index, subindex, SdoFrames.BuildDownloadInit(index, subindex, value.Span), false, cancellationToken).ConfigureAwait(false);
+        await ExchangeAsync(serverAddress, index, subindex, SdoFrames.BuildDownloadInit(index, subindex, value.Span), false, 0, cancellationToken).ConfigureAwait(false);
     }
-    private async Task<byte[]> ExchangeAsync(byte peer, ushort index, byte subindex, byte[] request, bool upload, CancellationToken cancellationToken)
+    private async Task<byte[]> ExchangeAsync(byte peer, ushort index, byte subindex, byte[] request, bool upload, int expectedSize, CancellationToken cancellationToken)
     {
         CheckDisposed(); Cia510Protocol.ValidateAddress(peer);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
@@ -49,7 +56,7 @@ public sealed class Cia510Client : IDisposable
             await _exchange.WaitAsync(lifetime.Token).ConfigureAwait(false); entered = true;
             CheckDisposed();
             if (_node.Address is not { } address || address >= 254) throw new J1939NoAddressException();
-            pending = new Pending(peer, address, index, subindex, upload);
+            pending = new Pending(peer, address, index, subindex, upload, expectedSize);
             lock (_gate) _pending = pending;
             using var timeout = new CancellationTokenSource(_timeout);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, timeout.Token);
@@ -92,7 +99,7 @@ public sealed class Cia510Client : IDisposable
         {
             await _node.SendAsync(Cia510Protocol.ClientMessage(pending.Peer, SdoFrames.BuildAbort(pending.Index, pending.Subindex, (uint)code)), linked.Token).ConfigureAwait(false);
         }
-        catch { /* Preserve the original transfer failure if its abort cannot reach the peer. */ }
+        catch (Exception) { return; /* Preserve the original transfer failure if its abort cannot reach the peer. */ }
     }
     private void OnMessage(object? sender, J1939Message message)
     {
@@ -110,7 +117,14 @@ public sealed class Cia510Client : IDisposable
             if (frame[0] == 0x80)
                 p.Completion.TrySetException(new SdoAbortException(index, subindex, SdoFrames.ReadAbortCode(frame), "Peer aborted the CiA 510 transfer."));
             else if (p.Upload && frame[0] is 0x42 or 0x43 or 0x47 or 0x4B or 0x4F)
-                p.Completion.TrySetResult(SdoFrames.ReadExpeditedPayload(frame));
+            {
+                var value = SdoFrames.ReadExpeditedPayload(frame);
+                if (frame[0] == 0x42 && p.ExpectedSize != 0) value = value.AsSpan(0, p.ExpectedSize).ToArray();
+                if (p.ExpectedSize != 0 && value.Length != p.ExpectedSize)
+                    p.Completion.TrySetException(new SdoAbortException(index, subindex,
+                        value.Length > p.ExpectedSize ? SdoAbortCode.LengthTooHigh : SdoAbortCode.LengthTooLow, SdoAbortOrigin.Local));
+                else p.Completion.TrySetResult(value);
+            }
             else if (!p.Upload && frame[0] == 0x60) p.Completion.TrySetResult(Array.Empty<byte>());
             else p.Completion.TrySetException(new SdoAbortException(index, subindex, SdoAbortCode.CommandSpecifierInvalid, SdoAbortOrigin.Local));
         }
@@ -125,13 +139,14 @@ public sealed class Cia510Client : IDisposable
     }
     private sealed class Pending
     {
-        internal Pending(byte peer, byte local, ushort index, byte subindex, bool upload)
-        { Peer = peer; Local = local; Index = index; Subindex = subindex; Upload = upload; }
+        internal Pending(byte peer, byte local, ushort index, byte subindex, bool upload, int expectedSize)
+        { Peer = peer; Local = local; Index = index; Subindex = subindex; Upload = upload; ExpectedSize = expectedSize; }
         internal byte Peer { get; }
         internal byte Local { get; }
         internal ushort Index { get; }
         internal byte Subindex { get; }
         internal bool Upload { get; }
+        internal int ExpectedSize { get; }
         internal TaskCompletionSource<byte[]> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Threading.Tasks;
 using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopen.Cia410;
@@ -18,10 +19,10 @@ public sealed class Cia410PeerTests
         using var bus = VirtualAdapterFixture.Open(rig.Session, 2);
         using var tool = new CanOpenNode(new CanBusService(bus), 1, new CanOpenNodeOptions(), true, new ManualTimeSource());
         var peer = new Cia410Profile().CreatePeer(tool, 0x11, new CanOpenLogicalDevice(0, configuration.DeviceType));
-        var eds = "[FileInfo]\nEDSVersion=4.0\n[DeviceInfo]\nVendorNumber=1\n[OptionalObjects]\nSupportedObjects=4\n1=0x6000\n2=0x6010\n3=0x6011\n4=0x6012\n";
+        var eds = new StringBuilder("[FileInfo]\nEDSVersion=4.0\n[DeviceInfo]\nVendorNumber=1\n[OptionalObjects]\nSupportedObjects=4\n1=0x6000\n2=0x6010\n3=0x6011\n4=0x6012\n");
         foreach (var e in new[] { (0x6000, 6, "rw"), (0x6010, 3, "ro"), (0x6011, 5, "rw"), (0x6012, 3, "rw") })
-            eds += $"[{e.Item1:X4}]\nParameterName=Parameter\nObjectType=7\nDataType={e.Item2}\nAccessType={e.Item3}\nPDOMapping=0\nDefaultValue=0\n";
-        tool.BindPeerDeviceDescription(0x11, CanOpenDeviceDescription.ParseEds(eds));
+            eds.Append($"[{e.Item1:X4}]\nParameterName=Parameter\nObjectType=7\nDataType={e.Item2}\nAccessType={e.Item3}\nPDOMapping=0\nDefaultValue=0\n");
+        tool.BindPeerDeviceDescription(0x11, CanOpenDeviceDescription.ParseEds(eds.ToString()));
         rig.Device.SetMeasurement(Cia410Axis.Longitudinal, 12345);
         await rig.FenceAsync();
         Assert.Equal(12345, await peer.ReadSlopeAsync(Cia410Axis.Longitudinal));

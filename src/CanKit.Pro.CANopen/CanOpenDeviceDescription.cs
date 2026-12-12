@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using EdsDcfNet;
 using EdsDcfNet.Diagnostics;
 using EdsDcfNet.Exceptions;
@@ -45,9 +46,8 @@ public sealed class CanOpenDeviceDescription
 
     private CanOpenDeviceDescription RetainSrdoMappingKeys(Dictionary<string, Dictionary<string, string>> sections)
     {
-        foreach (var section in sections)
+        foreach (var section in sections.Where(section => section.Value.ContainsKey("SRDOMapping")))
         {
-            if (!section.Value.ContainsKey("SRDOMapping")) continue;
             var separator = section.Key.IndexOf("sub", StringComparison.OrdinalIgnoreCase);
             var indexText = separator < 0 ? section.Key : section.Key.Substring(0, separator);
             if (!ushort.TryParse(indexText, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var index)

@@ -18,6 +18,8 @@ public sealed partial class Cia410Device : ICanOpenApplication, ICanOpenSafetyAp
     private readonly int[] _physical = new int[2];
     private readonly bool[] _defect = new bool[2];
     private readonly long[] _safetyOffset = new long[2];
+    private readonly bool[] _safetyCalibrationRequired = new bool[2];
+    private ushort _safetyResolution;
     private ICanOpenApplicationHost? _host;
     private int _attached;
     private bool _fromDescription;
@@ -100,8 +102,8 @@ public sealed partial class Cia410Device : ICanOpenApplication, ICanOpenSafetyAp
                 if (d.SrdoMappable) od.AddSafetyRaw(index, d.Subindex, d.DataType, raw);
                 else od.AddRaw(index, d.Subindex, d.DataType, raw, d.Access, d.PdoMappable);
             }
-            if (IsPreset(d.Index) || d.Index is 0x6200 or 0x63FF or 0x63FE || (_configuration.Safety && d.Index == 0x6000))
-                if (d.Access == OdAccess.ReadWrite) commands.Add(new CanOpenObjectAddress(index, d.Subindex));
+            if (d.Access == OdAccess.ReadWrite && (IsPreset(d.Index) || d.Index is 0x6200 or 0x63FF or 0x63FE || (_configuration.Safety && d.Index == 0x6000)))
+                commands.Add(new CanOpenObjectAddress(index, d.Subindex));
         }
         foreach (var index in RequiredObjects())
             if (!od.TryGet(Shift(index), 0, out _)) throw new ArgumentException($"Required CiA 410 object {Shift(index):X4}:00 is missing.");
@@ -125,6 +127,7 @@ public sealed partial class Cia410Device : ICanOpenApplication, ICanOpenSafetyAp
         }
         if (!od.TryReadUnsigned(Shift(0x6000), 0, out var resolution) || !Cia410Configuration.ValidResolution(resolution))
             throw new ArgumentException("Invalid resolution in device description.");
+        _safetyResolution = (ushort)resolution;
         CommandEntries = commands.AsReadOnly();
         host.SetDeviceType(_configuration.LogicalDevice, _configuration.DeviceType);
         if (!_fromDescription)
@@ -187,7 +190,7 @@ public sealed partial class Cia410Device : ICanOpenApplication, ICanOpenSafetyAp
         {
             if (Host.State != NmtState.PreOperational) return OdWriteDecision.Reject(SdoAbortCode.DataCannotBeTransferredDeviceState);
             if (local == 0x6200 && !ActiveSafetySubindex(subindex)) return OdWriteDecision.Reject(SdoAbortCode.AttemptWriteReadOnly);
-            if (local == 0x63FE && value[0] == 0xA5 && Read(0x63FF, 1) != ApplicationSignature())
+            if (local == 0x63FE && value[0] == 0xA5 && (SafetyCalibrationRequired() || Read(0x63FF, 1) != ApplicationSignature()))
                 return OdWriteDecision.Reject(SdoAbortCode.ValueRangeExceeded);
         }
         if ((IsOperating(local) || (local == 0x6200 && subindex >= 5)) && (value[0] & 0xFC) != 0)
@@ -211,11 +214,19 @@ public sealed partial class Cia410Device : ICanOpenApplication, ICanOpenSafetyAp
             if (entry.Subindex <= 4)
             {
                 int axis = (entry.Subindex - 1) % 2;
+                _safetyCalibrationRequired[axis] = false;
                 _safetyOffset[axis] = CanOpenValueCodec.Decode(Cia410Objects.Get(0x6200, entry.Subindex).DataType, value)
                     - OrientedPhysical(axis, Read(0x6200, (byte)(entry.Subindex + 4)));
             }
         }
-        else if (local is 0x63FF or 0x6000) Write(0x63FE, 0);
+        else if (local == 0x6000)
+        {
+            var resolution = (ushort)Read(0x6000);
+            if (resolution != _safetyResolution) InvalidateSafetyCalibration();
+            _safetyResolution = resolution;
+            Write(0x63FE, 0);
+        }
+        else if (local == 0x63FF) Write(0x63FE, 0);
         Refresh();
     }
     /// <inheritdoc />
@@ -231,7 +242,8 @@ public sealed partial class Cia410Device : ICanOpenApplication, ICanOpenSafetyAp
     {
         if (command == NmtCommand.ResetNode)
         {
-            Array.Clear(_safetyOffset, 0, _safetyOffset.Length);
+            InvalidateSafetyCalibration();
+            _safetyResolution = (ushort)Read(0x6000);
             // The calibrated sensor offsets are runtime state, not part of an OD snapshot.
             // A saved acknowledgement must never validate a calibration lost on reset.
             Write(0x63FE, 0);

@@ -38,4 +38,50 @@ public sealed class Cia410J1939ServicesTests
         Assert.Equal(0, emergencies[1].ErrorCode);
         Assert.Equal(0, emergencies[1].ErrorRegister);
     }
+    [Theory]
+    [InlineData(0x42, true)]
+    [InlineData(0x43, false)]
+    [InlineData(0x4F, false)]
+    public async Task TypedUploadDistinguishesUnspecifiedAndExplicitWidths(byte command, bool accepted)
+    {
+        using var tool = new Cia510TestNode { Address = 200 };
+        tool.OnSend = request =>
+        {
+            if (request.Payload.Span[0] == 0x40)
+                tool.Receive(new CanKit.Pro.J1939.J1939Message(0x0600,
+                    new byte[] { command, 0x10, 0x60, 0, 0xFE, 0xFF, 0xA5, 0x5A },
+                    priority: 7, sourceAddress: 42, destinationAddress: 200));
+            return Task.CompletedTask;
+        };
+        using var peer = new Cia410J1939Peer(tool, 42);
+        if (accepted) Assert.Equal(-2, await peer.ReadAsync(Cia410Objects.SlopeLong16));
+        else
+        {
+            var failure = await Assert.ThrowsAsync<SdoAbortException>(() => peer.ReadAsync(Cia410Objects.SlopeLong16));
+            Assert.Equal((uint)(command == 0x43 ? SdoAbortCode.LengthTooHigh : SdoAbortCode.LengthTooLow), failure.AbortCode);
+            Assert.Equal(SdoAbortOrigin.Local, failure.Origin);
+            Assert.Equal(0x80, tool.Sent[1].Payload.Span[0]);
+        }
+    }
+
+    [Fact]
+    public void PartialRecoveryReportsRemainingErrorRegister()
+    {
+        using var node = new Cia510TestNode();
+        using var device = new Cia410J1939Device(new Cia410Configuration { Transport = Cia410Transport.J1939, Class = Cia410Class.C2 });
+        device.Attach(node);
+        device.SetSensorDefect(Cia410Axis.Longitudinal, true);
+        device.SetSensorDefect(Cia410Axis.Lateral, true);
+        device.SetSensorDefect(Cia410Axis.Longitudinal, false);
+        Assert.Equal(3, node.Sent.Count);
+        var partial = CanKit.Pro.CANopen.Cia510.Cia510Protocol.DecodeEmergency(node.Sent[2]);
+        Assert.Equal(0, partial.ErrorCode);
+        Assert.Equal(0x21, partial.ErrorRegister);
+        device.SetSensorDefect(Cia410Axis.Longitudinal, false);
+        Assert.Equal(3, node.Sent.Count);
+        device.SetSensorDefect(Cia410Axis.Lateral, false);
+        Assert.Equal(4, node.Sent.Count);
+        Assert.Equal(0, CanKit.Pro.CANopen.Cia510.Cia510Protocol.DecodeEmergency(node.Sent[3]).ErrorRegister);
+    }
+
 }

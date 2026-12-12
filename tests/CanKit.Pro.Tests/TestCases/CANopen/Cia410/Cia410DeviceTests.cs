@@ -235,4 +235,70 @@ public sealed class Cia410DeviceTests
         Assert.Equal(0, await rig.ReadU8Async(0x63FE, 0));
     }
 
+    private sealed class MultiSafetyRig : CanOpenProfileRig
+    {
+        public MultiSafetyRig() : this(new Cia410Device(new Cia410Configuration { Safety = true }),
+            new Cia410Device(new Cia410Configuration { Safety = true, LogicalDevice = 1 }))
+        { }
+        private MultiSafetyRig(Cia410Device first, Cia410Device second)
+            : base("cia410-two-safety-apps", Cia410Device.AddTo(Cia410Device.AddTo(WritablePdoRecords, first), second), null) { }
+    }
+
+    [Fact]
+    public async Task SeparateInverseRequiresItsOwnApplicationToBeValid()
+    {
+        using var rig = new MultiSafetyRig();
+        var mapping = new SrdoMapping()
+            .Add(new CanKit.Pro.CANopen.Pdo.PdoMappingEntry(0x6210, 1, 8),
+                new CanKit.Pro.CANopen.Pdo.PdoMappingEntry(0x6A11, 1, 8));
+        rig.Node.Safety().ConfigureSrdoProducer(1, mapping, System.TimeSpan.FromMilliseconds(25));
+        rig.Node.Safety().CommitSafetyConfiguration();
+        var signature = Cia410Safety.ComputeSignature(Cia410Class.C1, 0, 0, 0, 0);
+        await rig.WriteU16Async(0x63FF, 1, signature);
+        await rig.WriteU8Async(0x63FE, 0, 0xA5);
+        await rig.StartAsync();
+        await rig.Node.Safety().TriggerSrdoAsync(1);
+        await rig.DrainAsync();
+        Assert.Equal(0, rig.Count(0x121));
+
+        await rig.EnterPreOperationalAsync();
+        await rig.WriteU16Async(0x6BFF, 1, signature);
+        await rig.WriteU8Async(0x6BFE, 0, 0xA5);
+        await rig.StartAsync();
+        await rig.Node.Safety().TriggerSrdoAsync(1);
+        await rig.WaitForCountAsync(0x122, 1);
+        Assert.Equal((byte)0, rig.Payloads(0x121)[0][0]);
+        Assert.Equal((byte)255, rig.Payloads(0x122)[0][0]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResolutionChangeOrResetRequiresFreshSafetyCalibrationBeforeAcknowledgement(bool reset)
+    {
+        using var rig = new Rig(new Cia410Configuration { Safety = true });
+        rig.Device.SetMeasurement(Cia410Axis.Longitudinal, 1000);
+        await rig.FenceAsync();
+        await rig.WriteU8Async(0x6200, 5, 2);
+        await rig.WriteI16Async(0x6200, 1, 0);
+        var signature = Cia410Safety.ComputeSignature(Cia410Class.C1, 0, 0, 2, 0);
+        await rig.WriteU16Async(0x63FF, 1, signature);
+        await rig.WriteU8Async(0x63FE, 0, 0xA5);
+        if (reset)
+        {
+            await rig.ResetAsync(CanKit.Pro.CANopen.Nmt.NmtCommand.ResetNode);
+            await rig.WriteU8Async(0x6200, 5, 2);
+        }
+        else await rig.WriteU16Async(0x6000, 0, 10);
+        await rig.WriteU16Async(0x63FF, 1, signature);
+        Assert.Equal(0x80, (await rig.DownloadU8Async(0x63FE, 0, 0xA5))[0]);
+        Assert.False(rig.Device.IsSafetyValid);
+        await rig.WriteI16Async(0x6200, 1, 0);
+        await rig.WriteU16Async(0x63FF, 1, signature);
+        await rig.WriteU8Async(0x63FE, 0, 0xA5);
+        Assert.True(rig.Device.IsSafetyValid);
+        Assert.Equal(0, await rig.ReadU8Async(0x6210, 1));
+        Assert.Equal(0, await rig.ReadU8Async(0x6210, 2));
+    }
+
 }

@@ -56,7 +56,8 @@ application and communication signatures and valid sensor data. A failed gate
 suppresses transmission so consumers detect a safeguard timeout. The normal and
 inverted objects are checked for complementarity before sending. Reset Node clears
 the application acknowledgement, including a stored A5h: calibrated safety offsets
-are runtime state, so the application must reapply presets and recommit after reset.
+are runtime state, so scaled axes must receive fresh preset writes before acknowledgement can be restored.
+Resolution changes impose the same calibration requirement.
 
 As for the core CANopen Safety implementation, this is a protocol implementation,
 not an IEC 61508 certified safety component. Diverse sensor acquisition and the

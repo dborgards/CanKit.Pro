@@ -32,7 +32,9 @@ SDO aborts.
 
 One client serializes confirmed exchanges and matches both addresses and the
 object multiplexer. The default response timeout is one second and is configurable.
-Cancellation and disposal release pending callers. Use one client for concurrently
+The known-width upload overload handles responses without an indicated size while
+rejecting an explicitly wrong size. The raw overload returns all four data bytes
+when the peer does not specify their count. Cancellation and disposal release pending callers. Use one client for concurrently
 accessing the same ECU from one source address: the wire protocol has no transaction
 identifier beyond the SDO channel and multiplexer. `EmergencyReceived` reports CEMs;
 its `ProducerNodeId` is the J1939 source address, including addresses above 127.

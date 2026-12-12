@@ -22,9 +22,12 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
 {
     private bool ApplicationPermitsSrdo(int number)
     {
-        foreach (var entry in Safety.SrdoRecords.ReadMapping(_od, number))
-            if (ClaimantOf(entry.Index)?.Application is Application.ICanOpenSafetyApplication app && !app.IsSafetyValid) return false;
+        foreach (var (plain, inverted) in Safety.SrdoRecords.ReadMappingPairs(_od, number))
+            if (!Permits(plain.Index) || !Permits(inverted.Index)) return false;
         return true;
+
+        bool Permits(ushort index)
+            => ClaimantOf(index)?.Application is not Application.ICanOpenSafetyApplication app || app.IsSafetyValid;
     }
 
     private readonly int _srdoCount;

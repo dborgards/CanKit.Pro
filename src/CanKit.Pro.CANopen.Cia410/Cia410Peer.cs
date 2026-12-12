@@ -59,7 +59,7 @@ public sealed class Cia410Peer : ICanOpenProfilePeer
     {
         long resolution = await ReadAsync(Cia410Objects.Resolution, cancellationToken).ConfigureAwait(false);
         if (!Cia410Configuration.ValidResolution(resolution)) throw new InvalidOperationException("Peer reports a reserved resolution.");
-        return await ReadSlopeAsync(axis, wide, cancellationToken).ConfigureAwait(false) * resolution / 1000.0;
+        return await ReadSlopeAsync(axis, wide, cancellationToken).ConfigureAwait(false) * (resolution / 1000.0);
     }
     /// <summary>Reads the application parameters back, calculates 63FFh:01, acknowledges 63FEh
     /// and verifies the acknowledgement. The caller configures communication separately using

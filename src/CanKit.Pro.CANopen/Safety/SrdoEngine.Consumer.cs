@@ -164,7 +164,7 @@ internal sealed partial class SrdoEngine
         // Data the consumer cannot use is not received, as §8.1.3.1 leaves a short pair
         // unprocessed: a pair a mapped object refused neither validates the SRDO nor restarts the
         // SCT, which runs on from the last pair taken.
-        if (!Actuate(rt, first))
+        if (!Actuate(rt, first, data))
         {
             Invalidate(rt, SrdoInvalidReason.ActuationRefused);
             return;
@@ -186,13 +186,22 @@ internal sealed partial class SrdoEngine
     /// within the 8 bytes of a classic CAN frame; a longer payload never gets here.
     /// Writes under the OD lock, like the RPDO path. A rejected write is reported, not swallowed,
     /// and ends the pair there: false, with the objects before it written and the rest untouched.</summary>
-    private bool Actuate(SrdoRuntime rt, byte[] payload)
+    private bool Actuate(SrdoRuntime rt, byte[] payload, byte[] invertedPayload)
     {
         int offset = 0;
-        foreach (var entry in rt.Mapping)
+        for (int i = 0; i < rt.Mapping.Length; i++)
+        {
+            var entry = rt.Mapping[i];
+            var inverse = rt.InvertedMapping[i];
+            if (!Write(entry, payload) || (!entry.Equals(inverse) && !Write(inverse, invertedPayload))) return false;
+            offset += entry.ByteLength;
+        }
+        return true;
+
+        bool Write(Pdo.PdoMappingEntry entry, byte[] source)
         {
             var chunk = new byte[entry.ByteLength];
-            Buffer.BlockCopy(payload, offset, chunk, 0, entry.ByteLength);
+            Buffer.BlockCopy(source, offset, chunk, 0, entry.ByteLength);
             try { _od.WriteRawFrom(entry.Index, entry.Subindex, chunk, new(CanOpenWriteKind.Srdo)); }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.Collections.Generic.KeyNotFoundException)
             {
@@ -200,8 +209,7 @@ internal sealed partial class SrdoEngine
                     $"SRDO{rt.Number}: the mapped object 0x{entry.Index:X4}:{entry.Subindex:X2} rejected {entry.ByteLength} byte(s): {ex.Message}", ex));
                 return false;
             }
-            offset += entry.ByteLength;
+            return true;
         }
-        return true;
     }
 }

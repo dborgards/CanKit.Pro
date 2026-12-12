@@ -52,7 +52,7 @@ public sealed class Cia410J1939Peer : IDisposable
     {
         if (definition is null) throw new ArgumentNullException(nameof(definition));
         return CanOpenValueCodec.Decode(definition.DataType,
-            await ReadParameterAsync(definition.Index, definition.Subindex, cancellationToken).ConfigureAwait(false));
+            await _client.UploadAsync(SourceAddress, definition.Index, definition.Subindex, OdEntryLayout.FixedSize(definition.DataType), cancellationToken).ConfigureAwait(false));
     }
     /// <summary>Writes a writable profile entry through CiA 510 CAM services.</summary>
     public Task WriteAsync(Cia410ObjectDefinition definition, long value, CancellationToken cancellationToken = default)
@@ -67,7 +67,7 @@ public sealed class Cia410J1939Peer : IDisposable
     {
         var resolution = await ReadAsync(Cia410Objects.Resolution, cancellationToken).ConfigureAwait(false);
         if (!Cia410Configuration.ValidResolution(resolution)) throw new InvalidOperationException("Peer reports a reserved resolution.");
-        return await ReadAsync(Cia410Objects.Get(SlopeIndex(axis, wide)), cancellationToken).ConfigureAwait(false) * resolution / 1000.0;
+        return await ReadAsync(Cia410Objects.Get(SlopeIndex(axis, wide)), cancellationToken).ConfigureAwait(false) * (resolution / 1000.0);
     }
     /// <summary>Sets the selected preset in object units.</summary>
     public Task PresetAsync(Cia410Axis axis, int value, bool wide = false, CancellationToken cancellationToken = default)

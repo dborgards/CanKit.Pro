@@ -20,7 +20,10 @@ public sealed class Cia410J1939TransportTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => device.StartAsync(node, TimeSpan.FromSeconds(1), stop.Token));
         Assert.Single(node.Sent);
         Assert.Equal(0xFC64u, node.Sent[0].Pgn);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => device.StartAsync(node, TimeSpan.FromSeconds(1)));
+        using var retryStop = new CancellationTokenSource();
+        node.OnSend = retryStop.Cancel;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => device.StartAsync(node, TimeSpan.FromSeconds(1), retryStop.Token));
+        Assert.Equal(2, node.Sent.Count);
     }
 
     [Fact]
@@ -42,7 +45,7 @@ public sealed class Cia410J1939TransportTests
     public void PeerFiltersSourceAndMalformedFramesAndDetaches()
     {
         using var node = new Node();
-        var peer = new Cia410J1939Peer(node, 42);
+        using var peer = new Cia410J1939Peer(node, 42);
         var values = new List<int>();
         peer.ValueReceived += (_, value) => values.Add(value.Value);
         var message = Cia410J1939.Encode(Cia410Objects.SlopeLong16, -100);
@@ -54,6 +57,31 @@ public sealed class Cia410J1939TransportTests
         node.Receive(new J1939Message(message.Pgn, message.Payload, sourceAddress: 42));
         Assert.Equal(new[] { -100 }, values);
         Assert.Throws<ArgumentOutOfRangeException>(() => new Cia410J1939Peer(node, 255));
+    }
+
+    [Fact]
+    public async Task FailedFirstSendCanBeRetried()
+    {
+        using var device = new Cia410J1939Device(new Cia410Configuration { Transport = Cia410Transport.J1939 });
+        using var node = new Node { OnSend = () => throw new J1939NoAddressException() };
+        await Assert.ThrowsAsync<J1939NoAddressException>(() => device.StartAsync(node, TimeSpan.FromSeconds(1)));
+        using var stop = new CancellationTokenSource();
+        node.OnSend = stop.Cancel;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => device.StartAsync(node, TimeSpan.FromSeconds(1), stop.Token));
+        Assert.Equal(2, node.Sent.Count);
+    }
+
+    [Fact]
+    public async Task ConcurrentStartIsRejectedWhileOriginalLoopKeepsRunning()
+    {
+        using var device = new Cia410J1939Device(new Cia410Configuration { Transport = Cia410Transport.J1939 });
+        using var node = new Node();
+        using var stop = new CancellationTokenSource();
+        var running = device.StartAsync(node, TimeSpan.FromSeconds(30), stop.Token);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => device.StartAsync(node, TimeSpan.FromSeconds(1)));
+        Assert.False(running.IsCompleted);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
     }
 
     private sealed class Node : IJ1939Node

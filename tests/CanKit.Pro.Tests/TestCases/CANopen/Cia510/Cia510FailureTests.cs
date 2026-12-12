@@ -112,6 +112,43 @@ public sealed class Cia510FailureTests
         Assert.Throws<ObjectDisposedException>(() => server.PublishEmergency(new EmcyMessage(0, 0, 0)));
     }
 
+    [Fact]
+    public void FailingErrorSubscriberDoesNotBlockOtherSubscribers()
+    {
+        using var node = new Cia510TestNode();
+        using var server = new Cia510Server(node, new BrokenDictionary());
+        server.BackgroundExceptionOccurred += (_, _) => throw new InvalidOperationException("subscriber failure");
+        Exception? observed = null;
+        server.BackgroundExceptionOccurred += (_, failure) => observed = failure;
+        node.Receive(new J1939Message(0x500, new byte[] { 0x40, 0, 0x20, 0, 0, 0, 0, 0 }, sourceAddress: 1, destinationAddress: 42));
+        Assert.Equal("sensor access failed", observed?.Message);
+        Assert.Equal((uint)SdoAbortCode.General, BitConverter.ToUInt32(node.Sent.Last().Payload.ToArray(), 4));
+    }
+
+    [Fact]
+    public async Task FailedAbortSendPreservesOriginalTimeout()
+    {
+        using var node = new Cia510TestNode();
+        node.OnSend = request => request.Payload.Span[0] == 0x80
+            ? throw new InvalidOperationException("abort transport failed") : Task.CompletedTask;
+        using var client = new Cia510Client(node, TimeSpan.FromMilliseconds(20));
+        var failure = await Assert.ThrowsAsync<SdoAbortException>(() => client.UploadAsync(1, 0x2000));
+        Assert.Equal((uint)SdoAbortCode.SdoProtocolTimedOut, failure.AbortCode);
+        Assert.Equal(SdoAbortOrigin.Local, failure.Origin);
+        Assert.Equal(2, node.Sent.Count);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public async Task InvalidExpectedWidthIsRefusedBeforeSending(int size)
+    {
+        using var node = new Cia510TestNode();
+        using var client = new Cia510Client(node);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.UploadAsync(1, 0x2000, 0, size));
+        Assert.Empty(node.Sent);
+    }
+
     private sealed class BrokenDictionary : ICia510DataDictionary
     {
         public byte[] Upload(ushort index, byte subindex) => throw new InvalidOperationException("sensor access failed");

@@ -73,7 +73,10 @@ public sealed class Cia410Configuration
                 if (!Is32Bit || IncludeOtherWidth) result.Add(MakePdo(1, false, false));
                 if (Is32Bit || IncludeOtherWidth) result.Add(MakePdo(2, true, false));
             }
-            else result.Add(MakePdo(1, Is32Bit, PdoMapping == Cia410PdoMapping.Special1));
+            else
+            {
+                result.Add(MakePdo(1, Is32Bit, PdoMapping == Cia410PdoMapping.Special1));
+            }
             return result.AsReadOnly();
         }
     }

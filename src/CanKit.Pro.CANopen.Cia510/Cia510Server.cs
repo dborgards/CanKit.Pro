@@ -74,7 +74,7 @@ public sealed class Cia510Server : IDisposable
     private async Task SendBackgroundAsync(J1939Message message)
     {
         try { await _node.SendAsync(message, _stop.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
         catch (Exception ex) { Report(ex); }
     }
     private void Report(Exception exception)

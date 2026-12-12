@@ -7,6 +7,7 @@ namespace CanKit.Pro.CANopen.Cia510
         public void Dispose() { }
         public System.Threading.Tasks.Task DownloadAsync(byte serverAddress, ushort index, byte subindex, System.ReadOnlyMemory<byte> value, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex = 0, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex, int expectedSize, System.Threading.CancellationToken cancellationToken = default) { }
     }
     public sealed class Cia510ObjectDictionary : CanKit.Pro.CANopen.Cia510.ICia510DataDictionary
     {

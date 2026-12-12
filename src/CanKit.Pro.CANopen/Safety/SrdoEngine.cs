@@ -91,7 +91,9 @@ internal sealed partial class SrdoEngine : IDisposable
         {
             rt.Direction = SrdoDirection.None;
         }
-        rt.Mapping = SrdoRecords.ReadMapping(_od, srdoNumber);
+        var pairs = SrdoRecords.ReadMappingPairs(_od, srdoNumber);
+        rt.Mapping = Array.ConvertAll(pairs, pair => pair.Plain);
+        rt.InvertedMapping = Array.ConvertAll(pairs, pair => pair.Inverted);
         rt.TotalBytes = 0;
         foreach (var e in rt.Mapping) rt.TotalBytes += e.ByteLength;
         rt.ConfigurationValid = rt.Direction != SrdoDirection.None && SrdoRecords.IsConfigurationValid(_od, srdoNumber);
@@ -339,6 +341,7 @@ internal sealed partial class SrdoEngine : IDisposable
         public uint CobId1 { get; set; }
         public uint CobId2 { get; set; }
         public PdoMappingEntry[] Mapping { get; set; } = Array.Empty<PdoMappingEntry>();
+        public PdoMappingEntry[] InvertedMapping { get; set; } = Array.Empty<PdoMappingEntry>();
         public int TotalBytes { get; set; }
         public bool ConfigurationValid { get; set; }
         public bool IsValid { get; set; }
