@@ -183,6 +183,8 @@ nav:
       - Requirements (English): requirements/SRS-CanKit.Pro-en.md
   - Development:
       - Contributing: contributing.md
+      - CANopen conformance strategy: testing/canopen-conformance-strategy.md
+      - DS312 coverage plan: testing/ds312-coverage-plan.md
       - Release process: release-process.md
       - Supply chain (SBOM): supply-chain.md
       - Versioning and API stability: decisions/0001-versioning-and-api-stability.md
