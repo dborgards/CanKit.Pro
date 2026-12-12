@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopen.Cia410;
@@ -79,6 +81,62 @@ public sealed class Cia410DescriptionTests
     public void IncompatibleDescriptionsAreRejected(int resolution, int type, uint deviceType)
     {
         Assert.Throws<ArgumentException>(() => new ProfileRig(Description(resolution, type, deviceType), new Cia410Configuration()));
+    }
+
+    [Theory]
+    [InlineData(Cia410Class.C1, false)]
+    [InlineData(Cia410Class.C1, true)]
+    [InlineData(Cia410Class.C4, false)]
+    [InlineData(Cia410Class.C4, true)]
+    public async Task AdoptedSafetyParametersRequireFreshCalibration(Cia410Class kind, bool acknowledged)
+    {
+        var configuration = new Cia410Configuration { Class = kind, Safety = true };
+        var signature = Cia410Safety.ComputeSignature(kind, 42, configuration.HasLateral ? 84 : 0, 2, configuration.HasLateral ? (byte)2 : (byte)0);
+        using var rig = new ProfileRig(SafetyDescription(configuration, signature, acknowledged), configuration);
+        Assert.False(rig.Device.IsSafetyValid);
+        Assert.Equal(0, await rig.ReadU8Async(0x63FE, 0));
+        rig.Device.SetMeasurement(Cia410Axis.Longitudinal, 1000);
+        if (configuration.HasLateral) rig.Device.SetMeasurement(Cia410Axis.Lateral, 2000);
+        await rig.FenceAsync();
+        Assert.Equal(0x80, (await rig.DownloadU8Async(0x63FE, 0, 0xA5))[0]);
+        byte preset = configuration.Is32Bit ? (byte)3 : (byte)1;
+        if (configuration.Is32Bit) await rig.WriteI32Async(0x6200, preset, 42);
+        else await rig.WriteI16Async(0x6200, preset, 42);
+        if (configuration.HasLateral)
+        {
+            await rig.WriteU16Async(0x63FF, 1, signature);
+            Assert.Equal(0x80, (await rig.DownloadU8Async(0x63FE, 0, 0xA5))[0]);
+            await rig.WriteI32Async(0x6200, (byte)(preset + 1), 84);
+        }
+        await rig.WriteU16Async(0x63FF, 1, signature);
+        await rig.WriteU8Async(0x63FE, 0, 0xA5);
+        Assert.True(rig.Device.IsSafetyValid);
+        Assert.Equal(42, await rig.ReadU8Async(configuration.Is32Bit ? (ushort)0x6310 : (ushort)0x6210, 1));
+    }
+
+    private static string SafetyDescription(Cia410Configuration configuration, ushort signature, bool acknowledged)
+    {
+        var groups = Cia410Objects.All.GroupBy(d => d.Index).ToArray();
+        var text = new StringBuilder("[FileInfo]\nEDSVersion=4.0\n[DeviceInfo]\nVendorNumber=1\n[OptionalObjects]\n");
+        text.AppendLine($"SupportedObjects={groups.Length}");
+        for (int i = 0; i < groups.Length; i++) text.AppendLine($"{i + 1}=0x{groups[i].Key:X4}");
+        foreach (var group in groups)
+        {
+            bool record = group.Count() > 1;
+            if (record) text.AppendLine($"[{group.Key:X4}]\nParameterName=Record\nObjectType=9\nSubNumber={group.Count()}");
+            foreach (var d in group)
+            {
+                long value = d.InitialValue;
+                if (d.Index == 0x6200 && d.Subindex > 0) value = d.Subindex <= 4 ? (d.Subindex % 2 == 1 ? 42 : 84) : 2;
+                if (d.Index == 0x63FE) value = acknowledged ? 0xA5 : 0;
+                if (d.Index == 0x63FF && d.Subindex == 1) value = signature;
+                if (d.Index == 0x67FF) value = configuration.DeviceType.Value;
+                var section = record ? $"{d.Index:X4}sub{d.Subindex:X}" : $"{d.Index:X4}";
+                var access = d.Access == OdAccess.ReadOnly ? "ro" : "rw";
+                text.AppendLine($"[{section}]\nParameterName={d.Name}\nObjectType=7\nDataType={(int)d.DataType}\nAccessType={access}\nDefaultValue={value}\nPDOMapping={(d.PdoMappable ? 1 : 0)}\nSRDOMapping={(d.SrdoMappable ? 1 : 0)}");
+            }
+        }
+        return text.ToString();
     }
 
 }

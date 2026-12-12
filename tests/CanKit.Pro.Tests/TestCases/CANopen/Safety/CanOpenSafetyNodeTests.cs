@@ -9,6 +9,7 @@ using CanKit.Abstractions.API.Can.Definitions;
 using CanKit.Abstractions.API.Common.Definitions;
 using CanKit.Core;
 using CanKit.Pro.CANopen;
+using CanKit.Pro.CANopen.Cia410;
 using CanKit.Pro.CANopen.Lss;
 using CanKit.Pro.CANopen.Nmt;
 using CanKit.Pro.CANopen.Pdo;
@@ -836,6 +837,46 @@ public class CanOpenSafetyNodeTests : IClassFixture<VirtualAdapterFixture>
         service.Handed(cob1 + 1).Should().Be(0, "nor the inverted half of the held pair");
     }
 
+    [Fact]
+    public async Task A_Queued_Pair_Rechecks_Application_Validity_Before_Its_First_Frame()
+    {
+        var session = NewSession();
+        using var bus = Open(session, 1);
+        using var wire = new Wire(session, 2);
+        var clock = new ManualTimeSource();
+        var service = new HoldingService(new CanBusService(bus));
+        var device = new Cia410Device(new Cia410Configuration { Safety = true });
+        var options = Cia410Device.AddTo(new CanOpenNodeOptions { SrdoCount = 2 }, device);
+        using var node = new CanOpenNode(service, Producer, options, ownsService: true, clock);
+        device.ConfigureSafety(node);
+        node.Safety().ConfigureSrdoProducer(2, Cia410Safety.DefaultMapping(Cia410Class.C1), TimeSpan.FromMilliseconds(25), 0x141, 0x142);
+        node.Safety().CommitSafetyConfiguration();
+        node.ObjectDictionary.WriteUnsigned(0x1029, 3, 1); // retain Operational on sensor failure
+        node.ObjectDictionary.WriteUnsigned(0x63FF, 1, Cia410Safety.ComputeSignature(Cia410Class.C1, 0, 0, 0, 0));
+        Settle(node);
+        node.ObjectDictionary.WriteUnsigned(0x63FE, 0, 0xA5);
+        wire.SendNmt(NmtCommand.Start, Producer);
+        await WaitUntilAsync(() => node.State == NmtState.Operational, "start");
+        uint cob1 = 0x0FFu + 2 * Producer;
+        Advance(clock, node, TimeSpan.FromMilliseconds(Producer));
+        await WaitUntilAsync(() => service.Handed(cob1) == 1, "first pair held");
+        SrdoPairInFlight(node, 2).Should().BeTrue();
+        service.Handed(0x141).Should().Be(0);
+
+        device.SetSensorDefect(Cia410Axis.Longitudinal, true);
+        Settle(node);
+        device.IsSafetyValid.Should().BeFalse();
+        node.State.Should().Be(NmtState.Operational);
+        service.Release();
+        await WaitUntilAsync(() => !SrdoPairInFlight(node, 1) && !SrdoPairInFlight(node, 2), "both links completed");
+        service.Handed(0x141).Should().Be(0, "the queued pair must recheck its application when the preceding send releases");
+        service.Handed(0x142).Should().Be(0);
+
+        device.SetSensorDefect(Cia410Axis.Longitudinal, false);
+        Advance(clock, node, TimeSpan.FromMilliseconds(25));
+        await WaitUntilAsync(() => service.Handed(0x142) == 1, "valid application resumes transmission");
+    }
+
     /// <summary>The check before each frame cannot see a thread that has passed it and is still
     /// on its way to the service. Each frame of a pair is therefore handed over with the token of
     /// its Operational period, which leaving Operational cancels: a send whose task has not started
@@ -1256,6 +1297,31 @@ public class CanOpenSafetyNodeTests : IClassFixture<VirtualAdapterFixture>
         od.WriteUnsigned(0x1301, 0x01, 0);   // SRDO 1 deleted
         od.Invoking(o => o.AddU16(0x2001, 0x00, 0x0001)).Should().NotThrow("no existing SRDO maps 0x2001 any more");
         od.Invoking(o => o.AddU8(0x2000, 0x00, 0x01)).Should().Throw<InvalidOperationException>("SRDO 2 still exists");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_Separate_Inverse_Of_An_Existing_Srdo_Cannot_Be_Redeclared(bool consumer)
+    {
+        var session = NewSession();
+        using var bus = Open(session, 1);
+        using var node = OpenClocked(bus, Producer, new ManualTimeSource(), srdoCount: 1);
+        var od = node.ObjectDictionary;
+        od.AddRaw(0x2000, 0, OdDataType.Unsigned8, new byte[] { 0x5A }, OdAccess.ReadWrite, false).SrdoMappable = true;
+        od.AddRaw(0x2001, 0, OdDataType.Unsigned8, new byte[] { 0xA5 }, OdAccess.ReadWrite, false).SrdoMappable = true;
+        var mapping = new SrdoMapping().Add(new PdoMappingEntry(0x2000, 0, 8), new PdoMappingEntry(0x2001, 0, 8));
+        if (consumer) node.Safety().ConfigureSrdoConsumer(1, mapping, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(20), 0x125, 0x126);
+        else node.Safety().ConfigureSrdoProducer(1, mapping, TimeSpan.FromMilliseconds(25));
+        node.Safety().CommitSafetyConfiguration();
+
+        od.Invoking(o => o.AddU16(0x2001, 0, 1)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*0x2001:00*SRDO 1*");
+        od.TryGet(0x2001, 0, out var kept).Should().BeTrue();
+        kept.DataType.Should().Be(OdDataType.Unsigned8);
+        od.ReadUnsigned(0x13FE, 0).Should().Be(0xA5);
+        od.WriteUnsigned(0x1301, 1, 0);
+        od.Invoking(o => o.AddU16(0x2001, 0, 1)).Should().NotThrow("the SRDO has been deleted");
     }
 
     /// <summary>A mapping that cannot be built does not reach the record: the configured SRDO

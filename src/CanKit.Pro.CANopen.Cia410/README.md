@@ -57,7 +57,8 @@ suppresses transmission so consumers detect a safeguard timeout. The normal and
 inverted objects are checked for complementarity before sending. Reset Node clears
 the application acknowledgement, including a stored A5h: calibrated safety offsets
 are runtime state, so scaled axes must receive fresh preset writes before acknowledgement can be restored.
-Resolution changes impose the same calibration requirement.
+Resolution changes and attachment from an EDS/DCF impose the same calibration
+requirement. A stored preset or acknowledgement does not restore runtime calibration.
 
 As for the core CANopen Safety implementation, this is a protocol implementation,
 not an IEC 61508 certified safety component. Diverse sensor acquisition and the

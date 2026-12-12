@@ -128,6 +128,12 @@ public sealed partial class Cia410Device : ICanOpenApplication, ICanOpenSafetyAp
         if (!od.TryReadUnsigned(Shift(0x6000), 0, out var resolution) || !Cia410Configuration.ValidResolution(resolution))
             throw new ArgumentException("Invalid resolution in device description.");
         _safetyResolution = (ushort)resolution;
+        if (_fromDescription && _configuration.Safety)
+        {
+            // Presets in the file carry no runtime calibration against a physical sample.
+            InvalidateSafetyCalibration();
+            host.WriteOwn(Shift(0x63FE), 0, new byte[] { 0 });
+        }
         CommandEntries = commands.AsReadOnly();
         host.SetDeviceType(_configuration.LogicalDevice, _configuration.DeviceType);
         if (!_fromDescription)

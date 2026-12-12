@@ -204,8 +204,9 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
         for (int n = 1; n <= _srdoCount; n++)
         {
             if (!_od.TryReadUnsigned(SrdoRecords.CommIndex(n), 0x01, out var direction) || direction == 0) continue;
-            foreach (var entry in SrdoRecords.ReadMapping(_od, n))
-                if (entry.Index == index && entry.Subindex == subindex) return n;
+            foreach (var (plain, inverted) in SrdoRecords.ReadMappingPairs(_od, n))
+                if ((plain.Index == index && plain.Subindex == subindex)
+                    || (inverted.Index == index && inverted.Subindex == subindex)) return n;
         }
         return null;
     }
@@ -719,7 +720,7 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
         _srdoInFlight[srdoNumber] = true;
         var period = CurrentSrdoSendPeriod();
         var link = _srdoSendChain.ContinueWith(
-            _ => SendSrdoPairAsync(pair, period),
+            _ => StartSrdoPairAsync(srdoNumber, pair, period),
             CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
         _srdoSendChain = link;
         _ = link.ContinueWith(
@@ -770,6 +771,26 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
 
     /// <summary>Test seam, actor only: whether a pair of SRDO <paramref name="srdoNumber"/> is in flight.</summary>
     internal bool SrdoPairInFlightForTests(int srdoNumber) => _srdoInFlight[srdoNumber];
+
+    // A different SRDO can hold this link on the chain after the engine sampled it.
+    // Recheck the application on its actor once the link reaches the front. Await only
+    // the gate there; driver handoff and confirmations still run outside the actor.
+    private async Task StartSrdoPairAsync(int srdoNumber, SrdoPair pair, CancellationToken period)
+    {
+        try
+        {
+            if (await _actor.PostAsync(() => ApplicationPermitsSrdo(srdoNumber), period).ConfigureAwait(false))
+                await SendSrdoPairAsync(pair, period).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (period.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+    }
 
     // Reserve the complete pair. LSS may suppress a pair before it starts, but cannot start
     // switching between its plain and inverted frames. Notifications wait until the reservation
