@@ -241,6 +241,7 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
         _srdoInFlight = new bool[_srdoCount + 1];
         _srdoPending = new SrdoPair?[_srdoCount + 1];
         _srdo = new Safety.SrdoEngine(_actor, _actor.TimeSource, _deadlines, _od, _nodeId, _srdoCount, this);
+        _srdo.ApplicationPermitsTransmission = ApplicationPermitsSrdo;
         _heartbeatProducer = new HeartbeatProducer(_actor, () => _disposed == 0, EmitPeriodicHeartbeat);
         _heartbeatConsumer = new HeartbeatConsumer(_deadlines);
         _heartbeatConsumer.TimedOut += (producer, timeout) => RaiseHeartbeatTimeout(producer, timeout);

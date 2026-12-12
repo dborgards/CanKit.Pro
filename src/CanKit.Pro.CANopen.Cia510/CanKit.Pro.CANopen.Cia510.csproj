@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>CiA 510 CANopen SDO and EMCY services over J1939 parameter groups.</Description>
+    <PackageTags>$(PackageTags);CANopen;CiA 510;J1939;SDO;EMCY</PackageTags>
+    <PackageValidationBaselineVersion></PackageValidationBaselineVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../CanKit.Pro.CANopen/CanKit.Pro.CANopen.csproj" />
+    <ProjectReference Include="../CanKit.Pro.J1939/CanKit.Pro.J1939.csproj" />
+  </ItemGroup>
+</Project>

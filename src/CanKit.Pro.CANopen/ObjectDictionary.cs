@@ -146,6 +146,15 @@ public sealed class ObjectDictionary
         bool pdoMappable = true)
         => Add(index, subindex, OdDataType.Integer32, access, EncodeU32(unchecked((uint)value)), pdoMappable);
 
+    /// <summary>Declares a read-only, SRDO-only process entry. The entry cannot be mapped
+    /// into a PDO. Intended for profile-specific normal and inverted safety sequences.</summary>
+    public OdEntry AddSafetyRaw(ushort index, byte subindex, OdDataType dataType, byte[] value)
+    {
+        var entry = AddRaw(index, subindex, dataType, value, OdAccess.ReadOnly, pdoMappable: false);
+        entry.SrdoMappable = true;
+        return entry;
+    }
+
     /// <summary>Adds or replaces an entry of any <see cref="OdDataType"/> from its raw
     /// little-endian bytes. Fixed-width types must be given exactly their width; the strings and
     /// <see cref="OdDataType.Domain"/> take any length (may be empty; resized on later writes).</summary>

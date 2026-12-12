@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>CiA 410 inclinometer device and tool profiles, CANopen Safety and J1939 mapping.</Description>
+    <PackageTags>$(PackageTags);CANopen;CiA 410;J1939</PackageTags>
+    <PackageValidationBaselineVersion></PackageValidationBaselineVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../CanKit.Pro.CANopen/Utils/IsExternalInit.cs" Link="Utils/IsExternalInit.cs" />
+    <ProjectReference Include="../CanKit.Pro.CANopen/CanKit.Pro.CANopen.csproj" />
+    <ProjectReference Include="../CanKit.Pro.CANopen.Cia510/CanKit.Pro.CANopen.Cia510.csproj" />
+  </ItemGroup>
+</Project>

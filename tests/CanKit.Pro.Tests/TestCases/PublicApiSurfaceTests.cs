@@ -48,6 +48,8 @@ public class PublicApiSurfaceTests
         ("CanKit.Pro.CANopen", "CanKit.Pro.CANopen"),
         ("CanKit.Pro.CANopen.Cia401", "CanKit.Pro.CANopen.Cia401"),
         ("CanKit.Pro.CANopen.Cia408", "CanKit.Pro.CANopen.Cia408"),
+        ("CanKit.Pro.CANopen.Cia410", "CanKit.Pro.CANopen.Cia410"),
+        ("CanKit.Pro.CANopen.Cia510", "CanKit.Pro.CANopen.Cia510"),
         ("CanKit.Pro.J1939", "CanKit.Pro.J1939"),
         ("CanKit.Pro.Uds", "CanKit.Pro.Uds"),
     };

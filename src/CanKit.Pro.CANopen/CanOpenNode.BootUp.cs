@@ -434,7 +434,7 @@ internal sealed partial class CanOpenNode
         for (int n = 1; n <= SrdoRecords.MaxSrdoCount; n++)
         {
             if (!objects.TryGetValue(SrdoRecords.CommIndex(n), out var record)) continue;
-            foreach (var entry in EntriesOf(record))
+            foreach (var entry in EntriesOf(record, description))
             {
                 if (entry.Subindex == 0x01 && ParseUnsigned(nodeId, entry, out _) is > 0 and <= byte.MaxValue) return true;
             }

@@ -1,0 +1,42 @@
+namespace CanKit.Pro.CANopen.Cia510
+{
+    public sealed class Cia510Client : System.IDisposable
+    {
+        public Cia510Client(CanKit.Pro.J1939.IJ1939Node node, System.TimeSpan? timeout = default) { }
+        public event System.EventHandler<CanKit.Pro.CANopen.Emcy.EmcyMessage>? EmergencyReceived;
+        public void Dispose() { }
+        public System.Threading.Tasks.Task DownloadAsync(byte serverAddress, ushort index, byte subindex, System.ReadOnlyMemory<byte> value, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex = 0, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex, int expectedSize, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class Cia510ObjectDictionary : CanKit.Pro.CANopen.Cia510.ICia510DataDictionary
+    {
+        public Cia510ObjectDictionary(CanKit.Pro.CANopen.ObjectDictionary dictionary) { }
+        public void Download(ushort index, byte subindex, System.ReadOnlyMemory<byte> value, bool sizeIndicated) { }
+        public byte[] Upload(ushort index, byte subindex) { }
+    }
+    public static class Cia510Protocol
+    {
+        public const uint Cam11 = 1280u;
+        public const uint Cam21 = 1536u;
+        public const uint Cem = 64616u;
+        public static CanKit.Pro.J1939.J1939Message ClientMessage(byte destination, System.ReadOnlyMemory<byte> payload) { }
+        public static CanKit.Pro.CANopen.Emcy.EmcyMessage DecodeEmergency(CanKit.Pro.J1939.J1939Message message) { }
+        public static CanKit.Pro.J1939.J1939Message EmergencyMessage(CanKit.Pro.CANopen.Emcy.EmcyMessage emergency) { }
+        public static CanKit.Pro.J1939.J1939Message ServerMessage(byte destination, System.ReadOnlyMemory<byte> payload) { }
+    }
+    public sealed class Cia510Server : System.IDisposable
+    {
+        public Cia510Server(CanKit.Pro.J1939.IJ1939Node node, CanKit.Pro.CANopen.Cia510.ICia510DataDictionary dictionary) { }
+        public Cia510Server(CanKit.Pro.J1939.IJ1939Node node, CanKit.Pro.CANopen.ObjectDictionary dictionary) { }
+        public event System.EventHandler<System.Exception>? BackgroundExceptionOccurred;
+        public void Dispose() { }
+        public void PublishEmergency(CanKit.Pro.CANopen.Emcy.EmcyMessage emergency) { }
+        public System.Threading.Tasks.Task SendEmergencyAsync(CanKit.Pro.CANopen.Emcy.EmcyMessage emergency, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public interface ICia510DataDictionary
+    {
+        void Download(ushort index, byte subindex, System.ReadOnlyMemory<byte> value, bool sizeIndicated);
+        byte[] Upload(ushort index, byte subindex);
+    }
+}

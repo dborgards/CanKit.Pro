@@ -24,6 +24,7 @@ internal sealed partial class SrdoEngine : IDisposable
     private readonly ISrdoEngineHost _host;
     private readonly SrdoRuntime?[] _runtimes;
     private readonly SrdoState[] _snapshots;
+    internal Func<int, bool>? ApplicationPermitsTransmission { get; set; }
     private bool _operational;
     private bool _disposed;
 
@@ -90,7 +91,9 @@ internal sealed partial class SrdoEngine : IDisposable
         {
             rt.Direction = SrdoDirection.None;
         }
-        rt.Mapping = SrdoRecords.ReadMapping(_od, srdoNumber);
+        var pairs = SrdoRecords.ReadMappingPairs(_od, srdoNumber);
+        rt.Mapping = Array.ConvertAll(pairs, pair => pair.Plain);
+        rt.InvertedMapping = Array.ConvertAll(pairs, pair => pair.Inverted);
         rt.TotalBytes = 0;
         foreach (var e in rt.Mapping) rt.TotalBytes += e.ByteLength;
         rt.ConfigurationValid = rt.Direction != SrdoDirection.None && SrdoRecords.IsConfigurationValid(_od, srdoNumber);
@@ -208,6 +211,12 @@ internal sealed partial class SrdoEngine : IDisposable
     /// throws is reported and the cycle goes on.</summary>
     private void Transmit(SrdoRuntime rt)
     {
+        if (ApplicationPermitsTransmission is { } permits && !permits(rt.Number))
+        {
+            SetInvalid(rt, SrdoInvalidReason.ConfigurationInvalid);
+            ScheduleCycle(rt, rt.CycleTime);
+            return;
+        }
         if (BuildPayload(rt) is not { } payload)
         {
             // Not a pair padded or cut to fit: no pair at all, and no further cycle until the
@@ -218,7 +227,22 @@ internal sealed partial class SrdoEngine : IDisposable
         }
         try
         {
-            _host.SendPair(rt.Number, rt.CobId1, payload, rt.CobId2, SrdoFrames.Invert(payload));
+            var inverted = SrdoFrames.Invert(payload);
+            int offset = 0;
+            foreach (var (plain, inverse) in SrdoRecords.ReadMappingPairs(_od, rt.Number))
+            {
+                if (!plain.Equals(inverse))
+                {
+                    if (!_od.TryReadRaw(inverse.Index, inverse.Subindex, out var raw) || raw.Length != inverse.ByteLength)
+                    { SetInvalid(rt, SrdoInvalidReason.MappedObjectUnavailable); return; }
+                    for (int i = 0; i < raw.Length; i++)
+                        if (raw[i] != inverted[offset + i]) { SetInvalid(rt, SrdoInvalidReason.Mismatch); return; }
+                    raw.CopyTo(inverted, offset);
+                }
+                offset += plain.ByteLength;
+            }
+            if (!rt.IsValid) SetValid(rt);
+            _host.SendPair(rt.Number, rt.CobId1, payload, rt.CobId2, inverted);
         }
         catch (Exception ex)
         {
@@ -317,6 +341,7 @@ internal sealed partial class SrdoEngine : IDisposable
         public uint CobId1 { get; set; }
         public uint CobId2 { get; set; }
         public PdoMappingEntry[] Mapping { get; set; } = Array.Empty<PdoMappingEntry>();
+        public PdoMappingEntry[] InvertedMapping { get; set; } = Array.Empty<PdoMappingEntry>();
         public int TotalBytes { get; set; }
         public bool ConfigurationValid { get; set; }
         public bool IsValid { get; set; }
