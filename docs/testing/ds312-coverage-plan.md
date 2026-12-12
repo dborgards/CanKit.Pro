@@ -1,25 +1,24 @@
 # DS312 coverage and implementation plan
 
 Companion to the [CANopen conformance test strategy](canopen-conformance-strategy.md).
-This is an initial source inventory and backlog, inspected against repository commit
-`fe8d800243ad9664f4e04c597f7aaa6db92d6700`. Existing tests below are **candidate evidence**:
-their presence has not established complete coverage of the supplied test plans. Family rows
-must be expanded into leaf cases before calculating coverage or claiming a pass.
+The inventory distinguishes [executable PDO mapping cases](#executable-pdo-mapping-cases)
+from candidate tests and open work. Track each selected device and configuration separately.
+No family row establishes complete coverage of a test plan.
 
 ## Baseline and ownership
 
 | Suite | Source / obligation | Existing entry point | Gap and responsible area |
 | --- | --- | --- | --- |
-| General dependency | CiA 312-1 §§4–6: generic plus profile EDS/device tests | CANopen protocol tests and diagnostic runner | CanKit.Pro: obtain/inventory CiA 310-1 v1.0.5 and reconcile with the implemented CiA 301 edition |
+| General dependency | CiA 312-1 §§4–6 | CiA 310-1 v1.1.0 Table 24 subset below | Inventory remaining steps and reconcile v1.0.5 with v1.1.0 and the applicable CiA 301 edition |
 | Static EDS/DCF | CiA 312-1 §5; 312-2 §5; 312-4 §6 | EdsDcfNet loading and profile fixtures | eds-dcf-net: [#730](https://github.com/dborgards/eds-dcf-net/issues/730) for static profile rules; CanKit.Pro: checker result/fixture integration and file-to-device comparison |
-| Performance | CiA 312-1 §7; 312-2 §7 | Virtual clocks and runner period statistics | Bench/test owner: obtain applicable CiA 313 parts, define calibrated measurement and bus-load campaign; host statistics are not conformance evidence |
+| Performance | CiA 312-1 §7 and 312-2 §7 | CiA 308 v1.0.1 §§5–6 for measurement definitions and load scenarios | Resolve the CiA 313 reference before claiming Performance. Bench calibration and bus load measurements remain open. |
 | Upper/interoperability | CiA 312-1 §8; 312-2 §8 and informative Annex B; 312-4 §8 | Profile process models and end-to-end tests | Application/bench owner: define device-specific upper procedures and independent peers; no blanket interoperability claim |
-| CiA 408 | Package baseline CiA 408 v2.2.0; SRS FR-CO-080 | `Cia408ObjectsTests`, `Cia408StateMachineTests`, `Cia408Device*Tests`, `Cia408PeerTests`, `Cia408EndToEndTests` | Profile owner: obtain applicable test plan or derive explicitly project-defined cases from CiA 408; 312-4 is not its test plan |
+| CiA 408 | CiA 408 v2.2.0 and FR-CO-080 | Mixed modules and the pQ valve below plus the existing `Cia408` profile tests | An applicable conformance plan is still needed. CiA 312-4 covers CiA 425. |
 
-The static upstream work is planned, not a fulfilled dependency. Its issue currently proposes
-CiA 401 first and later CiA 408/402, excludes bus/runtime tests, and leaves activation/severity
-choices open. Do not assume proposed `PRF001`–`PRF004` identifiers or CLI switches are stable.
-Upstream defaults such as warning severity must not silently weaken a conformance gate.
+The initial upstream 401 and 408 checks have landed in eds-dcf-net. The tests below use the
+generic validation available in the repository's pinned library. A pinned profile-aware
+checker and a complete EDS verdict remain open. Preserve warning-level findings when
+integrating the upstream profile pass.
 
 ## CiA 312-2: generic I/O
 
@@ -56,21 +55,65 @@ Source ambiguities require review. For example, Table 1's repeated references to
 and 5.2.3 must be reconciled with §4.2's instruction to run chapters 5–8 per applicable logical
 device. Record the interpretation and its affected cases; do not silently omit device tests.
 
-### First executable vertical slice
+### Executable PDO mapping cases
 
-Use `DS312-2-DEV-DI-MAP` after resolving the relevant version differences:
+Run the cases from the repository root with the pinned SDK. The normal CI suite includes
+them. The filter below isolates the virtual nodes for local review.
 
-1. Select a single CiA 401 logical device with 16 DI, generic default mapping and a validated
-   EDS. Set the required pre-operational state; save the initial configuration for an external DUT.
-2. Read the device type, implemented `6000h` entries and `1A00h` mapping through an independent
-   peer. Check the DI indicator and that the applicable groups map to the declared entries
-   with the required widths. Record the raw replies and the exact source step.
-3. Repeat with a deliberately incorrect mapping and with a missing required object. Each
-   must fail the intended assertion, not a prerequisite or parser error.
-4. Add a second logical device and verify that both the OD index and PDO-record offset are
-   applied independently. Keep the expected addresses as reviewed literal vectors.
-5. Separately test application-to-TPDO payloads and physical terminal behaviour. These extend
-   product/upper evidence; Table 21 alone does not establish them.
+```sh
+dotnet test tests/CanKit.Pro.Tests -c Release -f net10.0 \
+  --filter FullyQualifiedName~CANopen.Conformance \
+  --logger trx --results-directory artifacts/test-results
+```
+
+Revision 1 covers CanKit.Pro in the device role on a fresh virtual bus, node `11h`.
+The tests choose the factory configuration before probing it. A raw CAN master uploads
+the expected type, highest sub-indices, mapping counts, active mapping words and their
+targets in Pre-operational. The expected words are literals independent of the product
+catalogue and the input file. A missing reply fails the test harness without establishing
+the cause. A device abort and a value mismatch give distinct results at the failing
+index and sub-index. The TRX test output includes the probe's raw SDO uploads.
+To reproduce a CI observation, use the tested commit for the fixture and SDK versions.
+In the `test-results-<os>` artifact, select the TRX for the framework and match the
+fully qualified method and theory arguments. Each row below has a project ID for this
+revision. The arguments distinguish individual executions. For the three positive EDS
+fixtures, `CanOpenFixtures.ValidatedEds` requires generic validation including reader
+and model diagnostics to pass before binding the same text.
+
+| Case ID, family and steps | Executable case or method | Scope of the observation |
+| --- | --- | --- |
+| MAP-01 · DS312-2-DEV-TYPE and DI/DO-MAP, Tables 20–22 | `Cia401DefaultMappingTests.Digital_Eds_Exposes_Both_Groups_In_Each_Direction` | `cia401-digital.eds` with 16 DI and 16 DO. Check both group counts and every entry of TPDO1 and RPDO1. |
+| MAP-02 · DS312-2-DEV-TYPE and all four mappings, Tables 20–24 | `Mixed_Eds_Exposes_All_Four_Advertised_Blocks` | `cia401.eds` adds two analog channels per direction. Check both additional counts and every entry of TPDO2 and RPDO2. |
+| MAP-03 · DS312-2-DEV-DI-MAP, Table 21 | `One_Digital_Channel_Still_Occupies_A_Whole_Byte` | One DI maps to one eight-bit entry. |
+| MAP-04 · DS312-2-DEV-DI/DO/AI/AO-MAP, Tables 21–24 | `Default_Pdos_Stop_At_Eight_Bytes_And_Twelve_Analog_Channels` | 64 and 65 digital channels, 12 and 13 analog channels in each direction. The OD grows while the default PDOs retain their limits. |
+| MAP-05 · DS312-2-DEV-AI-MAP and AO-MAP, Tables 23–24 | `An_Analog_Pdo_Carries_Only_Its_Implemented_Channels` | Partial groups at 5 AI and 9 AO. Verify PDOs 2–4 where the fixture declares channels. |
+| MAP-06 · DS312-2-LOGICAL, Table 1 and CiA 301 §§7.2.2.1, 7.4.1, 7.5.2.1 | `Eight_Devices_Expose_Independent_Profile_And_Pdo_Ranges` | Check the marker, type of each known slot and independent profile/PDO offsets across eight I/O devices. |
+| MAP-07 · DS312-2-LOGICAL and project cases for CiA 408 v2.2.0 §§8.4.2, 8.5.2 and 8.6.2 | `A_Fluid_Power_Device_And_An_Io_Device_Keep_Their_Own_Word_Widths` | Compare the first control/status mappings of a 16-bit spool valve and a 32-bit velocity drive with the second device's two digital output groups. |
+| MAP-08 · CiA 310-1 v1.1.0 §6.2.1.2.2 Table 24, writable mappings | `Reordering_Requires_Both_Disable_Steps_And_Changes_The_Wire_Order` | Verify each disable step, reverse two entries, observe the changed TPDO/RPDO payload order, restore the original pair and COB-ID and verify both via SDO. |
+| MAP-09 · Table 24, length | `A_Ninth_Valid_Byte_Cannot_Be_Enabled_In_A_Classic_Pdo` | Write a valid ninth entry with the PDO disabled. Activating 72 bits must abort and leave the count at zero. |
+| MAP-10 · Table 24, mapping restrictions | `Invalid_Target_Is_Refused_Without_Overwriting_The_Entry` | Reject a read-only RPDO target, a non-mappable device type and a width mismatch. Check the original entry and inactive count. |
+| MAP-11 · Project case for CiA 408 v2.2.0 Tables 15, 21, 34 and 40 | `Pq_Valve_Eds_Exposes_Control_Status_And_Both_Process_Values` | `cia408-pq-valve.eds` selects control mode 5. Check mappings 1 and 4 for both directions. The choice of PDOs 1 and 2 belongs to this fixture. |
+
+The negative controls in `Cia401DefaultMappingTests` inject an inconsistent device type,
+a shorter active mapping, a different mappable target, an absent advertised function
+and a dangling target. They require the precise discrepancy, including the remote abort
+code for absent objects and sub-indices. For MAP-11,
+`Swapping_The_Two_Process_Values_Reports_The_First_Wrong_Entry` exchanges two 16-bit
+values in the file and must identify `1601h:02h` or `1A01h:02h` depending on direction.
+Only the test setup injects faults. Writable
+tests use disposable nodes, and the reordering case restores the mapping in a `finally`
+block. There is no store command or hardware access.
+
+**Edition decisions and limits.** These cases adapt the 312-2 device steps to the
+shipped 401-1 v3.1.0. Table 2 fixes the capability bits. Tables 8, 12, 16, 20, 24, 28,
+32 and 36 supply the default order and widths, a stronger check than membership alone.
+CiA 301 v4.2.0 §§7.5.2.36 and 7.5.2.38 define the mapping word and write sequence.
+Configured layouts can legitimately differ. Manufacturer-specific mappings, discovery
+of unknown populations and the optional analog early exits remain outside these vectors.
+The 310-1 cases use disposable nodes with writable communication parameters. A full
+Table 24 claim still needs its EDS prerequisite and remaining branches. The I/O payload
+observations extend the product regression suite (FR-CO-005, FR-CO-063 and FR-CO-079).
+Physical I/O, performance, interoperability and aggregate device verdicts remain open.
 
 ## CiA 312-4: extension design, not present CiA 425 coverage
 

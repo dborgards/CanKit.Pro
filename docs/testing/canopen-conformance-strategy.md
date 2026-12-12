@@ -8,7 +8,7 @@ entry points, gaps and implementation order.
 
 ## 1. Normative scope and version baseline
 
-The supplied documents are **Draft Specification Proposals**, each version 1.0.0:
+The three CiA 312 parts are **Draft Specification Proposals**, each version 1.0.0.
 
 | Source | Supplied file | Scope |
 | --- | --- | --- |
@@ -24,10 +24,16 @@ CiA 312 is **not the generic CANopen protocol test plan**. Under CiA 312-1 §§4
 - Interoperability additionally requires the applicable upper tests. A virtual bus or a
   successful exchange between two instances of the same stack does not establish this level.
 
-CiA 310-1, CiA 313 and the referenced profile specifications were not supplied with this
-request. Before claiming their coverage, obtain the applicable editions, inventory their
-test steps and review the mapping to the package's declared standard versions. Protocol
-regression tests remain useful evidence, but are not a substitute for that inventory.
+The [coverage plan](ds312-coverage-plan.md#executable-pdo-mapping-cases) records the first
+executable cases and how they use these additional editions.
+
+| Source | Use and limits |
+| --- | --- |
+| CiA 310-1 v1.1.0 (2009-02-04) | Generic lower tests for the NMT slave role. The history mentions a format conversion but does not establish equivalence to the v1.0.5 cited by CiA 312. |
+| CiA 301 v4.2.0 (2011-02-21) | Protocol and OD requirements for the local node. Compare each selected procedure against this edition because 310-1 §2 cites v4.2 dated December 2007. |
+| CiA 401-1 v3.1.0 (2013-02-12) | Generic I/O device including pre-defined mappings. Track joystick obligations separately after the split into parts. |
+| CiA 408 v2.2.0 (2024-09-12) | Fluid power device types and mapping parameters. Identify cases derived directly from this profile as project tests. |
+| CiA 308 v1.0.1 (2006-01-24) | Technical report on reaction and cycle times (§5) and bus load scenarios (§6). CiA 312-1 §§2, 4 and 7 refer separately to CiA 313. Its availability and applicable procedures remain unresolved. |
 
 The shipped CiA 401 package targets **CiA 401-1 v3.1.0**, while the supplied test plan targets
 v3.0. Record each reused case as unchanged, adapted, superseded or unresolved after a
@@ -60,10 +66,11 @@ device that embeds it.
 
 ### EDS checking comes first
 
-[eds-dcf-net #730](https://github.com/dborgards/eds-dcf-net/issues/730) owns the proposed
-static, profile-aware checker pass: profile selection, mandatory objects, attributes and
-cross-object coherence, initially for CiA 401. It extends the existing CiA 306/CiA 301 file
-checks. Its proposed flags and `PRF` rule identifiers are not an available API contract yet.
+[eds-dcf-net #730](https://github.com/dborgards/eds-dcf-net/issues/730) owns static profile
+selection, mandatory objects, attributes and cross-object coherence. The initial opt-in
+passes for [401](https://github.com/dborgards/eds-dcf-net/pull/732) and
+[408](https://github.com/dborgards/eds-dcf-net/pull/734) extend the CiA 306/CiA 301 file
+checks. Record the enabled rules and edition with each checker result.
 
 CanKit.Pro should consume that checker rather than grow another EDS parser or duplicate its
 static profile rule tables. The integration contract is:
@@ -80,7 +87,7 @@ static profile rule tables. The integration contract is:
 5. Test the CanKit.Pro boundary: parsing/binding, diagnostics, peer access restrictions and
    correspondence between the validated description and the actual OD/SDO/PDO behaviour.
 
-Until #730 ships and the integration is verified, record profile-aware static checking as
+Until the integration is verified, record profile-aware static checking as
 planned or blocked, not passed. Independently executable device tests may still run, with
 their missing EDS prerequisite visible; they cannot produce an aggregate EDS/device claim.
 File correctness never proves that the device implements the file correctly, and the
@@ -258,5 +265,4 @@ outside the hardware-free PR gate. Release notes may claim only the scope eviden
 release; missing required bench evidence blocks that claim, even with green software CI.
 
 See [Contributing](../contributing.md) for executable repository checks. Use the actual SDK pin
-in `global.json` when running them. This strategy PR changes documentation only; it creates no
-runtime behaviour, no new conformance runner and no new passing conformance evidence.
+in `global.json` when running them.
