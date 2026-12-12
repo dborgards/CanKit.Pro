@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using CanKit.Pro.CANopen.Emcy;
@@ -7,47 +8,62 @@ using CanKit.Pro.J1939;
 
 namespace CanKit.Pro.CANopen.Cia510;
 
-/// <summary>CiA 510 expedited SDO client and CEM observer. Serializes confirmed exchanges,
-/// checks source/destination/multiplexer, and aborts timed-out or malformed transfers.
-/// Use one client per J1939 node so independent clients do not share the same SDO channel.</summary>
-public sealed class Cia510Client : IDisposable
+/// <summary>CiA 510 expedited, segmented and block SDO client and CEM observer.
+/// Serializes transfers; use one client per J1939 node to own its CAM channel.</summary>
+public sealed partial class Cia510Client : IDisposable
 {
     private readonly IJ1939Node _node;
     private readonly TimeSpan _timeout;
+    private readonly Cia510Options _options;
     private readonly SemaphoreSlim _exchange = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
     private Pending? _pending;
     private int _disposed;
-    /// <summary>Creates a client; the default response timeout is one second.</summary>
-    public Cia510Client(IJ1939Node node, TimeSpan? timeout = null)
+
+    /// <summary>Creates a client with default transfer bounds and a one-second response timeout.</summary>
+    public Cia510Client(IJ1939Node node, TimeSpan? timeout = null) : this(node, timeout, new Cia510Options()) { }
+    /// <summary>Creates a client with explicit transfer settings; a non-null timeout overrides options.Timeout.</summary>
+    public Cia510Client(IJ1939Node node, TimeSpan? timeout, Cia510Options options)
     {
         _node = node ?? throw new ArgumentNullException(nameof(node));
-        _timeout = timeout ?? TimeSpan.FromSeconds(1);
-        if (_timeout <= TimeSpan.Zero || _timeout.TotalMilliseconds > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(timeout));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        options.Validate();
+        _timeout = timeout ?? options.Timeout; Cia510Options.ValidateTimeout(_timeout);
         _node.MessageReceived += OnMessage;
+        _node.AddressClaimChanged += OnAddressChanged;
     }
-    /// <summary>CEM events from claimed source addresses. ProducerNodeId is the J1939 SA.</summary>
+    /// <summary>CEM events from claimed source addresses. ProducerNodeId denotes the J1939 SA.</summary>
     public event EventHandler<EmcyMessage>? EmergencyReceived;
-    /// <summary>Uploads an expedited dictionary entry from a specific ECU.</summary>
+    /// <summary>Uploads an entry, accepting either expedited or segmented responses.</summary>
     public Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex = 0, CancellationToken cancellationToken = default)
-        => ExchangeAsync(serverAddress, index, subindex, SdoFrames.BuildUploadInit(index, subindex), true, 0, cancellationToken);
-    /// <summary>Uploads a known-width entry. An unspecified wire size uses expectedSize;
-    /// an explicitly indicated, different size is refused with a local SDO abort.</summary>
+        => UploadAsync(serverAddress, index, subindex, SdoTransferMode.Auto, cancellationToken);
+    /// <summary>Uploads an entry using classic SDO or explicitly negotiated block transfer.</summary>
+    public Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex, SdoTransferMode mode, CancellationToken cancellationToken = default)
+        => ExchangeAsync(serverAddress, index, subindex, mode, (p, token) => UploadCoreAsync(p, mode, 0, token), cancellationToken);
+    /// <summary>Uploads a known-width entry (1..4 bytes). Unspecified expedited size uses expectedSize;
+    /// explicitly different sizes, including segmented values, are refused.</summary>
     public Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex, int expectedSize, CancellationToken cancellationToken = default)
     {
         if (expectedSize is < 1 or > 4) throw new ArgumentOutOfRangeException(nameof(expectedSize));
-        return ExchangeAsync(serverAddress, index, subindex, SdoFrames.BuildUploadInit(index, subindex), true, expectedSize, cancellationToken);
+        return ExchangeAsync(serverAddress, index, subindex, SdoTransferMode.Auto,
+            (p, token) => UploadCoreAsync(p, SdoTransferMode.Auto, expectedSize, token), cancellationToken);
     }
-    /// <summary>Downloads one through four bytes to a specific ECU.</summary>
-    public async Task DownloadAsync(byte serverAddress, ushort index, byte subindex, ReadOnlyMemory<byte> value, CancellationToken cancellationToken = default)
+    /// <summary>Downloads a snapshot of the value. Auto selects expedited, segmented or block transfer by length.</summary>
+    public Task DownloadAsync(byte serverAddress, ushort index, byte subindex, ReadOnlyMemory<byte> value, CancellationToken cancellationToken = default)
+        => DownloadAsync(serverAddress, index, subindex, value, SdoTransferMode.Auto, cancellationToken);
+    /// <summary>Downloads a value using automatic selection or explicitly negotiated block transfer.</summary>
+    public async Task DownloadAsync(byte serverAddress, ushort index, byte subindex, ReadOnlyMemory<byte> value, SdoTransferMode mode, CancellationToken cancellationToken = default)
     {
-        if (value.Length is < 1 or > 4) throw new ArgumentOutOfRangeException(nameof(value), "Expedited downloads contain one through four bytes.");
-        await ExchangeAsync(serverAddress, index, subindex, SdoFrames.BuildDownloadInit(index, subindex, value.Span), false, 0, cancellationToken).ConfigureAwait(false);
+        if (value.Length > _options.MaxTransferBytes) throw new SdoAbortException(index, subindex, SdoAbortCode.OutOfMemory, SdoAbortOrigin.Local);
+        var snapshot = value.ToArray();
+        await ExchangeAsync(serverAddress, index, subindex, mode, (p, token) => DownloadCoreAsync(p, snapshot, mode, token), cancellationToken).ConfigureAwait(false);
     }
-    private async Task<byte[]> ExchangeAsync(byte peer, ushort index, byte subindex, byte[] request, bool upload, int expectedSize, CancellationToken cancellationToken)
+    private async Task<byte[]> ExchangeAsync(byte peer, ushort index, byte subindex, SdoTransferMode mode,
+        Func<Pending, CancellationToken, Task<byte[]>> transfer, CancellationToken cancellationToken)
     {
         CheckDisposed(); Cia510Protocol.ValidateAddress(peer);
+        if (mode is not SdoTransferMode.Auto and not SdoTransferMode.Block) throw new ArgumentOutOfRangeException(nameof(mode));
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
         bool entered = false;
         Pending? pending = null;
@@ -56,31 +72,18 @@ public sealed class Cia510Client : IDisposable
             await _exchange.WaitAsync(lifetime.Token).ConfigureAwait(false); entered = true;
             CheckDisposed();
             if (_node.Address is not { } address || address >= 254) throw new J1939NoAddressException();
-            pending = new Pending(peer, address, index, subindex, upload, expectedSize);
+            pending = new Pending(peer, address, index, subindex, _options);
             lock (_gate) _pending = pending;
-            using var timeout = new CancellationTokenSource(_timeout);
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, timeout.Token);
-            using var registration = deadline.Token.Register(() => pending.Completion.TrySetCanceled());
-            try
-            {
-                await _node.SendAsync(Cia510Protocol.ClientMessage(peer, request), deadline.Token).ConfigureAwait(false);
-                return await pending.Completion.Task.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (timeout.IsCancellationRequested && !lifetime.IsCancellationRequested)
-            {
-                await AbortAsync(pending, SdoAbortCode.SdoProtocolTimedOut).ConfigureAwait(false);
-                throw new SdoAbortException(index, subindex, SdoAbortCode.SdoProtocolTimedOut, SdoAbortOrigin.Local);
-            }
+            try { return await transfer(pending, lifetime.Token).ConfigureAwait(false); }
+            catch (SdoAbortException ex) when (ex.Origin == SdoAbortOrigin.Local)
+            { await AbortAsync(pending, (SdoAbortCode)ex.AbortCode).ConfigureAwait(false); throw; }
             catch (OperationCanceledException)
             {
                 if (!_stop.IsCancellationRequested) await AbortAsync(pending, SdoAbortCode.General).ConfigureAwait(false);
                 throw;
             }
-            catch (SdoAbortException ex) when (ex.Origin == SdoAbortOrigin.Local)
-            {
-                await AbortAsync(pending, (SdoAbortCode)ex.AbortCode).ConfigureAwait(false);
-                throw;
-            }
+            catch (Exception ex) when (ex is not SdoAbortException)
+            { await AbortAsync(pending, SdoAbortCode.General).ConfigureAwait(false); throw; }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)
         { throw new ObjectDisposedException(nameof(Cia510Client)); }
@@ -90,16 +93,35 @@ public sealed class Cia510Client : IDisposable
             if (entered) _exchange.Release();
         }
     }
+    private async Task SendAsync(Pending pending, byte[] payload, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (payload[0] != 0x80) pending.ThrowIfFailed();
+        if (_node.Address != pending.Local) throw new J1939NoAddressException();
+        using var timeout = new CancellationTokenSource(_timeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token);
+        try { await _node.SendAsync(Cia510Protocol.ClientMessage(pending.Peer, payload), linked.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && timeout.IsCancellationRequested)
+        { throw pending.Abort(SdoAbortCode.SdoProtocolTimedOut); }
+    }
+    private async Task<byte[]> ReceiveAsync(Pending pending, CancellationToken token)
+    {
+        using var timeout = new CancellationTokenSource(_timeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token);
+        try { return await pending.TakeAsync(linked.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && timeout.IsCancellationRequested)
+        { throw pending.Abort(SdoAbortCode.SdoProtocolTimedOut); }
+    }
     private async Task AbortAsync(Pending pending, SdoAbortCode code)
     {
         if (_node.Address != pending.Local) return;
-        using var timeout = new CancellationTokenSource(_timeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, _stop.Token);
-        try
-        {
-            await _node.SendAsync(Cia510Protocol.ClientMessage(pending.Peer, SdoFrames.BuildAbort(pending.Index, pending.Subindex, (uint)code)), linked.Token).ConfigureAwait(false);
-        }
-        catch (Exception) { return; /* Preserve the original transfer failure if its abort cannot reach the peer. */ }
+        try { await SendAsync(pending, SdoFrames.BuildAbort(pending.Index, pending.Subindex, (uint)code), _stop.Token).ConfigureAwait(false); }
+        catch (Exception) { return; /* Keep the original transfer failure when its abort cannot reach the peer. */ }
+    }
+    private void OnAddressChanged(object? sender, J1939ClaimEventArgs args)
+    {
+        lock (_gate)
+            if (_pending is { } p && _node.Address != p.Local) p.Fail(new J1939NoAddressException());
     }
     private void OnMessage(object? sender, J1939Message message)
     {
@@ -112,21 +134,14 @@ public sealed class Cia510Client : IDisposable
             var p = _pending;
             if (p is null || message.SourceAddress != p.Peer || message.DestinationAddress != p.Local || _node.Address != p.Local) return;
             var frame = message.Payload.Span;
-            var (index, subindex) = SdoFrames.ReadIndex(frame);
-            if (index != p.Index || subindex != p.Subindex) return;
-            if (frame[0] == 0x80)
-                p.Completion.TrySetException(new SdoAbortException(index, subindex, SdoFrames.ReadAbortCode(frame), "Peer aborted the CiA 510 transfer."));
-            else if (p.Upload && frame[0] is 0x42 or 0x43 or 0x47 or 0x4B or 0x4F)
+            if (p.AwaitingInitiate || frame[0] == 0x80)
             {
-                var value = SdoFrames.ReadExpeditedPayload(frame);
-                if (frame[0] == 0x42 && p.ExpectedSize != 0) value = value.AsSpan(0, p.ExpectedSize).ToArray();
-                if (p.ExpectedSize != 0 && value.Length != p.ExpectedSize)
-                    p.Completion.TrySetException(new SdoAbortException(index, subindex,
-                        value.Length > p.ExpectedSize ? SdoAbortCode.LengthTooHigh : SdoAbortCode.LengthTooLow, SdoAbortOrigin.Local));
-                else p.Completion.TrySetResult(value);
+                var (index, subindex) = SdoFrames.ReadIndex(frame);
+                if (index != p.Index || subindex != p.Subindex) return;
             }
-            else if (!p.Upload && frame[0] == 0x60) p.Completion.TrySetResult(Array.Empty<byte>());
-            else p.Completion.TrySetException(new SdoAbortException(index, subindex, SdoAbortCode.CommandSpecifierInvalid, SdoAbortOrigin.Local));
+            if (frame[0] == 0x80)
+                p.Fail(new SdoAbortException(p.Index, p.Subindex, SdoFrames.ReadAbortCode(frame), "Peer aborted the CiA 510 transfer."));
+            else p.Enqueue(frame.ToArray());
         }
     }
     private void CheckDisposed() { if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(Cia510Client)); }
@@ -135,18 +150,49 @@ public sealed class Cia510Client : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _node.MessageReceived -= OnMessage;
+        _node.AddressClaimChanged -= OnAddressChanged;
         _stop.Cancel();
     }
-    private sealed class Pending
+    private sealed class Pending : Cia510Transfer
     {
-        internal Pending(byte peer, byte local, ushort index, byte subindex, bool upload, int expectedSize)
-        { Peer = peer; Local = local; Index = index; Subindex = subindex; Upload = upload; ExpectedSize = expectedSize; }
+        private readonly object _inboxGate = new();
+        private readonly Queue<byte[]> _frames = new();
+        private TaskCompletionSource<bool> _ready = NewSignal();
+        private Exception? _failure;
+        internal Pending(byte peer, byte local, ushort index, byte subindex, Cia510Options options) : base(index, subindex, options)
+        { Peer = peer; Local = local; }
         internal byte Peer { get; }
         internal byte Local { get; }
-        internal ushort Index { get; }
-        internal byte Subindex { get; }
-        internal bool Upload { get; }
-        internal int ExpectedSize { get; }
-        internal TaskCompletionSource<byte[]> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal volatile bool AwaitingInitiate = true;
+        internal void Fail(Exception error) { lock (_inboxGate) { _failure ??= error; _ready.TrySetResult(true); } }
+        internal void ThrowIfFailed() { lock (_inboxGate) { if (_failure is { } error) throw error; } }
+        internal void Enqueue(byte[] frame)
+        {
+            lock (_inboxGate)
+            {
+                if (_frames.Count == 256) _failure ??= Abort(SdoAbortCode.OutOfMemory);
+                else _frames.Enqueue(frame);
+                _ready.TrySetResult(true);
+            }
+        }
+        internal async Task<byte[]> TakeAsync(CancellationToken token)
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                Task signal;
+                lock (_inboxGate)
+                {
+                    if (_failure is { } error) throw error;
+                    if (_frames.Count != 0) return _frames.Dequeue();
+                    if (_ready.Task.IsCompleted) _ready = NewSignal();
+                    signal = _ready.Task;
+                }
+                var cancelled = NewSignal();
+                using var registration = token.Register(() => cancelled.TrySetCanceled());
+                await (await Task.WhenAny(signal, cancelled.Task).ConfigureAwait(false)).ConfigureAwait(false);
+            }
+        }
+        private static TaskCompletionSource<bool> NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

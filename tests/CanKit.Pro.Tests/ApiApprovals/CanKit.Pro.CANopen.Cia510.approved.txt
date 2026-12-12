@@ -3,17 +3,33 @@ namespace CanKit.Pro.CANopen.Cia510
     public sealed class Cia510Client : System.IDisposable
     {
         public Cia510Client(CanKit.Pro.J1939.IJ1939Node node, System.TimeSpan? timeout = default) { }
+        public Cia510Client(CanKit.Pro.J1939.IJ1939Node node, System.TimeSpan? timeout, CanKit.Pro.CANopen.Cia510.Cia510Options options) { }
         public event System.EventHandler<CanKit.Pro.CANopen.Emcy.EmcyMessage>? EmergencyReceived;
         public void Dispose() { }
         public System.Threading.Tasks.Task DownloadAsync(byte serverAddress, ushort index, byte subindex, System.ReadOnlyMemory<byte> value, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task DownloadAsync(byte serverAddress, ushort index, byte subindex, System.ReadOnlyMemory<byte> value, CanKit.Pro.CANopen.Sdo.SdoTransferMode mode, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex = 0, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex, CanKit.Pro.CANopen.Sdo.SdoTransferMode mode, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<byte[]> UploadAsync(byte serverAddress, ushort index, byte subindex, int expectedSize, System.Threading.CancellationToken cancellationToken = default) { }
     }
-    public sealed class Cia510ObjectDictionary : CanKit.Pro.CANopen.Cia510.ICia510DataDictionary
+    public sealed class Cia510ObjectDictionary : CanKit.Pro.CANopen.Cia510.ICia510DataDictionary, CanKit.Pro.CANopen.Cia510.ICia510DownloadValidator
     {
         public Cia510ObjectDictionary(CanKit.Pro.CANopen.ObjectDictionary dictionary) { }
         public void Download(ushort index, byte subindex, System.ReadOnlyMemory<byte> value, bool sizeIndicated) { }
         public byte[] Upload(ushort index, byte subindex) { }
+        public void ValidateDownload(ushort index, byte subindex, uint? length) { }
+    }
+    public sealed class Cia510Options
+    {
+        public Cia510Options() { }
+        public bool BlockCrcSupported { get; init; }
+        public byte BlockSize { get; init; }
+        public int BlockThresholdBytes { get; init; }
+        public byte BlockUploadSwitchThreshold { get; init; }
+        public int MaxBlockRetries { get; init; }
+        public int MaxConcurrentTransfers { get; init; }
+        public int MaxTransferBytes { get; init; }
+        public System.TimeSpan Timeout { get; init; }
     }
     public static class Cia510Protocol
     {
@@ -29,6 +45,8 @@ namespace CanKit.Pro.CANopen.Cia510
     {
         public Cia510Server(CanKit.Pro.J1939.IJ1939Node node, CanKit.Pro.CANopen.Cia510.ICia510DataDictionary dictionary) { }
         public Cia510Server(CanKit.Pro.J1939.IJ1939Node node, CanKit.Pro.CANopen.ObjectDictionary dictionary) { }
+        public Cia510Server(CanKit.Pro.J1939.IJ1939Node node, CanKit.Pro.CANopen.Cia510.ICia510DataDictionary dictionary, CanKit.Pro.CANopen.Cia510.Cia510Options options) { }
+        public Cia510Server(CanKit.Pro.J1939.IJ1939Node node, CanKit.Pro.CANopen.ObjectDictionary dictionary, CanKit.Pro.CANopen.Cia510.Cia510Options options) { }
         public event System.EventHandler<System.Exception>? BackgroundExceptionOccurred;
         public void Dispose() { }
         public void PublishEmergency(CanKit.Pro.CANopen.Emcy.EmcyMessage emergency) { }
@@ -38,5 +56,9 @@ namespace CanKit.Pro.CANopen.Cia510
     {
         void Download(ushort index, byte subindex, System.ReadOnlyMemory<byte> value, bool sizeIndicated);
         byte[] Upload(ushort index, byte subindex);
+    }
+    public interface ICia510DownloadValidator
+    {
+        void ValidateDownload(ushort index, byte subindex, uint? length);
     }
 }

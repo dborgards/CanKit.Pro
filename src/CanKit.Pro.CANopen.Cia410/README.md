@@ -74,9 +74,10 @@ is handled by the supplied `IJ1939Node`.
 
 `Cia410J1939Peer` provides live slope events, typed parameter reads/writes, preset
 and operating-parameter helpers, identity access and `EmergencyReceived`. The
-`CanKit.Pro.CANopen.Cia510` package supplies the reusable expedited SDO client/server
-and EMCY mapping. Both endpoints support the mandatory services of CiA 510 v1.1.1;
-optional segmented and block SDO transfers are refused with a protocol abort.
+`CanKit.Pro.CANopen.Cia510` package supplies the reusable expedited, segmented and
+block SDO client/server and EMCY mapping. Both endpoints support the mandatory and
+optional SDO transfer modes of CiA 510 v1.1.1; see its README for transfer selection
+and configurable bounds. The typed inclinometer parameters use expedited transfers.
 
 ```csharp
 using var device = new Cia410J1939Device(new Cia410Configuration
