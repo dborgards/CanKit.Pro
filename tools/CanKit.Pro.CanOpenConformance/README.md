@@ -7,6 +7,12 @@ that is, and what was never checked**. It runs on PEAK, Kvaser and Vector hardwa
 
 It is a diagnostic tool, not part of the packages: it is not packed, and CI only builds it.
 
+The [CANopen conformance test strategy](../../docs/testing/canopen-conformance-strategy.md)
+defines the planned CiA 310/312/313 evidence and profile extensions. This runner's current
+checks and exit code do not establish complete CiA 312 coverage. Static profile-aware
+EDS/DCF validation is tracked upstream in
+[eds-dcf-net #730](https://github.com/dborgards/eds-dcf-net/issues/730).
+
 ## Why it is here and not in `tests/` or `samples/`
 
 - `tests/CanKit.Pro.Tests` is in the solution, and CI runs `dotnet test CanKit.Pro.sln` on Linux,
