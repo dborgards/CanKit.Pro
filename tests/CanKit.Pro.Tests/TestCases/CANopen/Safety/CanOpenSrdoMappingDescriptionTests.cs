@@ -61,7 +61,9 @@ public sealed class CanOpenSrdoMappingDescriptionTests
     [InlineData("dcf", true)]
     public void TextAndFilesDistinguishOmittedAndExplicitPermissions(string extension, bool file)
     {
-        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + "." + extension);
+        // The input selects the fixture format, not a path component.
+        var suffix = extension == "eds" ? ".eds" : ".dcf";
+        var path = Path.ChangeExtension(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")), suffix);
         try
         {
             if (file) File.WriteAllText(path, Source);
