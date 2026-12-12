@@ -73,7 +73,7 @@ public sealed class Cia510Tests
         ecu.Receive(new J1939Message(0x500, new byte[7], sourceAddress: 20, destinationAddress: 42));
         ecu.Receive(new J1939Message(0x500, new byte[] { 0x80, 0, 0x20, 0, 0, 0, 0, 0 }, sourceAddress: 20, destinationAddress: 42));
         Assert.Empty(ecu.Sent);
-        ecu.Receive(new J1939Message(0x500, new byte[] { 0x21, 0, 0x20, 0, 10, 0, 0, 0 }, sourceAddress: 20, destinationAddress: 42));
+        ecu.Receive(new J1939Message(0x500, new byte[] { 0xFF, 0, 0x20, 0, 10, 0, 0, 0 }, sourceAddress: 20, destinationAddress: 42));
         Assert.Equal(0x80, Assert.Single(ecu.Sent).Payload.Span[0]);
         Assert.Equal((uint)SdoAbortCode.CommandSpecifierInvalid, BitConverter.ToUInt32(ecu.Sent[0].Payload.ToArray(), 4));
     }
