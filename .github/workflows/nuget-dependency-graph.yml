@@ -1,0 +1,56 @@
+name: NuGet dependency graph
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nuget-dependency-graph
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Read exact SDK version
+        id: sdk
+        shell: bash
+        run: |
+          version="$(jq -er '.sdk.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' global.json)"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: ${{ steps.sdk.outputs.version }}
+
+      - name: Restore locked dependencies
+        shell: bash
+        env:
+          EXPECTED_SDK: ${{ steps.sdk.outputs.version }}
+        run: |
+          actual="$(dotnet --version)"
+          echo "Selected .NET SDK: $actual"
+          if [[ "$actual" != "$EXPECTED_SDK" ]]; then
+            echo "::error::Expected SDK $EXPECTED_SDK, selected $actual"
+            exit 1
+          fi
+          dotnet restore CanKit.Pro.sln --locked-mode -p:CanKitProTestNetFrameworkLeg=true
+
+      - name: Submit NuGet dependency snapshot
+        uses: actions/component-detection-dependency-submission-action@b38a3b4a43ffb7b30a3a174d79982ad3123ac948
+        with:
+          detectorsCategories: NuGet
+          fail-on-empty: 'true'
