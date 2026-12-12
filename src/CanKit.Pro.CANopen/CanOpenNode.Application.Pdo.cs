@@ -114,7 +114,7 @@ internal sealed partial class CanOpenNode
             try
             {
                 WritePdoRecords(comm, map, entries, validWithoutNodeId ? cobId | CanOpenCobId.InvalidBit : cobId,
-                    CanOpenTransmissionType.EventDrivenProfile, inhibit: 0, eventTimerMs: 0, isTpdo, number);
+                    DefaultTransmissionType(setter.Application, isTpdo), inhibit: 0, eventTimerMs: 0, isTpdo, number);
             }
             catch (ArgumentException ex)
             {
@@ -146,6 +146,13 @@ internal sealed partial class CanOpenNode
         return message.EndsWith(suffix, StringComparison.Ordinal)
             ? message.Substring(0, message.Length - suffix.Length)
             : message;
+    }
+
+    private static byte DefaultTransmissionType(ICanOpenApplication application, bool isTpdo)
+    {
+        var value = isTpdo ? application.Requirements.DefaultTpdoTransmissionType : (byte)255;
+        if (value is > 240 and < 254) throw OptionsError("Reserved default PDO transmission type.");
+        return value;
     }
 
     /// <summary>

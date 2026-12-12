@@ -429,7 +429,7 @@ internal sealed partial class CanOpenNode
     private static string? MappingEntryRefusal(PeerDescriptionBinding description, Pdo.PdoMappingEntry entry, SrdoDirection direction)
     {
         if (!description.TryGetMappedEntry(entry.Index, entry.Subindex, out var described)) return "is not declared";
-        if (!described.PdoMappable) return "is not flagged mappable (PDOMapping)";
+        if (!described.SrdoMappable) return "is not flagged mappable (SRDOMapping or legacy PDOMapping)";
         // An SRDO maps objects of fixed width only (this implementation's rule, as in the
         // dictionary's validator): a string, a domain or a type the file does not name is refused.
         if (MapType(described.DataType) is not { } type || !OdEntryLayout.HasFixedSize(type))

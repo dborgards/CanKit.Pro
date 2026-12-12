@@ -152,7 +152,8 @@ public interface ICanOpenApplicationHost
     void SetDeviceType(int logicalDevice, CanOpenDeviceType deviceType);
 
     /// <summary>Sets the default of TPDO <paramref name="pdoNumber"/>: its mapping, the transmission
-    /// type <c>FFh</c> and its COB-ID. <see cref="ICanOpenApplication.Attach"/> only.</summary>
+    /// type from <see cref="CanOpenApplicationRequirements.DefaultTpdoTransmissionType"/>
+    /// (default <c>FFh</c>) and its COB-ID. <see cref="ICanOpenApplication.Attach"/> only.</summary>
     /// <remarks>
     /// <para>
     /// The node writes the default into the PDO records once every application has attached, through

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CanKit.Abstractions.API.Can.Definitions;
@@ -19,6 +20,13 @@ namespace CanKit.Pro.CANopen;
 /// </summary>
 internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
 {
+    private bool ApplicationPermitsSrdo(int number)
+    {
+        foreach (var entry in Safety.SrdoRecords.ReadMapping(_od, number))
+            if (ClaimantOf(entry.Index)?.Application is Application.ICanOpenSafetyApplication app && !app.IsSafetyValid) return false;
+        return true;
+    }
+
     private readonly int _srdoCount;
 
     // True while RestoreValues runs, under the dictionary's write gate: the 13FEh auto-reset is
@@ -215,9 +223,19 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
         return false;
     }
 
+    private static uint MappingWord(PdoMappingEntry e) => ((uint)e.Index << 16) | ((uint)e.Subindex << 8) | e.BitLength;
+
+    private static bool IsLocalInvertedSlot(ObjectDictionary od, uint plain, uint inverted)
+    {
+        if (SrdoRecords.IsInvertedSlotOf(plain, inverted)) return true;
+        return SrdoRecords.IsPeerInvertedSlotOf(plain, inverted)
+            && od.TryGet((ushort)(plain >> 16), (byte)(plain >> 8), out var a) && a.SrdoMappable && !a.PdoMappable
+            && od.TryGet((ushort)(inverted >> 16), (byte)(inverted >> 8), out var b) && b.SrdoMappable && !b.PdoMappable;
+    }
+
     private static OdWriteDecision ValidateSrdoMappingWrite(ObjectDictionary od, ushort index, byte subindex, byte[] value, bool peerMapping)
     {
-        Func<uint, uint, bool> isInvertedSlotOf = peerMapping ? SrdoRecords.IsPeerInvertedSlotOf : SrdoRecords.IsInvertedSlotOf;
+        Func<uint, uint, bool> isInvertedSlotOf = peerMapping ? SrdoRecords.IsPeerInvertedSlotOf : (plain, inverted) => IsLocalInvertedSlot(od, plain, inverted);
         int n = index - SrdoRecords.MappingBase;
         // "For changing the SRDO mapping first the SRDO shall be deleted." — same code as the
         // PDO re-mapping procedure uses for a live PDO.
@@ -284,7 +302,7 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
         if (entryIndex is >= 0x1000 and <= 0x1FFF) return (SdoAbortCode.ObjectCannotBeMapped, "it names an object of the communication profile area (1000h–1FFFh)");
         if (entrySub == 0 && PdoMappingEntry.DummyBitLength(entryIndex) != 0) return (SdoAbortCode.ObjectCannotBeMapped, "it is a dummy entry, which safety data does not carry");
         if (!od.TryGet(entryIndex, entrySub, out var target)) return (SdoAbortCode.ObjectDoesNotExist, "the object does not exist");
-        if (!target.PdoMappable) return (SdoAbortCode.ObjectCannotBeMapped, "the object is not mappable");
+        if (!target.SrdoMappable) return (SdoAbortCode.ObjectCannotBeMapped, "the object is not mappable");
         if (direction == SrdoDirection.Transmit && (target.Access & OdAccess.ReadOnly) == 0) return (SdoAbortCode.ObjectCannotBeMapped, "the object is not readable, which a producer needs");
         if (direction == SrdoDirection.Receive && (target.Access & OdAccess.WriteOnly) == 0) return (SdoAbortCode.ObjectCannotBeMapped, "the object is not writable, which a consumer needs");
         if (!OdEntryLayout.HasFixedSize(target.DataType))
@@ -316,9 +334,9 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
         ThrowIfDisposed();
         RequireSrdo(srdoNumber);
         if (mapping is null) throw new ArgumentNullException(nameof(mapping));
-        if (mapping.HasSeparateInvertedObjects)
+        if (mapping.HasSeparateInvertedObjects && mapping.Entries.Where((e, i) => !IsLocalInvertedSlot(_od, MappingWord(e), MappingWord(mapping.InvertedEntries[i]))).Any())
             throw new ArgumentException(
-                "This device's SRDO mapping repeats each object at the even sub-index; a separate inverted object is for configuring or monitoring a peer (EN 50325-5:2010 §6.4.1.4, Table 8; #506).",
+                "Separate local normal/inverted objects must both be declared SRDO-only; ordinary entries repeat the same object at the even sub-index (EN 50325-5 §6.4.1.4).",
                 nameof(mapping));
         ushort cycleMs = ToMilliseconds16(cycle, cycleParamName, allowZero: false);
         byte srvtMs = 0;
@@ -334,6 +352,7 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
             : throw new ArgumentException("No pre-defined COB-ID for this SRDO (only SRDO 1 of a node-id 1..64 has one, CiA DSP 304 §8.3.3); pass cobId1.", nameof(cobId1)));
         uint id2 = cobId2 ?? id1 + 1;
         var entries = mapping.ToArray();
+        var invertedEntries = mapping.InvertedEntries.ToArray();
         RunOnActorAndWait(() =>
         {
             RequireNotOperationalForSafetyWrite();
@@ -347,7 +366,7 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
             for (byte s = 1; s <= SrdoRecords.MappingSubindices; s++)
             {
                 int i = (s - 1) / 2;
-                writes.Add((map, s, i < entries.Length ? EncodeMappingEntry(entries[i]) : 0u));
+                writes.Add((map, s, i < entries.Length ? EncodeMappingEntry((s & 1) != 0 ? entries[i] : invertedEntries[i]) : 0u));
             }
             writes.Add((map, 0x00, (uint)(2 * entries.Length)));
             writes.Add((comm, 0x02, cycleMs));
@@ -387,7 +406,10 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
             ushort index = (ushort)(key >> 8);
             byte subindex = (byte)key;
             if (_od.TryGet(index, subindex, out var entry))
+            {
                 copy.Declare(index, subindex, entry.DataType, entry.Access, entry.GetRawValue(), entry.PdoMappable);
+                if (copy.TryGet(index, subindex, out var copied)) copied.SrdoMappable = entry.SrdoMappable;
+            }
         }
         int srdoCount = _srdoCount;
         // ConfigureSrdo writes only its communication and mapping records. The other entries
@@ -420,7 +442,7 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
             {
                 ushort crc = 0;
                 if (SrdoRecords.TryReadCommunication(_od, n, out var p) && p.Direction != SrdoDirection.None)
-                    crc = SrdoCrc.Compute(p, SrdoMapping.FromEntries(SrdoRecords.ReadMapping(_od, n)));
+                    crc = SrdoCrc.Compute(p, SrdoMapping.FromPairs(SrdoRecords.ReadMappingPairs(_od, n)));
                 _od.WriteUnsigned(Co.SrdoChecksum, (byte)n, crc);
             }
             _od.WriteUnsigned(Co.SrdoConfigurationValid, 0x00, SrdoRecords.ConfigurationValidValue);
@@ -708,7 +730,7 @@ internal sealed partial class CanOpenNode : ICanOpenSafety, ISrdoEngineHost
     {
         var pending = _srdoPending[srdoNumber];
         _srdoPending[srdoNumber] = null;
-        if (pending is not null && _srdo.IsOperational && Volatile.Read(ref _disposed) == 0)
+        if (pending is not null && ApplicationPermitsSrdo(srdoNumber) && _srdo.IsOperational && Volatile.Read(ref _disposed) == 0)
             QueueSrdoPair(srdoNumber, pending);
         else
             _srdoInFlight[srdoNumber] = false;

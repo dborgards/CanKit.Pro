@@ -22,6 +22,9 @@
   <!-- The tests drive the wire format directly, injecting synthetic control frames. -->
   <ItemGroup>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>CanKit.Pro.CANopen.Cia510</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>CanKit.Pro.Tests</_Parameter1>
     </AssemblyAttribute>
   </ItemGroup>

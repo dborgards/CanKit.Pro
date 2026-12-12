@@ -4,6 +4,7 @@ namespace CanKit.Pro.CANopen.Application
     {
         public CanOpenApplicationRequirements() { }
         public bool CommunicationFailureMonitoring { get; init; }
+        public byte DefaultTpdoTransmissionType { get; init; }
         public CanKit.Pro.CANopen.Application.CanOpenErrorBehaviorLayout? ErrorBehavior { get; init; }
         public int PdoCount { get; init; }
         public static CanKit.Pro.CANopen.Application.CanOpenApplicationRequirements None { get; }
@@ -126,6 +127,10 @@ namespace CanKit.Pro.CANopen.Application
         CanKit.Pro.CANopen.CanOpenLogicalDevice LogicalDevice { get; }
         byte PeerNodeId { get; }
         CanKit.Pro.CANopen.Application.ICanOpenProfile Profile { get; }
+    }
+    public interface ICanOpenSafetyApplication
+    {
+        bool IsSafetyValid { get; }
     }
 }
 namespace CanKit.Pro.CANopen
@@ -608,6 +613,7 @@ namespace CanKit.Pro.CANopen
         public CanKit.Pro.CANopen.OdEntry AddI32(ushort index, byte subindex, int value, CanKit.Pro.CANopen.OdAccess access = 3, bool pdoMappable = true) { }
         public CanKit.Pro.CANopen.OdEntry AddI8(ushort index, byte subindex, sbyte value, CanKit.Pro.CANopen.OdAccess access = 3, bool pdoMappable = true) { }
         public CanKit.Pro.CANopen.OdEntry AddRaw(ushort index, byte subindex, CanKit.Pro.CANopen.OdDataType dataType, byte[] value, CanKit.Pro.CANopen.OdAccess access = 3, bool pdoMappable = true) { }
+        public CanKit.Pro.CANopen.OdEntry AddSafetyRaw(ushort index, byte subindex, CanKit.Pro.CANopen.OdDataType dataType, byte[] value) { }
         public CanKit.Pro.CANopen.OdEntry AddU16(ushort index, byte subindex, ushort value, CanKit.Pro.CANopen.OdAccess access = 3, bool pdoMappable = true) { }
         public CanKit.Pro.CANopen.OdEntry AddU32(ushort index, byte subindex, uint value, CanKit.Pro.CANopen.OdAccess access = 3, bool pdoMappable = true) { }
         public CanKit.Pro.CANopen.OdEntry AddU8(ushort index, byte subindex, byte value, CanKit.Pro.CANopen.OdAccess access = 3, bool pdoMappable = true) { }
@@ -661,6 +667,7 @@ namespace CanKit.Pro.CANopen
         public CanKit.Pro.CANopen.OdDataType DataType { get; }
         public bool PdoMappable { get; }
         public int Size { get; }
+        public bool SrdoMappable { get; }
         public byte[] GetRawValue() { }
     }
     public static class OdEntryLayout

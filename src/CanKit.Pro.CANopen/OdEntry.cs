@@ -125,6 +125,7 @@ public sealed class OdEntry
         DataType = type;
         Access = access;
         PdoMappable = pdoMappable;
+        SrdoMappable = pdoMappable;
         _value = value;
     }
 
@@ -142,6 +143,10 @@ public sealed class OdEntry
     /// <c>0604 0041h</c> (CiA 301 §7.5.2.36 / §7.5.2.38).
     /// </summary>
     public bool PdoMappable { get; }
+
+    /// <summary>Whether this entry can be mapped into an SRDO. Ordinary entries inherit
+    /// PDOMapping; entries declared through AddSafetyRaw are SRDO-only.</summary>
+    public bool SrdoMappable { get; internal set; }
 
     /// <summary>Fixed on-the-wire size in bytes for the entry's <see cref="DataType"/>. For
     /// <see cref="OdDataType.Domain"/> the value is variable and this property returns the
