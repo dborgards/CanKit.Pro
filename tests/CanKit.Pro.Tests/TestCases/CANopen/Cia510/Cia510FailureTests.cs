@@ -39,7 +39,7 @@ public sealed class Cia510FailureTests
         tool.OnSend = request =>
         {
             if (request.Payload.Span[0] != 0x80)
-                tool.Receive(new J1939Message(0x600, new byte[] { 0x41, 0, 0x20, 0, 5, 0, 0, 0 }, sourceAddress: 1, destinationAddress: 42));
+                tool.Receive(new J1939Message(0x600, new byte[] { 0x44, 0, 0x20, 0, 5, 0, 0, 0 }, sourceAddress: 1, destinationAddress: 42));
             return Task.CompletedTask;
         };
         var error = await Assert.ThrowsAsync<SdoAbortException>(() => client.UploadAsync(1, 0x2000));

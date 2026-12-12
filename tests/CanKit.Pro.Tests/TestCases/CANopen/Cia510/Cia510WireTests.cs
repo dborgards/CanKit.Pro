@@ -1,10 +1,12 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CanKit.Pro.Addressing;
 using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopen.Cia510;
 using CanKit.Pro.CANopen.Emcy;
+using CanKit.Pro.CANopen.Sdo;
 using CanKit.Pro.J1939;
 using CanKit.Pro.Tests.Infrastructure;
 using Xunit;
@@ -30,6 +32,14 @@ public sealed class Cia510WireTests
         Assert.Equal(new byte[] { 0x34, 0x12 }, await client.UploadAsync(42, 0x2000, cancellationToken: guard.Token));
         await client.DownloadAsync(42, 0x2000, 0, new byte[] { 0x78, 0x56 }, guard.Token);
         Assert.Equal(0x5678u, od.ReadUnsigned(0x2000, 0));
+        od.AddRaw(0x2001, 0, OdDataType.Domain, Array.Empty<byte>());
+        foreach (var mode in new[] { SdoTransferMode.Auto, SdoTransferMode.Block })
+        {
+            var value = Enumerable.Range(0, mode == SdoTransferMode.Auto ? 19 : 900).Select(i => (byte)i).ToArray();
+            await client.DownloadAsync(42, 0x2001, 0, value, mode, guard.Token);
+            Assert.Equal(value, od.ReadRaw(0x2001, 0));
+            Assert.Equal(value, await client.UploadAsync(42, 0x2001, 0, mode, guard.Token));
+        }
         var emergency = new TaskCompletionSource<EmcyMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         client.EmergencyReceived += (_, message) => emergency.TrySetResult(message);
         using var registration = guard.Token.Register(() => emergency.TrySetCanceled());
