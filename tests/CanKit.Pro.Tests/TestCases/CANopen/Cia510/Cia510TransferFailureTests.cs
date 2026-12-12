@@ -96,7 +96,11 @@ public sealed class Cia510TransferFailureTests
         var od = Dictionary();
         using var server = new Cia510Server(ecu, od, new Cia510Options { Timeout = TimeSpan.FromMilliseconds(20) });
         var abort = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        ecu.OnSend = m => { if (m.Payload.Span[0] == 0x80) abort.TrySetResult(true); return Task.CompletedTask; };
+        ecu.OnSend = m =>
+        {
+            if (m.Payload.Span[0] == 0x80) abort.TrySetResult(true);
+            return Task.CompletedTask;
+        };
         Receive(ecu, new byte[] { 0x21, 0, 0x20, 0, 20, 0, 0, 0 });
         await abort.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(SdoAbortCode.SdoProtocolTimedOut, AbortCode(ecu));
@@ -146,7 +150,11 @@ public sealed class Cia510TransferFailureTests
         using var ecu = new Cia510TestNode { Address = 42, Other = tool }; tool.Other = ecu;
         using var server = new Cia510Server(ecu, Dictionary());
         using var client = new Cia510Client(tool);
-        tool.OnSend = m => { if (m.Payload.Span[0] == 0) tool.ChangeAddress(201); return Task.CompletedTask; };
+        tool.OnSend = m =>
+        {
+            if (m.Payload.Span[0] == 0) tool.ChangeAddress(201);
+            return Task.CompletedTask;
+        };
         await Assert.ThrowsAsync<J1939NoAddressException>(() => client.DownloadAsync(42, 0x2000, 0, new byte[20]));
         Assert.All(tool.Sent, m => Assert.Equal(200, m.SourceAddress));
         tool.OnSend = null;

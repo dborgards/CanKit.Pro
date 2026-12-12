@@ -191,8 +191,8 @@ public sealed partial class Cia510Server : IDisposable
     private void OnAddressChanged(object? sender, J1939ClaimEventArgs args)
     {
         lock (_gate)
-            foreach (var channel in _channels.Values.ToArray())
-                if (_node.Address != channel.Local) Reset(channel);
+            foreach (var channel in _channels.Values.ToArray().Where(c => _node.Address != c.Local))
+                Reset(channel);
     }
     private async Task SendBackgroundAsync(J1939Message message)
     {
