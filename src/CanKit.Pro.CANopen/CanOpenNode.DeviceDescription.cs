@@ -183,7 +183,7 @@ internal sealed partial class CanOpenNode
         void Report(ushort index, string reason)
         {
             var entry = description.Objects.Objects[index];
-            var value = EntriesOf(entry).FirstOrDefault(e => e.Subindex == 0).Value;
+            var value = EntriesOf(entry, description).FirstOrDefault(e => e.Subindex == 0).Value;
             findings.Add(new DeviceDescriptionFinding(index, 0, DeviceDescriptionOutcome.Inconsistent, reason, value));
         }
     }
@@ -313,7 +313,7 @@ internal sealed partial class CanOpenNode
         public static DescribedObjects Capture(CanOpenDeviceDescription description)
         {
             var objects = new Dictionary<ushort, List<DescribedEntry>>();
-            foreach (var pair in description.Objects.Objects) objects[pair.Key] = EntriesOf(pair.Value);
+            foreach (var pair in description.Objects.Objects) objects[pair.Key] = EntriesOf(pair.Value, description);
             uint? vendorId = null, productCode = null, revisionNumber = null;
             if (objects.TryGetValue(Co.Identity, out var identity))
             {
@@ -402,13 +402,14 @@ internal sealed partial class CanOpenNode
     /// <summary>One described entry, whatever section of the file it came from.</summary>
     private readonly struct DescribedEntry
     {
-        public DescribedEntry(byte subindex, ushort? dataType, AccessType access, string? value, bool pdoMappable)
+        public DescribedEntry(byte subindex, ushort? dataType, AccessType access, string? value, bool pdoMappable, bool? srdoMappable = null)
         {
             Subindex = subindex;
             DataType = dataType;
             Access = access;
             Value = value;
             PdoMappable = pdoMappable;
+            SrdoMappable = srdoMappable ?? pdoMappable;
         }
 
         public byte Subindex { get; }
@@ -416,21 +417,22 @@ internal sealed partial class CanOpenNode
         public AccessType Access { get; }
         public string? Value { get; }
         public bool PdoMappable { get; }
+        public bool SrdoMappable { get; }
     }
 
-    private static List<DescribedEntry> EntriesOf(CanOpenObject obj)
+    private static List<DescribedEntry> EntriesOf(CanOpenObject obj, CanOpenDeviceDescription description)
     {
         var entries = new List<DescribedEntry>();
         if (obj.SubObjects.Count == 0)
         {
             entries.Add(new DescribedEntry(0, obj.DataType, obj.AccessType,
-                string.IsNullOrEmpty(obj.ParameterValue) ? obj.DefaultValue : obj.ParameterValue, obj.PdoMapping));
+                string.IsNullOrEmpty(obj.ParameterValue) ? obj.DefaultValue : obj.ParameterValue, obj.PdoMapping, description.SrdoMappingOf(obj)));
             return entries;
         }
         foreach (var sub in obj.SubObjects.Values.OrderBy(s => s.SubIndex))
         {
             entries.Add(new DescribedEntry(sub.SubIndex, sub.DataType == 0 ? null : sub.DataType, sub.AccessType,
-                string.IsNullOrEmpty(sub.ParameterValue) ? sub.DefaultValue : sub.ParameterValue, sub.PdoMapping));
+                string.IsNullOrEmpty(sub.ParameterValue) ? sub.DefaultValue : sub.ParameterValue, sub.PdoMapping, description.SrdoMappingOf(sub)));
         }
         return entries;
     }
@@ -442,7 +444,7 @@ internal sealed partial class CanOpenNode
         ushort index = obj.Index;
         // 0001h–0FFFh: data-type definitions and reserved space, nothing a device serves.
         if (index < 0x1000) return 0;
-        var entries = EntriesOf(obj);
+        var entries = EntriesOf(obj, description);
 
         switch (index)
         {
@@ -1176,6 +1178,7 @@ internal sealed partial class CanOpenNode
         // Mandatory placeholders (1000h, 1018h) are replaced; everything else in the file is new.
         od.Declare(index, entry.Subindex, type.Value, MapAccess(entry.Access), value,
             pdoMappable: entry.PdoMappable && (!IsCommunicationProfileArea(index) || IsCommunicationPdoTarget(index, entry.Subindex)));
+        if (od.TryGet(index, entry.Subindex, out var declared)) declared.SrdoMappable = entry.SrdoMappable;
         return true;
     }
 

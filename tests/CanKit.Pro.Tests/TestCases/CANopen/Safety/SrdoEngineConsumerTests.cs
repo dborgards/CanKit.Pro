@@ -124,6 +124,45 @@ public class SrdoEngineConsumerTests : IDisposable
         _od.ReadUnsigned(0x2000, 0).Should().Be(0x1122u);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Separate_Inverse_Is_Actuated_And_Its_Refusal_Invalidates(bool refuseInverse)
+    {
+        StartConsumer();
+        OnActor(() =>
+        {
+            _engine.LeaveOperational();
+            _od.AddU16(0x2000, 0, 0x1234, pdoMappable: false);
+            _od.AddU16(0x2100, 0, 0, pdoMappable: false);
+            foreach (ushort index in new ushort[] { 0x2000, 0x2100 })
+            {
+                _od.TryGet(index, 0, out var entry);
+                entry.SrdoMappable = true;
+            }
+            _od.WriteUnsigned(SrdoRecords.MapIndex(1), 2, 0x21000010);
+            SrdoRecords.TryReadCommunication(_od, 1, out var parameter);
+            _od.WriteUnsigned(SrdoRecords.Checksum, 1,
+                SrdoCrc.Compute(parameter, SrdoMapping.FromPairs(SrdoRecords.ReadMappingPairs(_od, 1))));
+            _engine.Rebuild(1);
+            _engine.EnterOperational();
+        });
+        if (refuseInverse) RefuseWritesTo(0x2100);
+        Frame(0x123, Plain); Frame(0x124, Inverse);
+        if (refuseInverse)
+        {
+            _engine.GetState(1).Reason.Should().Be(SrdoInvalidReason.ActuationRefused);
+            _host.Received.Should().BeEmpty();
+            _od.ReadUnsigned(0x2001, 0).Should().Be(0x5A);
+        }
+        else
+        {
+            _engine.GetState(1).IsValid.Should().BeTrue();
+            _od.ReadUnsigned(0x2100, 0).Should().Be(0xA987);
+            _od.ReadUnsigned(0x2001, 0).Should().Be(1);
+        }
+    }
+
     private static readonly byte[] Plain = { 0x78, 0x56, 0x01 };
     private static readonly byte[] Inverse = { 0x87, 0xA9, 0xFE };
 

@@ -20,6 +20,8 @@
   </ItemGroup>
 
   <ItemGroup Label="System under test">
+    <ProjectReference Include="../../src/CanKit.Pro.CANopen.Cia510/CanKit.Pro.CANopen.Cia510.csproj" />
+    <ProjectReference Include="../../src/CanKit.Pro.CANopen.Cia410/CanKit.Pro.CANopen.Cia410.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.Actor/CanKit.Pro.Actor.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.Addressing/CanKit.Pro.Addressing.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.CANopen/CanKit.Pro.CANopen.csproj" />

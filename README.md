@@ -43,6 +43,8 @@ currently available.
 | [`CanKit.Pro.CANopen`](src/CanKit.Pro.CANopen) | CiA 301: an object dictionary that carries the communication profile and drives the node, SDO client/server incl. block transfer, a PDO engine with every Table 72 transmission type and SDO-configurable mapping, NMT, heartbeat, node and life guarding, EMCY; the dictionary can be loaded from an EDS/DCF device description; CANopen Safety (CiA 304; the configuration entity after CiA 319) opt-in; an LSS master, slave and commissioning tool (CiA 305). |
 | [`CanKit.Pro.CANopen.Cia401`](src/CanKit.Pro.CANopen.Cia401) | CiA 401-1 digital and analog I/O catalogue, local device and typed remote access. |
 | [`CanKit.Pro.CANopen.Cia408`](src/CanKit.Pro.CANopen.Cia408) | CiA 408 fluid power device catalogue, local valve or drive simulation and typed remote access. |
+| [`CanKit.Pro.CANopen.Cia410`](src/CanKit.Pro.CANopen.Cia410) | Inclinometer classes C1–C4, CANopen device/tool access, Safety, J1939 process groups, configuration and diagnostics. |
+| [`CanKit.Pro.CANopen.Cia510`](src/CanKit.Pro.CANopen.Cia510) | CiA 510 SDO client/server and EMCY services over J1939 |
 | [`CanKit.Pro.J1939`](src/CanKit.Pro.J1939) | J1939 node: address claim with arbitrary-address fallback, fixed-rate periodic send, SPN catalogue over J1939-71. |
 | [`CanKit.Pro.Uds`](src/CanKit.Pro.Uds) | ISO 14229-1 client over ISO-TP: session control, security access, read/write by identifier, routine control, upload/download, P2/P2\* timing and 0x78 response-pending. |
 

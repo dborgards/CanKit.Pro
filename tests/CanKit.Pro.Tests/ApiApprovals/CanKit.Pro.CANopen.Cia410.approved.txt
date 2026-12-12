@@ -1,0 +1,194 @@
+namespace CanKit.Pro.CANopen.Cia410
+{
+    public enum Cia410Axis
+    {
+        Longitudinal = 0,
+        Lateral = 1,
+    }
+    public enum Cia410Class
+    {
+        C1 = 1,
+        C2 = 2,
+        C3 = 3,
+        C4 = 4,
+    }
+    public sealed class Cia410Configuration
+    {
+        public Cia410Configuration() { }
+        public CanKit.Pro.CANopen.Cia410.Cia410Class Class { get; init; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia410.Cia410DefaultPdo> DefaultPdos { get; }
+        public CanKit.Pro.CANopen.CanOpenDeviceType DeviceType { get; }
+        public bool HasLateral { get; }
+        public bool IncludeOtherWidth { get; init; }
+        public bool Is32Bit { get; }
+        public int LogicalDevice { get; init; }
+        public CanKit.Pro.CANopen.Cia410.Cia410PdoMapping PdoMapping { get; init; }
+        public int RequiredPdoCount { get; }
+        public ushort Resolution { get; init; }
+        public bool Safety { get; init; }
+        public CanKit.Pro.CANopen.Cia410.Cia410Transport Transport { get; init; }
+        public void Validate() { }
+    }
+    public readonly struct Cia410DefaultPdo : System.IEquatable<CanKit.Pro.CANopen.Cia410.Cia410DefaultPdo>
+    {
+        public Cia410DefaultPdo(int Number, [System.Runtime.CompilerServices.TupleElementNames(new string[] {
+                "Index",
+                "Subindex",
+                "Bits"})] System.Collections.Generic.IReadOnlyList<System.ValueTuple<ushort, byte, byte>> Entries) { }
+        [System.Runtime.CompilerServices.TupleElementNames(new string[] {
+                "Index",
+                "Subindex",
+                "Bits"})]
+        public System.Collections.Generic.IReadOnlyList<System.ValueTuple<ushort, byte, byte>> Entries { get; init; }
+        public int Number { get; init; }
+    }
+    public sealed class Cia410Device : CanKit.Pro.CANopen.Application.ICanOpenApplication, CanKit.Pro.CANopen.Application.ICanOpenSafetyApplication
+    {
+        public Cia410Device(CanKit.Pro.CANopen.Cia410.Cia410Configuration configuration) { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenIndexRange> ClaimedRanges { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress> CommandEntries { get; }
+        public bool IsSafetyValid { get; }
+        public string Name { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress>? OperationalTransmissionEntries { get; }
+        public CanKit.Pro.CANopen.Application.CanOpenApplicationRequirements Requirements { get; }
+        public System.IDisposable? Attach(CanKit.Pro.CANopen.Application.ICanOpenApplicationHost host) { }
+        public void ConfigureSafety(CanKit.Pro.CANopen.ICanOpenNode node, uint? cobId1 = default, uint? cobId2 = default) { }
+        public void OnCommandWritten(CanKit.Pro.CANopen.Application.CanOpenObjectAddress entry, byte[] value, CanKit.Pro.CANopen.CanOpenWriteSource source) { }
+        public void OnCommunicationFailureChanged(bool active) { }
+        public void OnEntriesWritten(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenWrittenEntry> entries) { }
+        public void OnNmtStateChanged(CanKit.Pro.CANopen.Nmt.NmtState previous, CanKit.Pro.CANopen.Nmt.NmtState current) { }
+        public void OnReset(CanKit.Pro.CANopen.Nmt.NmtCommand command) { }
+        public void OnRpdoReceived(int pdoNumber) { }
+        public void SetMeasurement(CanKit.Pro.CANopen.Cia410.Cia410Axis axis, int millidegrees) { }
+        public void SetSensorDefect(CanKit.Pro.CANopen.Cia410.Cia410Axis axis, bool active) { }
+        public void SetSyncError(bool active) { }
+        public void SetTemperature(short degreesCelsius) { }
+        public CanKit.Pro.CANopen.OdWriteDecision ValidateWrite(ushort index, byte subindex, byte[] value, bool isOwnWrite) { }
+        public static CanKit.Pro.CANopen.CanOpenNodeOptions AddTo(CanKit.Pro.CANopen.CanOpenNodeOptions options, CanKit.Pro.CANopen.Cia410.Cia410Device device) { }
+        public static CanKit.Pro.CANopen.Cia410.Cia410Device FromDescription(CanKit.Pro.CANopen.Cia410.Cia410Configuration configuration) { }
+    }
+    public static class Cia410J1939
+    {
+        public static CanKit.Pro.CANopen.Cia410.Cia410J1939Value Decode(CanKit.Pro.J1939.J1939Message message) { }
+        public static CanKit.Pro.J1939.J1939Message Encode(CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition definition, int value) { }
+    }
+    public sealed class Cia410J1939Device : System.IDisposable
+    {
+        public Cia410J1939Device(CanKit.Pro.CANopen.Cia410.Cia410Configuration configuration, uint vendorId = 0, uint productCode = 0, uint revision = 0, uint serialNumber = 0) { }
+        public event System.EventHandler<System.Exception>? BackgroundExceptionOccurred;
+        public void Attach(CanKit.Pro.J1939.IJ1939Node node) { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.J1939.J1939Message> CreateMessages() { }
+        public void Dispose() { }
+        public long Read(CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition definition) { }
+        public byte[] ReadParameter(ushort index, byte subindex = 0) { }
+        public System.Threading.Tasks.Task SendAsync(CanKit.Pro.J1939.IJ1939Node node, System.Threading.CancellationToken cancellationToken = default) { }
+        public void SetMeasurement(CanKit.Pro.CANopen.Cia410.Cia410Axis axis, int millidegrees) { }
+        public void SetSensorDefect(CanKit.Pro.CANopen.Cia410.Cia410Axis axis, bool active) { }
+        public void SetTemperature(short degreesCelsius) { }
+        public System.Threading.Tasks.Task StartAsync(CanKit.Pro.J1939.IJ1939Node node, System.TimeSpan period, System.Threading.CancellationToken cancellationToken = default) { }
+        public void Write(CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition definition, long value) { }
+    }
+    public sealed class Cia410J1939Peer : System.IDisposable
+    {
+        public Cia410J1939Peer(CanKit.Pro.J1939.IJ1939Node node, byte sourceAddress) { }
+        public byte SourceAddress { get; }
+        public event System.EventHandler<CanKit.Pro.CANopen.Emcy.EmcyMessage>? EmergencyReceived;
+        public event System.EventHandler<CanKit.Pro.CANopen.Cia410.Cia410J1939Value>? ValueReceived;
+        public void Dispose() { }
+        public System.Threading.Tasks.Task PresetAsync(CanKit.Pro.CANopen.Cia410.Cia410Axis axis, int value, bool wide = false, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<long> ReadAsync(CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition definition, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<double> ReadDegreesAsync(CanKit.Pro.CANopen.Cia410.Cia410Axis axis, bool wide = false, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<byte[]> ReadParameterAsync(ushort index, byte subindex = 0, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task SetOperatingParameterAsync(CanKit.Pro.CANopen.Cia410.Cia410Axis axis, CanKit.Pro.CANopen.Cia410.Cia410OperatingParameter parameter, bool wide = false, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteAsync(CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition definition, long value, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public readonly struct Cia410J1939Value : System.IEquatable<CanKit.Pro.CANopen.Cia410.Cia410J1939Value>
+    {
+        public Cia410J1939Value(CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition Definition, int Value) { }
+        public CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition Definition { get; init; }
+        public int Value { get; init; }
+    }
+    public sealed class Cia410ObjectDefinition
+    {
+        public CanKit.Pro.CANopen.OdAccess Access { get; }
+        public CanKit.Pro.CANopen.OdDataType DataType { get; }
+        public ushort Index { get; }
+        public long InitialValue { get; }
+        public string Name { get; }
+        public bool PdoMappable { get; }
+        public bool SrdoMappable { get; }
+        public byte Subindex { get; }
+    }
+    public static class Cia410Objects
+    {
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition> All { get; }
+        public static CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition Resolution { get; }
+        public static CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition SlopeLateral16 { get; }
+        public static CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition SlopeLateral32 { get; }
+        public static CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition SlopeLong16 { get; }
+        public static CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition SlopeLong32 { get; }
+        public static CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition Temperature { get; }
+        public static CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition Get(ushort index, byte subindex = 0) { }
+    }
+    public readonly struct Cia410Observation : System.IEquatable<CanKit.Pro.CANopen.Cia410.Cia410Observation>
+    {
+        public Cia410Observation(CanKit.Pro.CANopen.ForeignPdoObserveResult Result, System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia410.Cia410PdoValue> Values) { }
+        public CanKit.Pro.CANopen.ForeignPdoObserveResult Result { get; init; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia410.Cia410PdoValue> Values { get; init; }
+    }
+    [System.Flags]
+    public enum Cia410OperatingParameter : byte
+    {
+        None = 0,
+        Inversion = 1,
+        Scaling = 2,
+    }
+    public enum Cia410PdoMapping
+    {
+        Default = 0,
+        Special1 = 1,
+        Special2 = 2,
+    }
+    public readonly struct Cia410PdoValue : System.IEquatable<CanKit.Pro.CANopen.Cia410.Cia410PdoValue>
+    {
+        public Cia410PdoValue(ushort Index, byte Subindex, CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition? Definition, long Value) { }
+        public CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition? Definition { get; init; }
+        public ushort Index { get; init; }
+        public byte Subindex { get; init; }
+        public long Value { get; init; }
+    }
+    public sealed class Cia410Peer : CanKit.Pro.CANopen.Application.ICanOpenProfilePeer
+    {
+        public CanKit.Pro.CANopen.Cia410.Cia410Class Class { get; }
+        public CanKit.Pro.CANopen.CanOpenLogicalDevice LogicalDevice { get; }
+        public byte PeerNodeId { get; }
+        public CanKit.Pro.CANopen.Application.ICanOpenProfile Profile { get; }
+        public bool SupportsSafety { get; }
+        public System.Threading.Tasks.Task<bool> CommitSafetyApplicationAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public CanKit.Pro.CANopen.Cia410.Cia410PdoValue[] Interpret(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.ForeignPdoSignal> signals) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia410.Cia410Observation> ObserveAsync(uint cobId, System.ReadOnlyMemory<byte> payload, CanKit.Pro.CANopen.CanOpenDeviceDescription description, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task PresetAsync(CanKit.Pro.CANopen.Cia410.Cia410Axis axis, int value, bool wide = false, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<long> ReadAsync(CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition definition, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<double> ReadDegreesAsync(CanKit.Pro.CANopen.Cia410.Cia410Axis axis, bool wide = false, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<long> ReadSlopeAsync(CanKit.Pro.CANopen.Cia410.Cia410Axis axis, bool wide = false, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task SetOperatingParameterAsync(CanKit.Pro.CANopen.Cia410.Cia410Axis axis, CanKit.Pro.CANopen.Cia410.Cia410OperatingParameter parameter, bool wide = false, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteAsync(CanKit.Pro.CANopen.Cia410.Cia410ObjectDefinition definition, long value, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class Cia410Profile : CanKit.Pro.CANopen.Application.ICanOpenProfile
+    {
+        public Cia410Profile() { }
+        public string Name { get; }
+        public ushort ProfileNumber { get; }
+        public CanKit.Pro.CANopen.Cia410.Cia410Peer CreatePeer(CanKit.Pro.CANopen.ICanOpenNode node, byte peerNodeId, CanKit.Pro.CANopen.CanOpenLogicalDevice logicalDevice) { }
+    }
+    public static class Cia410Safety
+    {
+        public static ushort ComputeSignature(CanKit.Pro.CANopen.Cia410.Cia410Class kind, int longitudinalPreset, int lateralPreset, byte longitudinalOperating, byte lateralOperating) { }
+        public static CanKit.Pro.CANopen.Safety.SrdoMapping DefaultMapping(CanKit.Pro.CANopen.Cia410.Cia410Class kind, int logicalDevice = 0) { }
+    }
+    public enum Cia410Transport
+    {
+        CanOpen = 0,
+        J1939 = 1,
+    }
+}

@@ -265,6 +265,20 @@
           "CanKit.Pro.CANopen": "[0.0.0, )"
         }
       },
+      "cankit.pro.canopen.cia410": {
+        "type": "Project",
+        "dependencies": {
+          "CanKit.Pro.CANopen": "[0.0.0, )",
+          "CanKit.Pro.CANopen.Cia510": "[0.0.0, )"
+        }
+      },
+      "cankit.pro.canopen.cia510": {
+        "type": "Project",
+        "dependencies": {
+          "CanKit.Pro.CANopen": "[0.0.0, )",
+          "CanKit.Pro.J1939": "[0.0.0, )"
+        }
+      },
       "cankit.pro.isotp": {
         "type": "Project",
         "dependencies": {
@@ -598,6 +612,20 @@
         "type": "Project",
         "dependencies": {
           "CanKit.Pro.CANopen": "[0.0.0, )"
+        }
+      },
+      "cankit.pro.canopen.cia410": {
+        "type": "Project",
+        "dependencies": {
+          "CanKit.Pro.CANopen": "[0.0.0, )",
+          "CanKit.Pro.CANopen.Cia510": "[0.0.0, )"
+        }
+      },
+      "cankit.pro.canopen.cia510": {
+        "type": "Project",
+        "dependencies": {
+          "CanKit.Pro.CANopen": "[0.0.0, )",
+          "CanKit.Pro.J1939": "[0.0.0, )"
         }
       },
       "cankit.pro.isotp": {

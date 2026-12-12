@@ -11,8 +11,8 @@ namespace CanKit.Pro.CANopen.Safety;
 /// widths sum to at most 8 bytes — the plain-data frame. The record holds a pair per entry: the
 /// plain object at the odd sub-index, the object of its bitwise inverted data at the even one.
 /// <see cref="Add(PdoMappingEntry)"/> names one object for both (the even slot repeats the odd
-/// one, the only form a CanKit device holds); <see cref="Add(PdoMappingEntry, PdoMappingEntry)"/>
-/// names a separate inverted object, which a peer may keep (tool and monitor roles, #506). Each entry must name an
+/// one); <see cref="Add(PdoMappingEntry, PdoMappingEntry)"/>
+/// names a separate inverted object, supported for peers and local SRDO-only profile entries. Each entry must name an
 /// object of fixed width equal to the entry's: the dictionary, the device-description loader and
 /// the peer configuration refuse a string or a domain. That is this implementation's rule, not a
 /// clause of DSP 304 — safety process data has a fixed width, and the width is what the mapping
@@ -72,8 +72,8 @@ public sealed class SrdoMapping
     /// <summary>Appends an object whose bitwise inverted data live in <paramref name="inverted"/>,
     /// the object the even sub-index names (EN 50325-5:2010 §6.4.1.4, Table 8). The second frame
     /// is still the bitwise inverse of the first (§7.1.1), so the two objects must have the same
-    /// width; the inverted one is not a dummy either. For a peer: a CanKit device holds only
-    /// mappings whose inverted object is the plain one, and its configuration refuses others.</summary>
+    /// width; the inverted one is not a dummy either. Local separate objects must both be
+    /// declared SRDO-only; ordinary local objects use repeated mappings.</summary>
     /// <exception cref="ArgumentOutOfRangeException">A width is not a byte multiple of 8..64 bits.</exception>
     /// <exception cref="ArgumentException"><paramref name="inverted"/> has another width than <paramref name="plain"/>.</exception>
     /// <exception cref="InvalidOperationException">A ninth entry, a dummy, or more than 8 bytes.</exception>
