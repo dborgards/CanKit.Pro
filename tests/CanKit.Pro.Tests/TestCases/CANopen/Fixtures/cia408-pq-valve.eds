@@ -17,6 +17,9 @@ Description=CanKit.Pro CiA 408 pQ valve test device
 CreationTime=10:00AM
 CreationDate=11-19-2026
 CreatedBy=CanKit.Pro tests
+ModificationTime=10:00AM
+ModificationDate=12-12-2026
+ModifiedBy=CanKit.Pro tests
 
 [DeviceInfo]
 VendorName=CanKit.Pro
@@ -25,7 +28,14 @@ ProductName=CiA 408 pQ valve test device
 ProductNumber=0x00004080
 RevisionNumber=0x00010000
 OrderCode=TD-408
+BaudRate_10=0
+BaudRate_20=0
+BaudRate_50=0
+BaudRate_125=0
+BaudRate_250=0
 BaudRate_500=1
+BaudRate_800=0
+BaudRate_1000=0
 SimpleBootUpMaster=0
 SimpleBootUpSlave=1
 Granularity=8
@@ -75,7 +85,7 @@ ParameterName=Vendor-ID
 ObjectType=0x7
 DataType=0x0007
 AccessType=ro
-DefaultValue=0
+DefaultValue=0x00000100
 PDOMapping=0
 
 [1018sub2]
@@ -83,7 +93,7 @@ ParameterName=Product code
 ObjectType=0x7
 DataType=0x0007
 AccessType=ro
-DefaultValue=0
+DefaultValue=0x00004080
 PDOMapping=0
 
 [1018sub3]
@@ -91,7 +101,7 @@ ParameterName=Revision number
 ObjectType=0x7
 DataType=0x0007
 AccessType=ro
-DefaultValue=0
+DefaultValue=0x00010000
 PDOMapping=0
 
 [1018sub4]
