@@ -1330,7 +1330,7 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   nur Kommunikationsdienste gab, die den Knoten von innen brauchen.
 - **Entscheidung:** Eine schmale Anwendungsnaht im Paket `CanKit.Pro.CANopen`; `ICanOpenNode`
   wird nicht verbreitert. Je Profil ein eigenes Paket
-  (`CanKit.Pro.CANopen.Cia401`, `CanKit.Pro.CANopen.Cia408`), das nur an der Naht und an
+  (`CanKit.Pro.CANopen.Cia401`, `CanKit.Pro.CANopen.Cia408`, später auch `CanKit.Pro.CANopen.Cia410`), das nur an der Naht und an
   `ICanOpenNode` hängt und aus einem Objektkatalog, der Geräteseite und der Tool-Seite besteht. Ein
   Profil wird dem Knoten beim Öffnen mitgegeben, mit der Nummer des logischen Geräts, und ist
   angehängt, bevor der Knoten am Bus anläuft. Die Naht bleibt
@@ -1345,6 +1345,13 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   − die Naht ist ab Veröffentlichung eingefroren (SemVer); − bis dahin sind die Profilpakete nicht
   paketiert und sehen die Naht über `InternalsVisibleTo`; − mehr Pakete zu pflegen.
 - **Status:** Umgesetzt. Die öffentliche Schnittstelle unter `CanKit.Pro.CANopen.Application` bindet Geräteanwendungen an einen Knoten und ordnet logischen Geräten typisierte Peers zu. Beide Profilpakete verwenden ausschließlich die öffentliche Schnittstelle. Ihre API und die des Kernpakets werden für beide Zielframeworks geprüft (FR-CO-078 bis FR-CO-080).
+- **Nachtrag 13.12.2026:** Zwei weitere Pakete folgen demselben Muster. `CanKit.Pro.CANopen.Cia410` setzt das Neigungsmesser-Profil CiA 410 um
+  (410-B v1.1.0, 410-C v1.1.0 und 410-J v1.2.0; die Objektnummern des alten DS410 v1.3.0 bleiben verfügbar) für die Geräteklassen C1–C4:
+  ein Objektkatalog, ein CANopen-Gerät (`Cia410Device`) und ein Peer auf der Werkzeugseite (`Cia410Peer`), optionales CANopen Safety mit SRDOs
+  sowie für 410-J ein J1939-Gerät und -Peer (`Cia410J1939Device`, `Cia410J1939Peer`). Die J1939-Seite nutzt `CanKit.Pro.CANopen.Cia510`, das die
+  CANopen-Dienste SDO-Client/-Server (expedited, segmented und block) und EMCY nach CiA 510 v1.1.1 auf J1939-Parametergruppen abbildet; CiA 410
+  hängt am CANopen-Kern und an CiA 510, CiA 510 am CANopen-Kern und an `CanKit.Pro.J1939`. Beide Pakete sind paketiert und auf nuget.org
+  veröffentlicht (seit 1.7.0) (FR-CO-082, FR-CO-083).
 
 ---
 

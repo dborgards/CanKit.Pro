@@ -1330,7 +1330,7 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   which need the node from the inside.
 - **Decision:** A narrow application seam in the package `CanKit.Pro.CANopen`; `ICanOpenNode` is
   not widened. One package per profile
-  (`CanKit.Pro.CANopen.Cia401`, `CanKit.Pro.CANopen.Cia408`), depending only on the seam and on
+  (`CanKit.Pro.CANopen.Cia401`, `CanKit.Pro.CANopen.Cia408`, later also `CanKit.Pro.CANopen.Cia410`), depending only on the seam and on
   `ICanOpenNode` and made of an object catalogue, the device side and the tool side. A profile is
   handed to the node when it is opened, with the number of the logical device, and is attached
   before the node starts up on the bus. The seam stays `internal` until two
@@ -1345,6 +1345,13 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   frozen from publication on (SemVer); − until then the profile packages are not packed and see
   the seam through `InternalsVisibleTo`; − more packages to maintain.
 - **Status:** Implemented. The public contracts under `CanKit.Pro.CANopen.Application` attach device applications to nodes and map logical devices to typed peers. Both profile packages use the public core API. API approvals cover both target frameworks (FR-CO-078 through FR-CO-080).
+- **Addendum 2026-12-13:** Two further packages follow the same pattern. `CanKit.Pro.CANopen.Cia410` implements the inclinometer profile CiA 410
+  (410-B v1.1.0, 410-C v1.1.0 and 410-J v1.2.0; the object numbers of the legacy DS410 v1.3.0 remain available) for the device classes C1–C4:
+  an object catalogue, a CANopen device (`Cia410Device`) and a tool-side peer (`Cia410Peer`), optional CANopen Safety with SRDOs, and, for 410-J,
+  a J1939 device and peer (`Cia410J1939Device`, `Cia410J1939Peer`). The J1939 side uses `CanKit.Pro.CANopen.Cia510`, which maps the CANopen SDO
+  client/server (expedited, segmented and block) and EMCY services onto J1939 parameter groups per CiA 510 v1.1.1; CiA 410 depends on the CANopen
+  core and on CiA 510, CiA 510 on the CANopen core and on `CanKit.Pro.J1939`. Both packages are packed and published on nuget.org (since 1.7.0)
+  (FR-CO-082, FR-CO-083).
 
 ---
 

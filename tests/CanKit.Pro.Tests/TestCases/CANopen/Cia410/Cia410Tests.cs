@@ -5,6 +5,7 @@ using Xunit;
 
 namespace CanKit.Pro.Tests.TestCases.CANopen.Cia410;
 
+// FR-CO-082, ADR-14.
 public sealed class Cia410Tests
 {
     [Theory]
