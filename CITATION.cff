@@ -9,8 +9,6 @@ authors:
 repository-code: "https://github.com/dborgards/CanKit.Pro"
 url: "https://cankit.pro"
 license: MIT
-version: v1.7.0
-date-released: 2026-12-13
 keywords:
   - CAN bus
   - CAN FD
