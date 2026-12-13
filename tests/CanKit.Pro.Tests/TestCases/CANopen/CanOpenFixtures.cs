@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using AwesomeAssertions;
+using CanKit.Pro.CANopen;
+using EdsDcfNet.Validation;
 
 namespace CanKit.Pro.Tests.TestCases.CANopen;
 
@@ -9,6 +12,15 @@ namespace CanKit.Pro.Tests.TestCases.CANopen;
 /// the directory separator, which cannot drop the base directory.</summary>
 internal static class CanOpenFixtures
 {
+    /// <summary>Apply generic file, reader and model checks to a positive EDS before binding it.</summary>
+    internal static CanOpenDeviceDescription ValidatedEds(string name)
+    {
+        var text = Text(name);
+        var checks = new CanOpenIniValidationOptions { IncludeReaderDiagnostics = true, IncludeModelValidation = true };
+        CanOpenIniValidator.ValidateString(text, CanOpenIniFormat.Eds, name, checks).Should().BeEmpty();
+        return CanOpenDeviceDescription.ParseEds(text);
+    }
+
     public static string Text(string name)
     {
         if (name is not ("device.eds" or "quirky.eds" or "device.dcf" or "safety.dcf" or "cia401.eds" or "cia401-digital.eds"
