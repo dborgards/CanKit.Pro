@@ -200,7 +200,7 @@ Deliberate omissions, each checked against the norm text:
   previous item.
 
 What a device description declares beyond this — a TIME service behind `1012h` —
-is not built either; [Device descriptions](#device-descriptions-eds-dcf) says what the node does
+is not built either; [Device descriptions](#device-descriptions-edsdcf) says what the node does
 with such an entry instead of ignoring it. Error behavior (`1029h`) and EMCY inhibit time
 (`1015h`) are managed with the optional `EnableErrorBehavior` and `EnableEmcyInhibit`
 capabilities below; otherwise they retain their previous absent/data-only treatment and a
