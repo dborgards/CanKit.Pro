@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use CanKit.Pro in your work, please cite it using the metadata from this file."
+type: software
+title: "CanKit.Pro"
+abstract: "High-performance, vendor-neutral .NET CAN protocol framework on top of CanKit: CAN bus multiplexing, protocol actors, addressing, reliability, ISO-TP, SAE J1939, CANopen and UDS."
+authors:
+  - family-names: Borgards
+    given-names: Dietmar
+repository-code: "https://github.com/dborgards/CanKit.Pro"
+url: "https://cankit.pro"
+license: MIT
+keywords:
+  - CAN bus
+  - CAN FD
+  - ISO-TP
+  - UDS
+  - SAE J1939
+  - CANopen
+  - .NET
