@@ -63,7 +63,8 @@ public sealed class CanOpenSrdoMappingDescriptionTests
     {
         // The input selects the fixture format, not a path component.
         var suffix = extension == "eds" ? ".eds" : ".dcf";
-        var path = Path.ChangeExtension(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")), suffix);
+        // GetTempPath already ends with the platform directory separator.
+        var path = Path.GetTempPath() + Guid.NewGuid().ToString("N") + suffix;
         try
         {
             if (file) File.WriteAllText(path, Source);
