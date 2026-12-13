@@ -42,7 +42,10 @@ using CanKit.Pro.CANopen.Sdo;
 //            OD entry of a device (name, type, access). Step 3 explains why we need one.
 //   COB-ID   the CAN ID of a CANopen message; the library derives the defaults from the node ID.
 
-var pro = args.Contains("--pro");
+var pro = ParseArgs(args, "CanOpenQuickstart",
+    "configuring a device over SDO and streaming its data as a PDO (CANopen)",
+    "heartbeat producer/consumer and timeouts, emergency (EMCY) messages,\n" +
+    "          and SDO aborts");
 
 // ── 1. Two virtual buses, two nodes ────────────────────────────────────────────────────────
 Step("1. Open two virtual CAN buses and a CANopen node on each (master = 1, slave = 17)");
@@ -211,6 +214,30 @@ static ICanBus OpenBus(string session, int channel) =>
         cfg => cfg.SetProtocolMode(CanProtocolMode.Can20).Baud(500_000));
 
 static void Step(string title) => Console.WriteLine($"\n{title}");
+
+// --help prints the usage and exits 0; an unknown argument is a typo (--Pro, --prp) and exits 2
+// instead of silently running the beginner path.
+static bool ParseArgs(string[] args, string name, string what, string proAdds)
+{
+    foreach (var arg in args)
+    {
+        if (arg is "-h" or "--help")
+        {
+            Console.WriteLine($"Usage: dotnet run --project samples/CanKit.Pro.Sample.{name} -- [--pro]");
+            Console.WriteLine();
+            Console.WriteLine($"{name} shows {what}.");
+            Console.WriteLine("  --pro   also runs the Pro extras:");
+            Console.WriteLine($"          {proAdds}");
+            Environment.Exit(0);
+        }
+        if (arg != "--pro")
+        {
+            Console.Error.WriteLine($"Unknown argument '{arg}'. Try --help.");
+            Environment.Exit(2);
+        }
+    }
+    return args.Contains("--pro");
+}
 
 internal readonly record struct EmcyMessageInfo(byte Node, ushort Code, byte Register);
 

@@ -36,7 +36,10 @@ using CanKit.Pro.J1939;
 //   SPN       suspect parameter number — one value inside a PGN, e.g. engine speed.
 //   J1939-TP  the transport protocol that carries messages longer than 8 bytes.
 
-var pro = args.Contains("--pro");
+var pro = ParseArgs(args, "J1939Quickstart",
+    "the protocol of trucks and engines: addresses, parameter groups, signals",
+    "periodic sending, requesting a parameter group, an address conflict\n" +
+    "          with fallback to an arbitrary address, and composing/decomposing 29-bit IDs");
 
 // ── 1. Two virtual buses and one J1939 node per bus ────────────────────────────────────────
 // A node needs a NAME. Real products get theirs from the manufacturer; for the sample only the
@@ -236,3 +239,27 @@ static Task<J1939Message> NextMessage(IJ1939Node node, Func<J1939Message, bool> 
 }
 
 static void Step(string title) => Console.WriteLine($"\n{title}");
+
+// --help prints the usage and exits 0; an unknown argument is a typo (--Pro, --prp) and exits 2
+// instead of silently running the beginner path.
+static bool ParseArgs(string[] args, string name, string what, string proAdds)
+{
+    foreach (var arg in args)
+    {
+        if (arg is "-h" or "--help")
+        {
+            Console.WriteLine($"Usage: dotnet run --project samples/CanKit.Pro.Sample.{name} -- [--pro]");
+            Console.WriteLine();
+            Console.WriteLine($"{name} shows {what}.");
+            Console.WriteLine("  --pro   also runs the Pro extras:");
+            Console.WriteLine($"          {proAdds}");
+            Environment.Exit(0);
+        }
+        if (arg != "--pro")
+        {
+            Console.Error.WriteLine($"Unknown argument '{arg}'. Try --help.");
+            Environment.Exit(2);
+        }
+    }
+    return args.Contains("--pro");
+}

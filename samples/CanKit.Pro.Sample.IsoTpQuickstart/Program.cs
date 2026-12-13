@@ -36,7 +36,10 @@ using CanKit.Pro.RawCan;
 //
 // Everything below the "Pro extras" banner is optional; you do not need it to use ISO-TP.
 
-var pro = args.Contains("--pro");
+var pro = ParseArgs(args, "IsoTpQuickstart",
+    "sending messages longer than one CAN frame (ISO-TP / ISO 15765-2)",
+    "receiver-side flow control (block size, STmin), IsoTpTimeoutException\n" +
+    "          and its timers, several channels on one bus service, and CAN FD with 64-byte frames");
 
 // ── 1. Open two virtual buses ──────────────────────────────────────────────────────────────
 // "virtual://<session>/<channel>" is CanKit's loopback adapter: buses that share the same
@@ -206,3 +209,27 @@ static ICanBus OpenFd(string session, int channel) =>
         cfg => cfg.SetProtocolMode(CanProtocolMode.CanFd).Fd(500_000, 2_000_000));
 
 static void Step(string title) => Console.WriteLine($"\n{title}");
+
+// --help prints the usage and exits 0; an unknown argument is a typo (--Pro, --prp) and exits 2
+// instead of silently running the beginner path.
+static bool ParseArgs(string[] args, string name, string what, string proAdds)
+{
+    foreach (var arg in args)
+    {
+        if (arg is "-h" or "--help")
+        {
+            Console.WriteLine($"Usage: dotnet run --project samples/CanKit.Pro.Sample.{name} -- [--pro]");
+            Console.WriteLine();
+            Console.WriteLine($"{name} shows {what}.");
+            Console.WriteLine("  --pro   also runs the Pro extras:");
+            Console.WriteLine($"          {proAdds}");
+            Environment.Exit(0);
+        }
+        if (arg != "--pro")
+        {
+            Console.Error.WriteLine($"Unknown argument '{arg}'. Try --help.");
+            Environment.Exit(2);
+        }
+    }
+    return args.Contains("--pro");
+}

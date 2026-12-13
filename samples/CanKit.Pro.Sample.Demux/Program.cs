@@ -39,7 +39,10 @@ using CanKit.Pro.Reliability;
 //   filter         which CAN IDs a subscription wants, e.g. every ID from 0x700 to 0x7FF.
 //   echo           the bus reporting back a frame your own node sent (not all hardware can).
 
-var pro = args.Contains("--pro");
+var pro = ParseArgs(args, "Demux",
+    "several readers on one bus: subscriptions, filters, send confirmation",
+    "predicate filters and Reconfigure, overlap detection, bounded queues,\n" +
+    "          ProtocolActor, checked deadlines and bus-state monitoring");
 
 // ── 1. Two virtual buses ───────────────────────────────────────────────────────────────────
 // "virtual://<session>/<channel>" is CanKit's loopback adapter: buses with the same session name
@@ -192,6 +195,30 @@ static ICanBus OpenBus(string session, int channel) =>
         cfg => cfg.SetProtocolMode(CanProtocolMode.Can20).Baud(500_000));
 
 static void Step(string title) => Console.WriteLine($"\n{title}");
+
+// --help prints the usage and exits 0; an unknown argument is a typo (--Pro, --prp) and exits 2
+// instead of silently running the beginner path.
+static bool ParseArgs(string[] args, string name, string what, string proAdds)
+{
+    foreach (var arg in args)
+    {
+        if (arg is "-h" or "--help")
+        {
+            Console.WriteLine($"Usage: dotnet run --project samples/CanKit.Pro.Sample.{name} -- [--pro]");
+            Console.WriteLine();
+            Console.WriteLine($"{name} shows {what}.");
+            Console.WriteLine("  --pro   also runs the Pro extras:");
+            Console.WriteLine($"          {proAdds}");
+            Environment.Exit(0);
+        }
+        if (arg != "--pro")
+        {
+            Console.Error.WriteLine($"Unknown argument '{arg}'. Try --help.");
+            Environment.Exit(2);
+        }
+    }
+    return args.Contains("--pro");
+}
 
 // What is queued in a subscription right now, as a short readable list.
 static string Drain(ISubscription subscription)
