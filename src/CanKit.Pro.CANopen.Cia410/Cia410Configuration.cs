@@ -83,7 +83,16 @@ public sealed class Cia410Configuration
     /// <summary>Highest absolute PDO number required by the default mapping.</summary>
     public int RequiredPdoCount
     {
-        get { var count = 1; foreach (var pdo in DefaultPdos) count = Math.Max(count, pdo.Number); return count; }
+        get
+        {
+            var count = 1;
+            foreach (var pdo in DefaultPdos)
+            {
+                count = Math.Max(count, pdo.Number);
+            }
+
+            return count;
+        }
     }
     internal bool Supports(ushort index)
     {
