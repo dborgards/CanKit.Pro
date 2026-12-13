@@ -33,7 +33,9 @@ marked section at the bottom that you can skip.
 ## Extras for professionals: `--pro`
 
 Every quickstart runs its beginner path by default. Add `--pro` (after `--`, so that `dotnet`
-passes it to the program) for the extra section, which goes past the happy path:
+passes it to the program) for the extra section, which goes past the happy path. Every quickstart
+also accepts `--help` (`-h`), which prints its usage, and rejects any other argument with exit code
+2 instead of silently running the beginner path.
 
 ```bash
 dotnet run --project samples/CanKit.Pro.Sample.UdsQuickstart -- --pro

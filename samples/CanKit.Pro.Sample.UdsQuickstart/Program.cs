@@ -38,7 +38,10 @@ using CanKit.Pro.Uds;
 //   DID      data identifier — which value to read or write, e.g. 0xF190 is defined as the VIN.
 //   NRC      negative response code — the ECU's reason for saying no.
 
-var pro = args.Contains("--pro");
+var pro = ParseArgs(args, "UdsQuickstart",
+    "talking to a car ECU as a diagnostic tester: sessions, reading values, refusals",
+    "NRC 0x78 response pending and the P2/P2* timers, UdsTimeoutException,\n" +
+    "          security access (seed/key), writing values, and TesterPresent keep-alive");
 
 // ── 1. Two virtual buses ───────────────────────────────────────────────────────────────────
 // Buses with the same session name in "virtual://<session>/<channel>" are wired together.
@@ -190,6 +193,30 @@ static ICanBus OpenBus(string session, int channel) =>
         cfg => cfg.SetProtocolMode(CanProtocolMode.Can20).Baud(500_000));
 
 static void Step(string title) => Console.WriteLine($"\n{title}");
+
+// --help prints the usage and exits 0; an unknown argument is a typo (--Pro, --prp) and exits 2
+// instead of silently running the beginner path.
+static bool ParseArgs(string[] args, string name, string what, string proAdds)
+{
+    foreach (var arg in args)
+    {
+        if (arg is "-h" or "--help")
+        {
+            Console.WriteLine($"Usage: dotnet run --project samples/CanKit.Pro.Sample.{name} -- [--pro]");
+            Console.WriteLine();
+            Console.WriteLine($"{name} shows {what}.");
+            Console.WriteLine("  --pro   also runs the Pro extras:");
+            Console.WriteLine($"          {proAdds}");
+            Environment.Exit(0);
+        }
+        if (arg != "--pro")
+        {
+            Console.Error.WriteLine($"Unknown argument '{arg}'. Try --help.");
+            Environment.Exit(2);
+        }
+    }
+    return args.Contains("--pro");
+}
 
 // ───────────────────────────────────────────────────────────────────────────────────────────
 // The simulated ECU. Only here so that the sample runs standalone — a real ECU is a real
