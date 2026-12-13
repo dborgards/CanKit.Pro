@@ -178,7 +178,7 @@ These are published libraries, so the public surface is a promise:
 
 - XML documentation on every public type and member. Write them in English.
   Those comments are published verbatim: `eng/build-api-docs.sh` turns them into the
-  [API reference](https://dborgards.github.io/CanKit.Pro/api/) on every website build, so what you
+  [API reference](https://www.cankit.pro/api/) on every website build, so what you
   write there is what readers see, and the `FR-…`/`ADR-…` ids you cite become links into the SRS
   and the arc42 document.
 - Prefer adding an overload to changing a signature. If a break is genuinely right, mark it `!`

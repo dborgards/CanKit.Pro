@@ -1,4 +1,4 @@
-# Project website: https://dborgards.github.io/CanKit.Pro/
+# Project website: https://www.cankit.pro/
 #
 # Built by .github/workflows/docs.yml with MkDocs + Material. Locally:
 #
@@ -20,7 +20,7 @@
 
 site_name: CanKit.Pro
 site_description: Higher CAN protocol layers for .NET — ISO-TP, J1939, CANopen and UDS on one shared bus, built on CanKit.
-site_url: https://dborgards.github.io/CanKit.Pro/
+site_url: https://www.cankit.pro/
 site_author: Dietmar Borgards
 copyright: >
   Copyright &copy; Dietmar Borgards · MIT License ·

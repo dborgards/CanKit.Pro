@@ -3,8 +3,10 @@
 **Higher CAN protocol layers for .NET, built on [CanKit](https://github.com/pkuyo/CanKit).**
 
 [![CI](https://github.com/dborgards/CanKit.Pro/actions/workflows/ci.yml/badge.svg)](https://github.com/dborgards/CanKit.Pro/actions/workflows/ci.yml)
+[![NuGet Version](https://img.shields.io/nuget/v/CanKit.Pro.RawCan)](https://www.nuget.org/packages/CanKit.Pro.RawCan)
+[![NuGet Downloads](https://img.shields.io/nuget/dt/CanKit.Pro.RawCan)](https://www.nuget.org/packages/CanKit.Pro.RawCan)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Docs](https://img.shields.io/badge/docs-dborgards.github.io%2FCanKit.Pro-10233f)](https://dborgards.github.io/CanKit.Pro/)
+[![Docs](https://img.shields.io/badge/docs-www.cankit.pro-10233f)](https://www.cankit.pro/)
 
 CanKit gives .NET a single, fast, vendor-neutral API for raw CAN and CAN FD frames. CanKit.Pro
 adds the layer above it — the plumbing every real protocol stack (ISO-TP, J1939, CANopen, UDS)
@@ -122,7 +124,7 @@ says which to read first; each has a beginner path that explains its steps as it
 
 ## Documentation
 
-The project website, [dborgards.github.io/CanKit.Pro](https://dborgards.github.io/CanKit.Pro/),
+The project website, [www.cankit.pro](https://www.cankit.pro/),
 renders everything below plus the per-package READMEs with navigation and search.
 
 | | |
