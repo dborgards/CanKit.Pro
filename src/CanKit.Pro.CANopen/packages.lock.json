@@ -15,9 +15,9 @@
       },
       "EdsDcfNet": {
         "type": "Direct",
-        "requested": "[1.17.0, )",
-        "resolved": "1.17.0",
-        "contentHash": "YJ1/M7mgrx9dmFgzntZ7sEk8+coGgzPjqOq1MzQy04iWsouaOeZ3eQQgjhMmExwww8Vuy7/3saP1gaO0vMIXeA=="
+        "requested": "[1.18.0, )",
+        "resolved": "1.18.0",
+        "contentHash": "fHHFLHBKp7MFiPONAE2wNZ8BW06ZJWifKVQj2EILpld3IZyIRsbbUplHSO8NPFMvJwFgz46gaXEC4iMxJYtcMQ=="
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "Direct",
@@ -116,9 +116,9 @@
       },
       "EdsDcfNet": {
         "type": "Direct",
-        "requested": "[1.17.0, )",
-        "resolved": "1.17.0",
-        "contentHash": "YJ1/M7mgrx9dmFgzntZ7sEk8+coGgzPjqOq1MzQy04iWsouaOeZ3eQQgjhMmExwww8Vuy7/3saP1gaO0vMIXeA=="
+        "requested": "[1.18.0, )",
+        "resolved": "1.18.0",
+        "contentHash": "fHHFLHBKp7MFiPONAE2wNZ8BW06ZJWifKVQj2EILpld3IZyIRsbbUplHSO8NPFMvJwFgz46gaXEC4iMxJYtcMQ=="
       },
       "cankit.pro.actor": {
         "type": "Project"
