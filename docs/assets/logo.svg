@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" aria-label="CanKit.Pro">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="#ffffff" aria-label="CanKit.Pro">
+  <!-- White, not currentColor: Material embeds this file as an <img>, where currentColor
+       resolves to black, and both the header and the mobile drawer title are navy. -->
   <!-- Two CAN rails with termination, three nodes hanging off the bus. -->
   <rect x="4" y="34" width="56" height="3.5" rx="1.75"/>
   <rect x="4" y="41" width="56" height="3.5" rx="1.75"/>
