@@ -80,7 +80,7 @@ CanKit.Pro kept the half of that file it actually owns, the demultiplex-service 
 
 ## 6. Echo behaviour that does not match the contract (measured, #249)
 
-Evidence: [`reviews/2026-10-06-echo-hardware-measurements.md`](reviews/2026-10-06-echo-hardware-measurements.md).
+Evidence: [`docs/reviews/2026-10-06-echo-hardware-measurements.md`](https://github.com/dborgards/CanKit.Pro/blob/main/docs/reviews/2026-10-06-echo-hardware-measurements.md).
 
 - **Kvaser** (`KvaserBus.cs`, notify mask; filed as [pkuyo/CanKit#70](https://github.com/pkuyo/CanKit/issues/70)): the callback is registered with `canNOTIFY_RX` (and
   `canNOTIFY_ERROR`) only, although `canIOCTL_SET_TXACK` is switched on. TX acknowledgements are

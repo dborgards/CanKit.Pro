@@ -141,9 +141,11 @@ renders everything below plus the per-package READMEs with navigation and search
 The layer model these packages implement (L2, "Raw-CAN service layer") exists to carry the layers
 above it. In rough order:
 
-- **Validate the L3/L4 packages against real hardware and foreign stacks.** They are published,
-  implemented and tested, but so far only against this repository's own implementation and the
-  loopback adapter — not against conformance testers or third-party ECUs.
+- **Validate the remaining L3/L4 packages against real hardware and foreign stacks.** Raw CAN and
+  CANopen on the tool side have been used on real hardware. J1939 hardware feedback is still
+  pending, and ISO-TP and UDS have not yet been tested against third-party ECUs. The automated
+  test suite runs against this repository's own implementation and the loopback adapter, not
+  against conformance testers.
 - Source generators for object dictionaries and PGN definitions; DBC import.
 - XCP, DeviceNet.
 
