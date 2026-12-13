@@ -1,0 +1,69 @@
+title: "[Report] "
+labels: ["hardware-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing! Use this form for **hardware reports** (what worked or failed on real devices) or to **show what you built** with CanKit.Pro.
+        Confirmed bugs with reproduction steps belong in [Issues](https://github.com/dborgards/CanKit.Pro/issues).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Type of post
+      options:
+        - Hardware report
+        - Project showcase
+    validations:
+      required: true
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Protocol(s)
+      multiple: true
+      options:
+        - Raw CAN
+        - CAN FD
+        - ISO-TP (ISO 15765-2)
+        - UDS (ISO 14229)
+        - SAE J1939 / J1939-TP
+        - CANopen
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: adapter
+    attributes:
+      label: CAN adapter and OS
+      placeholder: "e.g. PCAN-USB on Windows 11, SocketCAN (can0) on Raspberry Pi OS"
+  - type: input
+    id: device
+    attributes:
+      label: Device / ECU / counterpart
+      placeholder: "e.g. engine ECU with J1939, CANopen I/O module (CiA 401), third-party stack"
+  - type: input
+    id: versions
+    attributes:
+      label: Package versions
+      placeholder: "e.g. CanKit.Pro.J1939 1.7.0, CanKit 0.5.6, .NET 8"
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works as expected
+        - Works with workarounds
+        - Does not work
+        - Not applicable (showcase)
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: What did you do, what worked, what didn't? For a showcase, describe your project.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or traces (optional)
+      description: CAN traces, log output or code snippets.
+      render: text
