@@ -20,6 +20,7 @@
     <PackageVersion Include="CanKit.Adapter.PCAN" Version="$(CanKitVersion)" />
     <PackageVersion Include="CanKit.Adapter.Kvaser" Version="$(CanKitVersion)" />
     <PackageVersion Include="CanKit.Adapter.Vector" Version="$(CanKitVersion)" />
+    <PackageVersion Include="CanKit.Adapter.SocketCAN" Version="$(CanKitVersion)" />
   </ItemGroup>
 
   <ItemGroup Label="CiA 306 / CiA 311 device descriptions (MIT, the maintainer's own library)">
