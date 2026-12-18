@@ -75,9 +75,9 @@ public sealed partial class Cia402Device
     {
         if (entry.Index == Index(ControlWord))
         {
-            // The command queue can drain after a stop and even after a subsequent start.
-            // Only 6007h option zero leaves the earlier controlword effective.
-            if (source.TriggerOvertaken && _discardOvertakenCommands) return;
+            // Every interruption since this write must have selected no action. A later
+            // 6007h = 0 cannot revive a controlword rejected by an earlier reaction.
+            if (source.TriggerInterruptionCount > _consecutiveNoActionEvents) return;
             // The RPDO trigger commits last. Never read a later frame's target from the dictionary.
             Apply((ushort)CanOpenValueCodec.Decode(OdDataType.Unsigned16, value));
             return;
@@ -182,7 +182,7 @@ public sealed partial class Cia402Device
         // Sample 6007h at the event. An earlier SDO may be committed but still awaiting its
         // callback. A later change of policy cannot withdraw an existing fault cause.
         var option = (int)Read(Host.ObjectDictionary, AbortConnectionOption, 1);
-        _discardOvertakenCommands = option != 0;
+        _consecutiveNoActionEvents = option == 0 ? _consecutiveNoActionEvents + 1 : 0;
         if (communicationFailure) _communicationFault = option == 1;
         switch (option)
         {
@@ -215,7 +215,7 @@ public sealed partial class Cia402Device
         foreach (var fault in _faults) Host.RaiseError(fault.Key, fault.Value);
         if (_faults.Count != 0)
         {
-            _discardOvertakenCommands = true;
+            _consecutiveNoActionEvents = 0;
             EnterFault();
         }
         else AbortConnection();

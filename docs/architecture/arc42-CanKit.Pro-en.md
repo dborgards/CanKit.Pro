@@ -1358,8 +1358,9 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   CiA 402 resets on a rising bit 7. CiA 408 requires a rising bit 3 and a matching pattern in bits 0 to 2.
   The optional `CanOpenApplicationRequirements.TpdoDefaults` sets transmission type, RTR and event
   timer per TPDO. The optional `RpdoTrigger` commits a command after the other fields in
-  each RPDO. `TriggerOvertaken` marks a trigger whose delivery follows an intervening stop,
-  reset or communication failure. Existing applications keep their defaults.
+  each RPDO. `TriggerInterruptionCount` counts stops, resets and communication failure
+  onsets between commit and delivery. CiA 402 accepts a queued controlword only if every
+  intervening event selected no action. Existing applications keep their defaults.
 
 ---
 

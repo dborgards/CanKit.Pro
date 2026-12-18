@@ -384,7 +384,7 @@ namespace CanKit.Pro.CANopen
         public CanOpenWriteSource(CanKit.Pro.CANopen.CanOpenWriteKind Kind, int? AnsweringRpdo = default) { }
         public int? AnsweringRpdo { get; init; }
         public CanKit.Pro.CANopen.CanOpenWriteKind Kind { get; init; }
-        public bool TriggerOvertaken { get; init; }
+        public uint TriggerInterruptionCount { get; init; }
     }
     public sealed class DeviceDescriptionFinding
     {

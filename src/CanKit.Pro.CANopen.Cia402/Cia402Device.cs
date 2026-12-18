@@ -28,7 +28,7 @@ public sealed partial class Cia402Device : ICanOpenApplication
     private volatile Cia402State _state;
     private volatile Cia402Mode _mode;
     private volatile ushort _control;
-    private bool _discardOvertakenCommands;
+    private ulong _consecutiveNoActionEvents;
     private int _quickStopOption;
     private bool _communicationFault;
     private bool _pendingErrorBehavior;

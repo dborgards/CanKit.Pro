@@ -133,8 +133,10 @@ internal sealed partial class CanOpenNode
         {
             if (Volatile.Read(ref _disposed) != 0) return false;
             if (generation != _commandWriteGeneration) continue;
-            var delivered = triggerGeneration != slot.TriggerGeneration && entry == slot.Requirements.RpdoTrigger
-                ? source with { TriggerOvertaken = true } : source;
+            // The unsigned distance also works when the signed generation rolls over.
+            uint interruptions = unchecked((uint)(slot.TriggerGeneration - triggerGeneration));
+            var delivered = interruptions != 0 && entry == slot.Requirements.RpdoTrigger
+                ? source with { TriggerInterruptionCount = interruptions } : source;
             InvokeApplication(slot, application => application.OnCommandWritten(entry, value, delivered));
         }
         return Volatile.Read(ref _disposed) == 0;

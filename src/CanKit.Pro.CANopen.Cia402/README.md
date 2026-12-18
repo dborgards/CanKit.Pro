@@ -60,7 +60,8 @@ explicit command. Clearing a reported cause and issuing a fault reset are separa
 operations. Object `6007h` also applies to NMT Stop and reset events. The drive
 samples the option when the event occurs. Changing it cannot clear an active
 communication fault. Options 1–3 prevent queued controlwords from undoing
-the reaction, even if the node has already restarted.
+the reaction, even if the node has already restarted. A later interruption
+with option 0 preserves only commands that survived all earlier interruptions.
 
 The controlword is the axis's `RpdoTrigger`. The node commits it after the other
 fields of the frame. A new set-point edge uses the target from that RPDO or,

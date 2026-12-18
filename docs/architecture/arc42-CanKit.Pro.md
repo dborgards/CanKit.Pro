@@ -1358,9 +1358,10 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   CiA 402 prüft beim Fehlerreset die steigende Flanke von Bit 7, CiA 408 zusätzlich zum Wechsel von Bit 3
   das Muster der Bits 0 bis 2. Die optionale Eigenschaft `CanOpenApplicationRequirements.TpdoDefaults`
   legt Übertragungsart, RTR und Ereigniszeit je TPDO fest. Mit `RpdoTrigger` schreibt der Knoten
-  einen Befehl nach den übrigen Feldern des RPDO. `TriggerOvertaken` zeigt an, ob vor der
-  Zustellung ein Stopp, Reset oder Kommunikationsausfall eingetreten ist. Bestehende Anwendungen
-  behalten ihre Vorgaben.
+  einen Befehl nach den übrigen Feldern des RPDO. `TriggerInterruptionCount` zählt Stopps,
+  Resets und beginnende Kommunikationsausfälle zwischen Schreiben und Zustellung. CiA 402
+  akzeptiert das Steuerwort nur, wenn alle zwischenzeitlichen Ereignisse ohne Reaktion blieben.
+  Bestehende Anwendungen behalten ihre Vorgaben.
 
 ---
 

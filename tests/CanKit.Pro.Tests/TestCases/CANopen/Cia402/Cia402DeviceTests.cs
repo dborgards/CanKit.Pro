@@ -159,6 +159,37 @@ public class Cia402DeviceTests
         rig.Status.State.Should().Be(Cia402State.OperationEnabled);
     }
 
+    [Theory]
+    [InlineData(2, 0, Cia402State.SwitchOnDisabled, 15)]
+    [InlineData(0, 0, Cia402State.OperationEnabled, 15)]
+    [InlineData(0, 2, Cia402State.SwitchOnDisabled, 0)]
+    [InlineData(2, 2, Cia402State.SwitchOnDisabled, 0)]
+    public async Task Each_interruption_rejects_only_commands_that_precede_it(
+        short first, byte second, Cia402State expected, ushort lastControlWord)
+    {
+        using var rig = new Cia402Rig();
+        await rig.StartAsync();
+        rig.Od.WriteRaw(0x6007, 0, Words(first));
+        rig.Settle();
+        await rig.WhileActorHeldAsync(() => rig.QueueFramesAsync(
+            (Rpdo1, Words(6)), (Rpdo1, Words(15)),
+            (0, new byte[] { (byte)NmtCommand.Stop, DeviceId }),
+            (0, new byte[] { (byte)NmtCommand.Start, DeviceId }),
+            (SdoRequest, new byte[] { 0x2B, 7, 0x60, 0, second, 0, 0, 0 }),
+            // This enable needs the earlier shutdown to succeed. Its delivery is
+            // observable via LastControlWord even if the shutdown was discarded.
+            (Rpdo1, Words(15)),
+            (0, new byte[] { (byte)NmtCommand.ResetCommunication, DeviceId }),
+            (0, new byte[] { (byte)NmtCommand.Start, DeviceId })));
+        rig.Settle();
+        rig.Od.ReadSigned(0x6007, 0).Should().Be(second);
+        rig.Status.State.Should().Be(expected);
+        rig.Drive.LastControlWord.Should().Be(lastControlWord);
+        await rig.SendRpdo1Async(Words(6));
+        await rig.SendRpdo1Async(Words(15));
+        rig.Status.State.Should().Be(Cia402State.OperationEnabled);
+    }
+
     [Fact]
     public async Task Stop_uses_the_option_committed_before_the_event_even_when_the_callback_is_pending()
     {
