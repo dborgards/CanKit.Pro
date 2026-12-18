@@ -159,7 +159,7 @@ dotnet test CanKit.Pro.sln --filter "FullyQualifiedName~TxConfirmTests"
 
 ### J1939 on Linux
 
-Run the [SocketCAN interoperability tests](tools/CanKit.Pro.J1939Interop/README.md)
+Run the [SocketCAN interoperability tests](https://github.com/dborgards/CanKit.Pro/blob/main/tools/CanKit.Pro.J1939Interop/README.md)
 separately to check address claiming, discovery and transport against the Linux J1939
 stack. They use a dedicated `vcan` interface and require no physical adapter.
 
