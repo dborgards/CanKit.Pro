@@ -4,6 +4,12 @@ using CanKit.Pro.CANopen.Nmt;
 
 namespace CanKit.Pro.CANopen.Application;
 
+/// <summary>Communication parameters of one default transmit PDO.</summary>
+/// <param name="TransmissionType">Synchronous (0 through 240) or event-driven (254 or 255).</param>
+/// <param name="RtrAllowed">Whether a remote transmission request is allowed (COB-ID bit 30 clear).</param>
+/// <param name="EventTimerMs">Event timer in milliseconds, zero when disabled.</param>
+public readonly record struct CanOpenTpdoDefault(byte TransmissionType, bool RtrAllowed, ushort EventTimerMs = 0);
+
 /// <summary>What an application asks of the node it is attached to, checked when the node opens.
 /// Asking for more than the node was opened with fails the open.</summary>
 public sealed class CanOpenApplicationRequirements
@@ -18,6 +24,16 @@ public sealed class CanOpenApplicationRequirements
     /// <summary>Transmission type of this application's default TPDOs. Defaults to profile
     /// event-driven (255); synchronous profiles may use 0 to 240.</summary>
     public byte DefaultTpdoTransmissionType { get; init; } = 255;
+
+    /// <summary>Optional communication parameters by absolute TPDO number. A missing number uses
+    /// <see cref="DefaultTpdoTransmissionType"/>. Applies only to defaults the application sets
+    /// during attachment. A device description still takes precedence.</summary>
+    public IReadOnlyDictionary<int, CanOpenTpdoDefault>? TpdoDefaults { get; init; }
+
+    /// <summary>Optional command entry to commit after the other fields of each RPDO, so it
+    /// can latch a target in the same frame. Must be in <see cref="ICanOpenApplication.CommandEntries"/>.
+    /// Wire offsets are unchanged. Within each group entries retain mapping order.</summary>
+    public CanOpenObjectAddress? RpdoTrigger { get; init; }
 
     /// <summary>The application wants <see cref="ICanOpenApplication.OnCommunicationFailureChanged"/>.
     /// Needs <see cref="CanOpenNodeOptions.EnableErrorBehavior"/>.</summary>

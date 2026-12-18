@@ -63,14 +63,16 @@ internal sealed partial class CanOpenNode : ICanOpenPeerClock
         // Read once with the claims, for the same reason.
         internal bool MonitorsCommunicationFailure { get; init; }
 
-        // The highest PDO number the application configures (CanOpenApplicationRequirements.PdoCount),
-        // read once with the claims: the bound of its default PDOs.
-        internal int PdoCount { get; init; }
+        // Use the same requirements for the PDO count and communication defaults as for validation.
+        internal CanOpenApplicationRequirements Requirements { get; init; } = CanOpenApplicationRequirements.None;
 
         // What this application was last told about the communication failure. Per application,
         // not per node: a callback of one application can change the condition before the next
         // one's turn, and each is told what is true when its turn comes. Actor loop only.
         internal bool FailureTold { get; set; }
+
+        // Only the actor advances this counter. Dictionary writers sample it at commit time.
+        internal volatile int TriggerGeneration;
     }
 
     /// <summary>Whether an attached application claims <paramref name="index"/>.</summary>
@@ -148,7 +150,7 @@ internal sealed partial class CanOpenNode : ICanOpenPeerClock
             {
                 Claims = ValidatedClaims(application, slots, i),
                 MonitorsCommunicationFailure = requirements.CommunicationFailureMonitoring,
-                PdoCount = requirements.PdoCount,
+                Requirements = requirements,
             };
             host.Slot = slots[i];
             ValidateRequirements(application, requirements);
@@ -303,7 +305,8 @@ internal sealed partial class CanOpenNode : ICanOpenPeerClock
             {
                 if (source.AnsweringRpdo is { } rpdo && !ReferenceEquals(PdoOwnerOf(rpdo), claimant))
                     source = source with { AnsweringRpdo = null };
-                (_queuedCommands ??= new()).Add(new(claimant, new(index, subindex), command, _commandWriteGeneration, source));
+                (_queuedCommands ??= new()).Add(new(claimant, new(index, subindex), command,
+                    _commandWriteGeneration, claimant.TriggerGeneration, source));
             }
             else
             {
@@ -645,6 +648,7 @@ internal sealed partial class CanOpenNode : ICanOpenPeerClock
                         _nmtNotifications.Clear();
                         return;
                     }
+                    if (to == NmtState.Stopped) slot.TriggerGeneration++;
                     InvokeApplication(slot, application => application.OnNmtStateChanged(from, to));
                 }
                 if (to == NmtState.Operational && _operationalTransmissionEntries is { } entries)
@@ -669,6 +673,7 @@ internal sealed partial class CanOpenNode : ICanOpenPeerClock
         {
             // One that disposed the node ends the round, as in the others.
             if (Volatile.Read(ref _disposed) != 0) return;
+            slot.TriggerGeneration++;
             InvokeApplication(slot, application => application.OnReset(command));
         }
     }
@@ -978,6 +983,7 @@ internal sealed partial class CanOpenNode : ICanOpenPeerClock
                     bool active = CommunicationFailure;
                     if (slot.FailureTold == active) continue;
                     slot.FailureTold = active;
+                    if (active) slot.TriggerGeneration++;
                     told = true;
                     InvokeApplication(slot, application => application.OnCommunicationFailureChanged(active));
                 }

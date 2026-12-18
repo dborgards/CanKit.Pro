@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using AwesomeAssertions;
@@ -65,6 +66,41 @@ public partial class CanOpenApplicationSeamTests
         await rig.WitnessAsync();
 
         AssertSingleFrame(rig.Wire.Payloads(Tpdo1Of22), 7);
+    }
+
+    [Fact]
+    public void Only_listed_TPDOs_override_the_application_default()
+    {
+        var app = Defaults(host =>
+        {
+            host.SetDefaultTpdo(1, Map(0x6000, 1));
+            host.SetDefaultTpdo(2, Map(0x6000, 1));
+        }, pdoCount: 2);
+        app.Requirements = new CanOpenApplicationRequirements
+        {
+            PdoCount = 2,
+            DefaultTpdoTransmissionType = 240,
+            TpdoDefaults = new Dictionary<int, CanOpenTpdoDefault> { [1] = new(254, false, 20) },
+        };
+        using var rig = new EntryRig(With(app), nodeId: Node22);
+        rig.Od.ReadUnsigned(0x1800, 2).Should().Be(254);
+        rig.Od.ReadUnsigned(0x1800, 5).Should().Be(20);
+        rig.Od.ReadUnsigned(0x1801, 2).Should().Be(240);
+        rig.Od.ReadUnsigned(0x1801, 5).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(241)]
+    [InlineData(253)]
+    public void Invalid_TPDO_override_fails_before_the_node_starts(byte transmissionType)
+    {
+        var app = Defaults(host => host.SetDefaultTpdo(1, Map(0x6000, 1)));
+        app.Requirements = new CanOpenApplicationRequirements
+        {
+            PdoCount = 1,
+            TpdoDefaults = new Dictionary<int, CanOpenTpdoDefault> { [1] = new(transmissionType, false) },
+        };
+        OpenFails(With(app)).Message.Should().Contain("transmission type");
     }
 
     [Fact]

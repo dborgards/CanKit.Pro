@@ -1352,6 +1352,15 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   client/server (expedited, segmented and block) and EMCY services onto J1939 parameter groups per CiA 510 v1.1.1; CiA 410 depends on the CANopen
   core and on CiA 510, CiA 510 on the CANopen core and on `CanKit.Pro.J1939`. Both packages are packed and published on nuget.org (since 1.7.0)
   (FR-CO-082, FR-CO-083).
+- **Addendum 2026-12-18** – `CanKit.Pro.CANopen.Cia402` adds drives and motion control (FR-CO-084).
+  CiA 402 and CiA 408 share internal code for masked controlword comparisons and edge detection
+  through a linked source file. Each package defines its own transitions and status encoding.
+  CiA 402 resets on a rising bit 7. CiA 408 requires a rising bit 3 and a matching pattern in bits 0 to 2.
+  The optional `CanOpenApplicationRequirements.TpdoDefaults` sets transmission type, RTR and event
+  timer per TPDO. The optional `RpdoTrigger` commits a command after the other fields in
+  each RPDO. `TriggerInterruptionCount` counts stops, resets and communication failure
+  onsets between commit and delivery. CiA 402 accepts a queued controlword only if every
+  intervening event selected no action. Existing applications keep their defaults.
 
 ---
 

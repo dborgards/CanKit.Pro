@@ -28,6 +28,7 @@ internal sealed partial class CanOpenNode
     // one. Assigned once, on the constructing thread, once every application has attached; read by
     // the writers' validation and by EntryWritten, which see null until then.
     private HashSet<uint>? _commandEntries;
+    private HashSet<uint>? _rpdoTriggers;
 
     // The committed command writes not yet delivered, oldest first, under _applicationGate. One job
     // delivers them and the dirty set together (EvaluateApplicationEntriesOnActor), so they share
@@ -35,7 +36,7 @@ internal sealed partial class CanOpenNode
     private List<QueuedCommand>? _queuedCommands;
 
     private readonly record struct QueuedCommand(ApplicationSlot Slot, CanOpenObjectAddress Entry,
-        byte[] Value, int Generation, CanOpenWriteSource Source);
+        byte[] Value, int Generation, int TriggerGeneration, CanOpenWriteSource Source);
 
     // Counts the restores of Reset Node (EndCommandWritesBeforeRestore). Changed under the
     // dictionary's write gate, on the actor loop; read under the gate where a write is queued and on
@@ -88,6 +89,13 @@ internal sealed partial class CanOpenNode
             }
             keys.Add(CosKey(entry.Index, entry.Subindex));
         }
+        if (slot.Requirements.RpdoTrigger is { } trigger)
+        {
+            var key = CosKey(trigger.Index, trigger.Subindex);
+            if (!keys.Contains(key))
+                throw OptionsError($"Application '{application.Name}' must include its RPDO trigger {trigger.Index:X4}:{trigger.Subindex:X2} in CommandEntries.");
+            (_rpdoTriggers ??= new()).Add(key);
+        }
         return keys;
     }
 
@@ -121,11 +129,15 @@ internal sealed partial class CanOpenNode
     /// </summary>
     private bool DeliverCommandWrites(List<QueuedCommand> commands)
     {
-        foreach (var (slot, entry, value, generation, source) in commands)
+        foreach (var (slot, entry, value, generation, triggerGeneration, source) in commands)
         {
             if (Volatile.Read(ref _disposed) != 0) return false;
             if (generation != _commandWriteGeneration) continue;
-            InvokeApplication(slot, application => application.OnCommandWritten(entry, value, source));
+            // The unsigned distance also works when the signed generation rolls over.
+            uint interruptions = unchecked((uint)(slot.TriggerGeneration - triggerGeneration));
+            var delivered = interruptions != 0 && entry == slot.Requirements.RpdoTrigger
+                ? source with { TriggerInterruptionCount = interruptions } : source;
+            InvokeApplication(slot, application => application.OnCommandWritten(entry, value, delivered));
         }
         return Volatile.Read(ref _disposed) == 0;
     }

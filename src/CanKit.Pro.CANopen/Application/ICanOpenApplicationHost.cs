@@ -153,15 +153,17 @@ public interface ICanOpenApplicationHost
 
     /// <summary>Sets the default of TPDO <paramref name="pdoNumber"/>: its mapping, the transmission
     /// type from <see cref="CanOpenApplicationRequirements.DefaultTpdoTransmissionType"/>
+    /// or the per-PDO settings in <see cref="CanOpenApplicationRequirements.TpdoDefaults"/>
     /// (default <c>FFh</c>) and its COB-ID. <see cref="ICanOpenApplication.Attach"/> only.</summary>
     /// <remarks>
     /// <para>
     /// The node writes the default into the PDO records once every application has attached, through
     /// the re-mapping procedure <see cref="ICanOpenNode.ConfigureTpdo"/> runs (CiA 301 v4.2.0
     /// §7.5.2.38), so the mapping is checked as it would be over SDO and the PDO engine runs with
-    /// what the records hold. The transmission type is <c>FFh</c>, event-driven and device-profile
+    /// what the records hold. By default the transmission type is <c>FFh</c>, event-driven and device-profile
     /// specific (CiA 301 v4.2.0 §7.5.2.37, Table 72), the default CiA 401-1 v3.1.0 §6.2.6 gives a
-    /// TPDO; inhibit time and event timer are 0. The mapping is copied when this is called.
+    /// TPDO. Inhibit time and event timer default to zero. A per-PDO entry can override the
+    /// transmission type, RTR flag and event timer. The mapping is copied when this is called.
     /// </para>
     /// <para>
     /// The COB-ID of TPDO 1 to 4 is the one the generic pre-defined connection set gives the node-id
@@ -169,7 +171,7 @@ public interface ICanOpenApplicationHost
     /// <see langword="false"/>. That set covers at most four TPDOs (§7.3.3): above TPDO 4 the record
     /// gets the mapping and keeps the invalid COB-ID the node writes for an unassigned TPDO,
     /// <c>C0000000h</c> (no CAN-ID, no RTR), whatever <paramref name="enabled"/> says, for the master
-    /// to assign one.
+    /// to assign one. An explicit RTR setting changes only bit 30 of that placeholder.
     /// </para>
     /// <para>
     /// The default is part of the power-on values: an NMT reset returns the records to it, and

@@ -92,6 +92,7 @@ The shipping projects live under `src/`. Each has a tracked public API and is in
 | `CanKit.Pro.J1939Tp` | L3 — SAE J1939-21 transport | yes |
 | `CanKit.Pro.CANopen` | L4 — CiA 301 | yes |
 | `CanKit.Pro.CANopen.Cia401` | L4 — Generic digital and analog I/O | yes |
+| `CanKit.Pro.CANopen.Cia402` | L4 — Drives and motion control | yes |
 | `CanKit.Pro.CANopen.Cia408` | L4 — Proportional valves and hydrostatic transmissions | yes |
 | `CanKit.Pro.J1939` | L4 — J1939 node and address claim | yes |
 | `CanKit.Pro.Uds` | L4 — ISO 14229-1 | yes |

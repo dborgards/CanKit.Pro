@@ -1,0 +1,242 @@
+namespace CanKit.Pro.CANopen.Cia402
+{
+    public sealed class Cia402Configuration
+    {
+        public Cia402Configuration() { }
+        public CanKit.Pro.CANopen.CanOpenDeviceType DeviceType { get; }
+        public CanKit.Pro.CANopen.Cia402.Cia402DriveType DriveType { get; init; }
+        public int LogicalDevice { get; init; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia402.Cia402Mode> Modes { get; init; }
+        public System.TimeSpan ProcessInterval { get; init; }
+        public int RequiredPdoCount { get; }
+        public bool TypeSpecificMapping { get; init; }
+        public bool UseNodeErrorBehavior { get; init; }
+        public static uint ModeBit(CanKit.Pro.CANopen.Cia402.Cia402Mode mode) { }
+    }
+    public static class Cia402ControlWord
+    {
+        public const ushort DisableVoltage = 0;
+        public const ushort EnableOperation = 15;
+        public const ushort FaultReset = 128;
+        public const ushort Halt = 256;
+        public const ushort QuickStop = 2;
+        public const ushort Shutdown = 6;
+        public const ushort SwitchOn = 7;
+    }
+    public sealed class Cia402Device : CanKit.Pro.CANopen.Application.ICanOpenApplication
+    {
+        public Cia402Device(CanKit.Pro.CANopen.Cia402.Cia402Configuration configuration, CanKit.Pro.CANopen.Cia402.ICia402Process? process = null) { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenIndexRange> ClaimedRanges { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress> CommandEntries { get; }
+        public CanKit.Pro.CANopen.Cia402.Cia402Mode CurrentMode { get; }
+        public ushort LastControlWord { get; }
+        public string Name { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress>? OperationalTransmissionEntries { get; }
+        public CanKit.Pro.CANopen.Application.CanOpenApplicationRequirements Requirements { get; }
+        public CanKit.Pro.CANopen.Cia402.Cia402State State { get; }
+        public System.IDisposable? Attach(CanKit.Pro.CANopen.Application.ICanOpenApplicationHost host) { }
+        public void ClearFaultCause(ushort errorCode) { }
+        public void OnCommandWritten(CanKit.Pro.CANopen.Application.CanOpenObjectAddress entry, byte[] value, CanKit.Pro.CANopen.CanOpenWriteSource source) { }
+        public void OnCommunicationFailureChanged(bool active) { }
+        public void OnEntriesWritten(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenWrittenEntry> entries) { }
+        public void OnNmtStateChanged(CanKit.Pro.CANopen.Nmt.NmtState previous, CanKit.Pro.CANopen.Nmt.NmtState current) { }
+        public void OnReset(CanKit.Pro.CANopen.Nmt.NmtCommand command) { }
+        public void OnRpdoReceived(int pdoNumber) { }
+        public void ReportFault(ushort errorCode, byte errorRegisterBits = 0) { }
+        public void SetFeedback(CanKit.Pro.CANopen.Cia402.Cia402Feedback feedback) { }
+        public CanKit.Pro.CANopen.OdWriteDecision ValidateWrite(ushort index, byte subindex, byte[] value, bool isOwnWrite) { }
+        public static CanKit.Pro.CANopen.CanOpenNodeOptions AddTo(CanKit.Pro.CANopen.CanOpenNodeOptions options, CanKit.Pro.CANopen.Cia402.Cia402Device device) { }
+        public static CanKit.Pro.CANopen.Cia402.Cia402Device FromDescription(CanKit.Pro.CANopen.Cia402.Cia402Configuration configuration, CanKit.Pro.CANopen.Cia402.ICia402Process? process = null) { }
+    }
+    public enum Cia402DriveType
+    {
+        FrequencyConverter = 1,
+        ServoDrive = 2,
+        StepperMotor = 4,
+    }
+    public readonly struct Cia402Entry : System.IEquatable<CanKit.Pro.CANopen.Cia402.Cia402Entry>
+    {
+        public Cia402Entry(ushort Index, byte Subindex, CanKit.Pro.CANopen.OdDataType DataType, CanKit.Pro.CANopen.OdAccess Access, CanKit.Pro.CANopen.Cia402.Cia402PdoAccess PdoAccess) { }
+        public CanKit.Pro.CANopen.OdAccess Access { get; init; }
+        public CanKit.Pro.CANopen.OdDataType DataType { get; init; }
+        public ushort Index { get; init; }
+        public CanKit.Pro.CANopen.Cia402.Cia402PdoAccess PdoAccess { get; init; }
+        public byte Subindex { get; init; }
+    }
+    public readonly struct Cia402Feedback : System.IEquatable<CanKit.Pro.CANopen.Cia402.Cia402Feedback>
+    {
+        public Cia402Feedback(long Position, int Velocity, short Torque, uint DigitalInputs = 0, bool HomingAttained = false, bool ModeError = false, bool InternalLimitActive = false, bool Warning = false) { }
+        public uint DigitalInputs { get; init; }
+        public bool HomingAttained { get; init; }
+        public bool InternalLimitActive { get; init; }
+        public bool ModeError { get; init; }
+        public long Position { get; init; }
+        public short Torque { get; init; }
+        public int Velocity { get; init; }
+        public bool Warning { get; init; }
+    }
+    public enum Cia402Mode : sbyte
+    {
+        None = 0,
+        ProfilePosition = 1,
+        Velocity = 2,
+        ProfileVelocity = 3,
+        ProfileTorque = 4,
+        Homing = 6,
+        InterpolatedPosition = 7,
+        CyclicSyncPosition = 8,
+        CyclicSyncVelocity = 9,
+        CyclicSyncTorque = 10,
+        CyclicSyncTorqueWithCommutationAngle = 11,
+        ProfilePositionWithFeedback = 12,
+        ProfileVelocityWithFeedback = 13,
+        HomingWithFeedback = 14,
+        CyclicSyncPositionWithFeedback = 15,
+        CyclicSyncVelocityWithFeedback = 16,
+    }
+    public sealed class Cia402ObjectDefinition
+    {
+        public byte HighestSubindex { get; }
+        public ushort Index { get; }
+        public string Name { get; }
+        public CanKit.Pro.CANopen.Cia402.Cia402Entry Entry(byte subindex = 0) { }
+    }
+    public static class Cia402Objects
+    {
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition AbortConnectionOption { get; }
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition> All { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition ControlWord { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition DigitalInputs { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition DigitalOutputs { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition ErrorCode { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition HomeOffset { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition HomingAcceleration { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition HomingMethod { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition HomingSpeeds { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition InterpolationPeriod { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition Mode { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition ModeDisplay { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition PositionActual { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition PositionActual64 { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition PositionOffset { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition ProfileAcceleration { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition ProfileDeceleration { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition ProfileVelocity { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition QuickStopDeceleration { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition QuickStopOption { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition StatusWord { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition SupportedDriveModes { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition TargetPosition { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition TargetTorque { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition TargetVelocity { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition TorqueActual { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition TorqueOffset { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition TorqueSlope { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition VelocityActual { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition VelocityOffset { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition Version { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition VlAcceleration { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition VlTargetVelocity { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition VlVelocityActual { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition VlVelocityDemand { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition VlVelocityLimits { get; }
+        public static CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition Get(ushort index) { }
+        public static bool TryGet(ushort index, out CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition definition) { }
+    }
+    public readonly struct Cia402Observation : System.IEquatable<CanKit.Pro.CANopen.Cia402.Cia402Observation>
+    {
+        public Cia402Observation(CanKit.Pro.CANopen.ForeignPdoObserveResult Result, System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia402.Cia402PdoValue> Values) { }
+        public CanKit.Pro.CANopen.ForeignPdoObserveResult Result { get; init; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia402.Cia402PdoValue> Values { get; init; }
+    }
+    public enum Cia402PdoAccess
+    {
+        None = 0,
+        Rpdo = 1,
+        Tpdo = 2,
+    }
+    public readonly struct Cia402PdoValue : System.IEquatable<CanKit.Pro.CANopen.Cia402.Cia402PdoValue>
+    {
+        public Cia402PdoValue(ushort Index, byte Subindex, CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition? Definition, long Value) { }
+        public CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition? Definition { get; init; }
+        public ushort Index { get; init; }
+        public byte Subindex { get; init; }
+        public long Value { get; init; }
+    }
+    public sealed class Cia402Peer : CanKit.Pro.CANopen.Application.ICanOpenProfilePeer
+    {
+        public CanKit.Pro.CANopen.Cia402.Cia402DriveType? DriveType { get; }
+        public CanKit.Pro.CANopen.CanOpenLogicalDevice LogicalDevice { get; }
+        public byte PeerNodeId { get; }
+        public CanKit.Pro.CANopen.Application.ICanOpenProfile Profile { get; }
+        public bool? TypeSpecificMapping { get; }
+        public System.Threading.Tasks.Task DisableAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task EnableAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public CanKit.Pro.CANopen.Cia402.Cia402PdoValue[] Interpret(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.ForeignPdoSignal> signals) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia402.Cia402Observation> ObserveAsync(uint cobId, System.ReadOnlyMemory<byte> payload, CanKit.Pro.CANopen.CanOpenDeviceDescription description, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task QuickStopAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<long> ReadAsync(CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition definition, byte subindex = 0, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<ushort> ReadErrorCodeAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia402.Cia402Mode> ReadModeAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<int> ReadPositionAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<byte[]> ReadRawAsync(CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition definition, byte subindex = 0, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia402.Cia402Status> ReadStatusAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<uint> ReadSupportedModesAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<short> ReadTorqueAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<int> ReadVelocityAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task ResetFaultAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteAsync(CanKit.Pro.CANopen.Cia402.Cia402ObjectDefinition definition, long value, byte subindex = 0, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteControlWordAsync(ushort word, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteModeAsync(CanKit.Pro.CANopen.Cia402.Cia402Mode mode, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteTargetPositionAsync(int position, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteTargetTorqueAsync(short torque, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteTargetVelocityAsync(int velocity, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public readonly struct Cia402ProcessData : System.IEquatable<CanKit.Pro.CANopen.Cia402.Cia402ProcessData>
+    {
+        public Cia402ProcessData(CanKit.Pro.CANopen.Cia402.Cia402State State, CanKit.Pro.CANopen.Cia402.Cia402Mode Mode, ushort ControlWord, long Position, int Velocity, short Torque, uint DigitalOutputs, CanKit.Pro.CANopen.Cia402.Cia402Feedback Actual, System.TimeSpan Elapsed) { }
+        public CanKit.Pro.CANopen.Cia402.Cia402Feedback Actual { get; init; }
+        public ushort ControlWord { get; init; }
+        public uint DigitalOutputs { get; init; }
+        public System.TimeSpan Elapsed { get; init; }
+        public CanKit.Pro.CANopen.Cia402.Cia402Mode Mode { get; init; }
+        public long Position { get; init; }
+        public CanKit.Pro.CANopen.Cia402.Cia402State State { get; init; }
+        public short Torque { get; init; }
+        public int Velocity { get; init; }
+    }
+    public sealed class Cia402Profile : CanKit.Pro.CANopen.Application.ICanOpenProfile
+    {
+        public Cia402Profile(int statusReads = 50, System.TimeSpan? statusPause = default) { }
+        public string Name { get; }
+        public ushort ProfileNumber { get; }
+        public CanKit.Pro.CANopen.Cia402.Cia402Peer CreatePeer(CanKit.Pro.CANopen.ICanOpenNode node, byte peerNodeId, CanKit.Pro.CANopen.CanOpenLogicalDevice logicalDevice) { }
+    }
+    public enum Cia402State : ushort
+    {
+        NotReadyToSwitchOn = 0,
+        SwitchOnDisabled = 64,
+        ReadyToSwitchOn = 33,
+        SwitchedOn = 35,
+        OperationEnabled = 39,
+        QuickStopActive = 7,
+        FaultReactionActive = 15,
+        Fault = 8,
+    }
+    public readonly struct Cia402Status : System.IEquatable<CanKit.Pro.CANopen.Cia402.Cia402Status>
+    {
+        public Cia402Status(ushort Word) { }
+        public bool InternalLimitActive { get; }
+        public int ModeBits { get; }
+        public bool Remote { get; }
+        public CanKit.Pro.CANopen.Cia402.Cia402State State { get; }
+        public bool TargetReached { get; }
+        public bool VoltageEnabled { get; }
+        public bool Warning { get; }
+        public ushort Word { get; init; }
+    }
+    public interface ICia402Process
+    {
+        CanKit.Pro.CANopen.Cia402.Cia402Feedback Step(CanKit.Pro.CANopen.Cia402.Cia402ProcessData data);
+    }
+}

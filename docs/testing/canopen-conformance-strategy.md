@@ -32,6 +32,7 @@ executable cases and how they use these additional editions.
 | CiA 310-1 v1.1.0 (2009-02-04) | Generic lower tests for the NMT slave role. The history mentions a format conversion but does not establish equivalence to the v1.0.5 cited by CiA 312. |
 | CiA 301 v4.2.0 (2011-02-21) | Protocol and OD requirements for the local node. Compare each selected procedure against this edition because 310-1 §2 cites v4.2 dated December 2007. |
 | CiA 401-1 v3.1.0 (2013-02-12) | Generic I/O device including pre-defined mappings. Track joystick obligations separately after the split into parts. |
+| CiA 402-1, 402-2 and 402-3 v5.0.0 | Drive state transitions, generic and type-specific PDOs, tool and device integration. The CiA 402 tests are project tests. |
 | CiA 408 v2.2.0 (2024-09-12) | Fluid power device types and mapping parameters. Identify cases derived directly from this profile as project tests. |
 | CiA 308 v1.0.1 (2006-01-24) | Technical report on reaction and cycle times (§5) and bus load scenarios (§6). CiA 312-1 §§2, 4 and 7 refer separately to CiA 313. Its availability and applicable procedures remain unresolved. |
 
