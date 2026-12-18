@@ -763,6 +763,14 @@ public partial class CanOpenApplicationSeamTests
     // -----------------------------------------------------------------------------------------
 
     [Fact]
+    public void An_RPDO_trigger_must_be_a_command_of_its_application()
+    {
+        var app = Commands();
+        app.Requirements = new CanOpenApplicationRequirements { RpdoTrigger = new CanOpenObjectAddress(0x6000, 1) };
+        OpenFails(With(app)).Message.Should().Contain("6000:01").And.Contain("CommandEntries");
+    }
+
+    [Fact]
     public void A_Command_Entry_Outside_The_Claims_Fails_The_Open()
     {
         var app = Commands("outside");

@@ -689,9 +689,27 @@ internal sealed partial class CanOpenNode
 
     private void ActuateRpdo(RpdoRuntime rp, byte[] payload)
     {
+        if (WriteRpdoFields(rp, payload, triggers: false))
+            WriteRpdoFields(rp, payload, triggers: true);
+        RaiseRpdoReceived(rp.PdoIndex, rp.CobId, payload);
+        if (_applications.Length != 0) QueueRpdoReceivedForApplications(rp.PdoIndex);
+    }
+
+    // Only an opted-in command is deferred. Its callback then sees earlier command values
+    // from this frame in commit order, even when several frames share one application round.
+    private bool WriteRpdoFields(RpdoRuntime rp, byte[] payload, bool triggers)
+    {
+        bool deferred = false;
         int offset = 0;
         foreach (var entry in rp.Mapping)
         {
+            bool trigger = _rpdoTriggers is not null && _rpdoTriggers.Contains(CosKey(entry.Index, entry.Subindex));
+            if (trigger != triggers)
+            {
+                deferred |= trigger;
+                offset += entry.BitLength;
+                continue;
+            }
             // HandleRpdo checked the complete bit length before actuating or queuing this payload.
             if (!entry.IsDummy && _od.TryGet(entry.Index, entry.Subindex, out var odEntry)
                 && (odEntry.Access & OdAccess.WriteOnly) != 0)
@@ -711,10 +729,7 @@ internal sealed partial class CanOpenNode
             }
             offset += entry.BitLength;
         }
-        RaiseRpdoReceived(rp.PdoIndex, rp.CobId, payload);
-        // After the public event is queued, which keeps its place; on a node without applications
-        // this is the only line added to the path.
-        if (_applications.Length != 0) QueueRpdoReceivedForApplications(rp.PdoIndex);
+        return deferred;
     }
 
     // =========================================================================================

@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/ControlWordTransition.cs" Link="ControlWordTransition.cs" />
     <Compile Include="../CanKit.Pro.CANopen/Utils/IsExternalInit.cs" Link="Utils/IsExternalInit.cs" />
     <ProjectReference Include="../CanKit.Pro.CANopen/CanKit.Pro.CANopen.csproj" />
   </ItemGroup>

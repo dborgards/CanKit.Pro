@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Drives and motion control for CANopen (CiA 402 v5.0.0). Object catalogue, simulated drive and typed peer.</Description>
+    <PackageTags>$(PackageTags);CANopen;CiA 402;DS402</PackageTags>
+    <!-- The first release has no predecessor for this package. Later releases use the shared baseline. -->
+    <PackageValidationBaselineVersion Condition="'$(PackageValidationBaselineVersion)' == '1.6.0'"></PackageValidationBaselineVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Shared/ControlWordTransition.cs" Link="ControlWordTransition.cs" />
+    <Compile Include="../CanKit.Pro.CANopen/Utils/IsExternalInit.cs" Link="Utils/IsExternalInit.cs" />
+    <ProjectReference Include="../CanKit.Pro.CANopen/CanKit.Pro.CANopen.csproj" />
+  </ItemGroup>
+
+  <!-- The tests reach the internal types of this project, as they do those of the core package. -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>CanKit.Pro.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+</Project>

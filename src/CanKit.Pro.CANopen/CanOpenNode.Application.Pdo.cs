@@ -35,10 +35,10 @@ internal sealed partial class CanOpenNode
         }
         if (mapping is null) throw new ArgumentNullException(nameof(mapping));
         var name = slot.Application.Name;
-        if (pdoNumber < 1 || pdoNumber > slot.PdoCount)
+        if (pdoNumber < 1 || pdoNumber > slot.Requirements.PdoCount)
         {
             throw new ArgumentOutOfRangeException(nameof(pdoNumber), pdoNumber,
-                $"Application '{name}' sets the default of {PdoKind(isTpdo)} {pdoNumber}, but asks for {slot.PdoCount} PDOs " +
+                $"Application '{name}' sets the default of {PdoKind(isTpdo)} {pdoNumber}, but asks for {slot.Requirements.PdoCount} PDOs " +
                 "in CanOpenApplicationRequirements.PdoCount: the PDOs it configures are numbered 1 to that count.");
         }
 
@@ -63,7 +63,7 @@ internal sealed partial class CanOpenNode
     /// <remarks>
     /// Each through <see cref="WritePdoRecords"/>, the re-mapping procedure <c>ConfigureTpdo</c>
     /// runs (CiA 301 v4.2.0 §7.5.2.36 and §7.5.2.38): the mapping is validated as it would be over
-    /// SDO. The transmission type is <c>FFh</c>, event-driven and device-profile specific (CiA 301
+    /// SDO. RPDOs and, unless the application specifies otherwise, TPDOs use <c>FFh</c> (CiA 301
     /// v4.2.0 §7.5.2.35 Table 68, §7.5.2.37 Table 72), the default CiA 401-1 v3.1.0 §6.2.5 and
     /// §6.2.6 give, not the manufacturer-specific <c>FEh</c> of <see cref="TpdoTransmission.EventDriven"/>.
     /// The file wins: a PDO a device description declared (either of its records) is left as the
@@ -101,6 +101,7 @@ internal sealed partial class CanOpenNode
             if (_describedObjects.Contains(comm) || _describedObjects.Contains(map)) continue;
             if (_deviceDescription is not null && (!_od.ContainsIndex(comm) || !_od.ContainsIndex(map))) continue;
             var cobId = DefaultApplicationPdoCobId(comm, number, isTpdo, enabled);
+            var parameters = DefaultParameters(setter.Requirements, isTpdo, number, cobId);
             // An LSS slave without a node-id: the pre-defined COB-ID names node-id FFh, and for RPDO 4
             // (500h + FFh = 5FFh) that is a restricted CAN-ID, which the record refuses. Such a slave
             // stays in Initialisation until it is given a node-id (CiA 305 §4.2), PDOs exist only in
@@ -111,10 +112,18 @@ internal sealed partial class CanOpenNode
             // then: the record's validation of every other write stays as it is.
             bool validWithoutNodeId = number <= 4 && !CanOpenCobId.IsActiveNodeId(_nodeId)
                 && (cobId & CanOpenCobId.InvalidBit) == 0;
+            // A disabled, unassigned PDO has no usable CAN-ID. Keep the existing placeholder
+            // during remapping, then apply just its RTR flag, with no change to the CAN-ID.
+            uint finalCobId = cobId;
+            if (isTpdo)
+            {
+                finalCobId = parameters.RtrAllowed ? cobId & ~CanOpenCobId.NoRtrBit : cobId | CanOpenCobId.NoRtrBit;
+                if (number <= 4) cobId = finalCobId;
+            }
             try
             {
                 WritePdoRecords(comm, map, entries, validWithoutNodeId ? cobId | CanOpenCobId.InvalidBit : cobId,
-                    DefaultTransmissionType(setter.Application, isTpdo), inhibit: 0, eventTimerMs: 0, isTpdo, number);
+                    parameters.TransmissionType, inhibit: 0, parameters.EventTimerMs, isTpdo, number);
             }
             catch (ArgumentException ex)
             {
@@ -123,7 +132,7 @@ internal sealed partial class CanOpenNode
                     $"which the PDO records refuse: {WithoutParameterSuffix(InnermostArgumentException(ex))}",
                     "options", ex);
             }
-            if (validWithoutNodeId) _od.WriteRawUnchecked(comm, 0x01, ObjectDictionary.EncodeU32(cobId));
+            if (validWithoutNodeId || finalCobId != cobId) _od.WriteRawUnchecked(comm, 0x01, ObjectDictionary.EncodeU32(finalCobId));
         }
     }
 
@@ -148,11 +157,13 @@ internal sealed partial class CanOpenNode
             : message;
     }
 
-    private static byte DefaultTransmissionType(ICanOpenApplication application, bool isTpdo)
+    private static CanOpenTpdoDefault DefaultParameters(CanOpenApplicationRequirements requirements, bool isTpdo, int number, uint cobId)
     {
-        var value = isTpdo ? application.Requirements.DefaultTpdoTransmissionType : (byte)255;
-        if (value is > 240 and < 254) throw OptionsError("Reserved default PDO transmission type.");
-        return value;
+        if (!isTpdo) return new(255, false);
+        var parameters = requirements.TpdoDefaults is { } defaults && defaults.TryGetValue(number, out var requested)
+            ? requested : new CanOpenTpdoDefault(requirements.DefaultTpdoTransmissionType, (cobId & CanOpenCobId.NoRtrBit) == 0);
+        if (parameters.TransmissionType is > 240 and < 254) throw OptionsError("Reserved default PDO transmission type.");
+        return parameters;
     }
 
     /// <summary>

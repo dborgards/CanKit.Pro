@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Transition = CanKit.Pro.CANopen.ControlWordTransition<CanKit.Pro.CANopen.Cia408.Cia408State>;
 
 namespace CanKit.Pro.CANopen.Cia408;
 
@@ -54,10 +55,6 @@ namespace CanKit.Pro.CANopen.Cia408;
 /// </remarks>
 internal sealed class Cia408StateMachine
 {
-    // Bits 3..0 of the control word (R M H D) and the reset bit among them: Cia408ControlWord.
-    private const uint MachineBits = Cia408ControlWord.MachineBits;
-    private const uint ResetFaultBit = Cia408ControlWord.ResetFault;
-
     /// <summary>The transitions caused by a control word (CiA 408 v2.2.0 §7.7, Table 7), one row
     /// each: from, to, and the bits 3..0 of the current word under a mask. A reset row also needs
     /// the previous word at its pattern with bit 3 at 0 (<see cref="Transition.Matches"/>) and is
@@ -65,17 +62,17 @@ internal sealed class Cia408StateMachine
     internal static IReadOnlyList<Transition> ControlWordTransitions { get; } = new Transition[]
     {
         //  D    from                         to                           mask    value   reset edge
-        new(2,  Cia408State.Init,            Cia408State.Disabled,        0b0001, 0b0001, false), // xxx1
-        new(3,  Cia408State.Disabled,        Cia408State.Hold,            0b0011, 0b0011, false), // xx11
-        new(4,  Cia408State.Hold,            Cia408State.Active,          0b0111, 0b0111, false), // x111
-        new(5,  Cia408State.Active,          Cia408State.Hold,            0b0100, 0b0000, false), // x0xx
-        new(6,  Cia408State.Hold,            Cia408State.Disabled,        0b0110, 0b0000, false), // x00x
-        new(7,  Cia408State.Disabled,        Cia408State.Init,            0b0111, 0b0000, false), // x000
-        new(10, Cia408State.FaultDisabled,   Cia408State.Disabled,        0b1111, 0b1001, true),  // 0001 to 1001
-        new(11, Cia408State.FaultHold,       Cia408State.Hold,            0b1111, 0b1011, true),  // 0011 to 1011
-        new(14, Cia408State.FaultInit,       Cia408State.Init,            0b1111, 0b1000, true),  // 0000 to 1000
-        new(15, Cia408State.FaultHold,       Cia408State.FaultDisabled,   0b0111, 0b0001, false), // x001
-        new(16, Cia408State.FaultDisabled,   Cia408State.FaultInit,       0b0111, 0b0000, false), // x000
+        new(2,  Cia408State.Init,            Cia408State.Disabled,        0b0001, 0b0001), // xxx1
+        new(3,  Cia408State.Disabled,        Cia408State.Hold,            0b0011, 0b0011), // xx11
+        new(4,  Cia408State.Hold,            Cia408State.Active,          0b0111, 0b0111), // x111
+        new(5,  Cia408State.Active,          Cia408State.Hold,            0b0100, 0b0000), // x0xx
+        new(6,  Cia408State.Hold,            Cia408State.Disabled,        0b0110, 0b0000), // x00x
+        new(7,  Cia408State.Disabled,        Cia408State.Init,            0b0111, 0b0000), // x000
+        new(10, Cia408State.FaultDisabled,   Cia408State.Disabled,        0b1111, 0b1001, Cia408ControlWord.ResetFault), // 0001 to 1001
+        new(11, Cia408State.FaultHold,       Cia408State.Hold,            0b1111, 0b1011, Cia408ControlWord.ResetFault), // 0011 to 1011
+        new(14, Cia408State.FaultInit,       Cia408State.Init,            0b1111, 0b1000, Cia408ControlWord.ResetFault), // 0000 to 1000
+        new(15, Cia408State.FaultHold,       Cia408State.FaultDisabled,   0b0111, 0b0001), // x001
+        new(16, Cia408State.FaultDisabled,   Cia408State.FaultInit,       0b0111, 0b0000), // x000
     };
 
     /// <summary>The fault states a fault reaction may end in, by the state the fault came from
@@ -238,44 +235,4 @@ internal sealed class Cia408StateMachine
         Cia408State.FaultReaction => 0b0000,
         _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Not a state of Figure 1."),
     };
-
-    /// <summary>One row of Table 7 (CiA 408 v2.2.0 §7.7).</summary>
-    internal readonly struct Transition
-    {
-        public Transition(int number, Cia408State from, Cia408State to, uint mask, uint value, bool resetEdge)
-        {
-            Number = number;
-            From = from;
-            To = to;
-            Mask = mask;
-            Value = value;
-            ResetEdge = resetEdge;
-        }
-
-        /// <summary>The D-number of Figure 1.</summary>
-        public int Number { get; }
-
-        public Cia408State From { get; }
-
-        public Cia408State To { get; }
-
-        /// <summary>The bits 3..0 of the current control word that the condition fixes.</summary>
-        public uint Mask { get; }
-
-        /// <summary>Their required values.</summary>
-        public uint Value { get; }
-
-        /// <summary>A fault reset: bit 3 must rise from <c>previous</c> to <c>current</c>, both
-        /// words carrying the fault state's pattern in bits 2..0.</summary>
-        public bool ResetEdge { get; }
-
-        /// <summary>Whether a write from <paramref name="previous"/> to <paramref name="current"/>
-        /// meets this row. A reset row needs the previous word's bits 3..0 as Table 7's first word
-        /// gives them: bit 3 at 0, bits 2..0 at the pattern of <see cref="Value"/>.</summary>
-        public bool Matches(uint previous, uint current)
-        {
-            if ((current & MachineBits & Mask) != Value) return false;
-            return !ResetEdge || (previous & MachineBits) == (Value & ~ResetFaultBit);
-        }
-    }
 }

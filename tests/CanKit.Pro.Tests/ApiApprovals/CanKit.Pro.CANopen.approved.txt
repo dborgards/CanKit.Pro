@@ -7,6 +7,8 @@ namespace CanKit.Pro.CANopen.Application
         public byte DefaultTpdoTransmissionType { get; init; }
         public CanKit.Pro.CANopen.Application.CanOpenErrorBehaviorLayout? ErrorBehavior { get; init; }
         public int PdoCount { get; init; }
+        public CanKit.Pro.CANopen.Application.CanOpenObjectAddress? RpdoTrigger { get; init; }
+        public System.Collections.Generic.IReadOnlyDictionary<int, CanKit.Pro.CANopen.Application.CanOpenTpdoDefault>? TpdoDefaults { get; init; }
         public static CanKit.Pro.CANopen.Application.CanOpenApplicationRequirements None { get; }
     }
     public sealed class CanOpenErrorBehaviorLayout
@@ -55,6 +57,13 @@ namespace CanKit.Pro.CANopen.Application
     public static class CanOpenProfileParameter
     {
         public static long Read(CanKit.Pro.CANopen.ObjectDictionary od, ushort index, byte subindex, CanKit.Pro.CANopen.OdDataType type, long fallback) { }
+    }
+    public readonly struct CanOpenTpdoDefault : System.IEquatable<CanKit.Pro.CANopen.Application.CanOpenTpdoDefault>
+    {
+        public CanOpenTpdoDefault(byte TransmissionType, bool RtrAllowed, ushort EventTimerMs = 0) { }
+        public ushort EventTimerMs { get; init; }
+        public bool RtrAllowed { get; init; }
+        public byte TransmissionType { get; init; }
     }
     public static class CanOpenValueCodec
     {
@@ -375,6 +384,7 @@ namespace CanKit.Pro.CANopen
         public CanOpenWriteSource(CanKit.Pro.CANopen.CanOpenWriteKind Kind, int? AnsweringRpdo = default) { }
         public int? AnsweringRpdo { get; init; }
         public CanKit.Pro.CANopen.CanOpenWriteKind Kind { get; init; }
+        public bool TriggerOvertaken { get; init; }
     }
     public sealed class DeviceDescriptionFinding
     {

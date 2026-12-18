@@ -172,6 +172,7 @@ nav:
           - UDS: packages/uds.md
           - CANopen: packages/canopen.md
           - CiA 401: packages/cia401.md
+          - CiA 402: packages/cia402.md
           - CiA 408: packages/cia408.md
           - CiA 410: packages/cia410.md
           - CiA 510: packages/cia510.md

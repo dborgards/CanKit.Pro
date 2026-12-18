@@ -1352,6 +1352,15 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   CANopen-Dienste SDO-Client/-Server (expedited, segmented und block) und EMCY nach CiA 510 v1.1.1 auf J1939-Parametergruppen abbildet; CiA 410
   hängt am CANopen-Kern und an CiA 510, CiA 510 am CANopen-Kern und an `CanKit.Pro.J1939`. Beide Pakete sind paketiert und auf nuget.org
   veröffentlicht (seit 1.7.0) (FR-CO-082, FR-CO-083).
+- **Nachtrag 18.12.2026** – `CanKit.Pro.CANopen.Cia402` ergänzt Antriebe und Bewegungssteuerung (FR-CO-084).
+  CiA 402 und CiA 408 teilen den internen Vergleich maskierter Steuerwörter und die Flankenerkennung als
+  gemeinsam eingebundene Quelldatei. Jedes Paket definiert seine eigenen Übergänge und Statusbits.
+  CiA 402 prüft beim Fehlerreset die steigende Flanke von Bit 7, CiA 408 zusätzlich zum Wechsel von Bit 3
+  das Muster der Bits 0 bis 2. Die optionale Eigenschaft `CanOpenApplicationRequirements.TpdoDefaults`
+  legt Übertragungsart, RTR und Ereigniszeit je TPDO fest. Mit `RpdoTrigger` schreibt der Knoten
+  einen Befehl nach den übrigen Feldern des RPDO. `TriggerOvertaken` zeigt an, ob vor der
+  Zustellung ein Stopp, Reset oder Kommunikationsausfall eingetreten ist. Bestehende Anwendungen
+  behalten ihre Vorgaben.
 
 ---
 
