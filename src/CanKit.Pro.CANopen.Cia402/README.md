@@ -65,6 +65,9 @@ the reaction, even if the node has already restarted.
 The controlword is the axis's `RpdoTrigger`. The node commits it after the other
 fields of the frame. A new set-point edge uses the target from that RPDO or,
 for a controlword-only RPDO, the last target committed before the edge.
+In velocity, profile velocity and profile torque, a mode change sets status
+bit 10. Only a subsequent change of the active target ends this indication.
+Rewriting the same value preserves it.
 
 The simulated modes are profile position, velocity (vl), profile velocity,
 profile torque, homing and cyclic synchronous position, velocity and torque.
@@ -78,7 +81,12 @@ to the application. This is a protocol simulator with no safety certification.
 `Cia402Device.FromDescription(configuration)` adopts the node description.
 The configured modes must agree with `6502h`, required entries must match the
 catalogue and the initial controlword must be zero. The description owns its
-PDOs. A configured drive without a description uses these defaults.
+PDOs. For profile position and cyclic synchronous position, include both
+`6064h` and `6112h` (CiA 402-2 v5.0.0, Tables 179 and 201). Homing alone
+requires neither. Table 258 requires `6077h` for cyclic synchronous torque.
+It is optional for a drive supporting only profile torque.
+
+A configured drive without a description uses these defaults.
 
 | Mapping | PDO assignments in the first logical device |
 | --- | --- |

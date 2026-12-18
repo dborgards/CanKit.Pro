@@ -12,6 +12,9 @@ public sealed partial class Cia402Device
     private TimeSpan _lastStep;
     private long _position;
     private long _requestedPosition;
+    private long _targetVelocity;
+    private long _targetTorque;
+    private long _vlTargetVelocity;
     private bool _acknowledged;
     private bool _modeChanged;
     private bool _homingStarted;
@@ -95,6 +98,21 @@ public sealed partial class Cia402Device
         }
         if (entry.Index == Index(QuickStopOption))
             _quickStopOption = (int)CanOpenValueCodec.Decode(OdDataType.Integer16, value);
+        else if (entry.Index == Index(TargetVelocity))
+            SetTarget(Cia402Mode.ProfileVelocity, ref _targetVelocity, CanOpenValueCodec.Decode(OdDataType.Integer32, value));
+        else if (entry.Index == Index(TargetTorque))
+            SetTarget(Cia402Mode.ProfileTorque, ref _targetTorque, CanOpenValueCodec.Decode(OdDataType.Integer16, value));
+        else if (entry.Index == Index(VlTargetVelocity))
+            SetTarget(Cia402Mode.Velocity, ref _vlTargetVelocity, CanOpenValueCodec.Decode(OdDataType.Integer16, value));
+    }
+
+    private void SetTarget(Cia402Mode mode, ref long target, long next)
+    {
+        if (target == next) return;
+        target = next;
+        if (_mode != mode) return;
+        _modeChanged = false;
+        Publish();
     }
 
     private void Apply(ushort word)
@@ -137,16 +155,7 @@ public sealed partial class Cia402Device
     }
 
     /// <inheritdoc />
-    public void OnEntriesWritten(IReadOnlyList<CanOpenWrittenEntry> entries)
-    {
-        for (int i = 0; _modeChanged && i < entries.Count; i++)
-        {
-            var index = entries[i].Address.Index;
-            if (index == Index(TargetVelocity) || index == Index(TargetTorque) || index == Index(VlTargetVelocity))
-                _modeChanged = false;
-        }
-        Publish();
-    }
+    public void OnEntriesWritten(IReadOnlyList<CanOpenWrittenEntry> entries) => Publish();
 
     /// <inheritdoc />
     public void OnRpdoReceived(int pdoNumber)
@@ -172,7 +181,7 @@ public sealed partial class Cia402Device
     {
         // Sample 6007h at the event. An earlier SDO may be committed but still awaiting its
         // callback. A later change of policy cannot withdraw an existing fault cause.
-        var option = Read(Host.ObjectDictionary, AbortConnectionOption, 1);
+        var option = (int)Read(Host.ObjectDictionary, AbortConnectionOption, 1);
         _discardOvertakenCommands = option != 0;
         if (communicationFailure) _communicationFault = option == 1;
         switch (option)
@@ -221,11 +230,22 @@ public sealed partial class Cia402Device
         var elapsed = now - _lastStep;
         _lastStep = now;
         var sample = new Cia402ProcessData(_machine.State, _mode, _control,
-            _mode == Cia402Mode.ProfilePosition ? _position : Read(od, TargetPosition),
-            (int)Read(od, _mode == Cia402Mode.Velocity ? VlTargetVelocity : TargetVelocity),
-            (short)Read(od, TargetTorque), (uint)(Read(od, DigitalOutputs, 0, 1) & Read(od, DigitalOutputs, uint.MaxValue, 2)),
+            _mode == Cia402Mode.ProfilePosition ? _position : _requestedPosition,
+            (int)(_mode == Cia402Mode.Velocity ? _vlTargetVelocity : _targetVelocity),
+            (short)_targetTorque, (uint)(Read(od, DigitalOutputs, 0, 1) & Read(od, DigitalOutputs, uint.MaxValue, 2)),
             _feedback, elapsed);
         UpdateFeedback(_process!.Step(sample));
+    }
+
+    // Bit 10 has no target-reached meaning in the cyclic synchronous modes.
+    private bool? TargetReached()
+    {
+        if (_mode == Cia402Mode.ProfilePosition) return _feedback.Position == _position;
+        if (_mode == Cia402Mode.ProfileVelocity) return _feedback.Velocity == _targetVelocity;
+        if (_mode == Cia402Mode.ProfileTorque) return _feedback.Torque == _targetTorque;
+        if (_mode == Cia402Mode.Velocity) return _feedback.Velocity == _vlTargetVelocity;
+        if (_mode == Cia402Mode.Homing) return !_homingStarted || _feedback.HomingAttained || (_feedback.ModeError && _feedback.Velocity == 0);
+        return null;
     }
 
     private ushort ComposeStatus()
@@ -239,22 +259,12 @@ public sealed partial class Cia402Device
         if (state == Cia402State.QuickStopActive && _quickStopOption >= 5 && _feedback.Velocity == 0) word |= 0x400;
         if (state != Cia402State.OperationEnabled) return (ushort)word;
 
-        var od = Host.ObjectDictionary;
-        if (_mode is Cia402Mode.CyclicSyncPosition or Cia402Mode.CyclicSyncVelocity or Cia402Mode.CyclicSyncTorque)
+        if (TargetReached() is not { } reached)
         {
             if (_mode == Cia402Mode.CyclicSyncPosition && _feedback.ModeError) word |= 0x2000;
             return (ushort)(word | 0x1000);
         }
 
-        bool reached = _mode switch
-        {
-            Cia402Mode.ProfilePosition => _feedback.Position == _position,
-            Cia402Mode.ProfileVelocity => _feedback.Velocity == Read(od, TargetVelocity),
-            Cia402Mode.ProfileTorque => _feedback.Torque == Read(od, TargetTorque),
-            Cia402Mode.Velocity => _feedback.Velocity == Read(od, VlTargetVelocity),
-            Cia402Mode.Homing => !_homingStarted || _feedback.HomingAttained || (_feedback.ModeError && _feedback.Velocity == 0),
-            _ => false,
-        };
         if ((_control & Cia402ControlWord.Halt) != 0) reached = _feedback.Velocity == 0;
         if (reached || _modeChanged) word |= 0x400;
         if (_acknowledged || (_mode == Cia402Mode.ProfileVelocity && _feedback.Velocity == 0)
@@ -290,7 +300,7 @@ public sealed partial class Cia402Device
         Update(DigitalInputs, _feedback.DigitalInputs);
         Update(VlVelocityActual, Math.Max(short.MinValue, Math.Min(short.MaxValue, _feedback.Velocity)));
         Update(VlVelocityDemand, _machine.State == Cia402State.OperationEnabled && _mode == Cia402Mode.Velocity
-            ? Read(od, VlTargetVelocity) : 0);
+            ? _vlTargetVelocity : 0);
         Update(StatusWord, ComposeStatus());
         _state = _machine.State;
         if (_changed.Count > 0) host.RequestTransmission(_changed);

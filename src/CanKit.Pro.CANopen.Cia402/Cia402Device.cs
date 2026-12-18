@@ -120,7 +120,8 @@ public sealed partial class Cia402Device : ICanOpenApplication
                     && (type & 0x00FF_FFFF) != _configuration.DeviceType.Value)
                     throw new ArgumentException("Drive type or PDO set conflicts with the device description.", "options");
             }
-            var commands = new[] { ControlWord, Mode, TargetPosition, QuickStopOption };
+            // All targets must retain their order relative to 6060h, even within one actor round.
+            var commands = new[] { ControlWord, Mode, TargetPosition, TargetVelocity, TargetTorque, VlTargetVelocity, QuickStopOption };
             CommandEntries = commands.Where(d => od.ContainsIndex(Index(d))).Select(d => d.Entry().Address(_axis)).ToArray();
             host.SetDeviceType(_axis, _configuration.DeviceType);
             if (!_fromDescription) MapPdos(host);
@@ -181,12 +182,14 @@ public sealed partial class Cia402Device : ICanOpenApplication
         Declare(SupportedDriveModes, _supported, true);
         Declare(Cia402Objects.Version, 0x00040100); // 402-2 v5.0.0 Table 379 explicitly encodes 4.1.0.
         Declare(TargetPosition, 0, pp || csp);
+        // CiA 402-2 v5.0.0, Tables 179 and 201 require both widths for pp, ip and csp.
+        // This profile does not implement ip. Homing alone requires neither object.
         Declare(PositionActual, 0, pp || csp);
         Declare(PositionActual64, 0, pp || csp);
         Declare(TargetVelocity, 0, pv || csv);
         Declare(VelocityActual, 0, pv || csv);
         Declare(TargetTorque, 0, tq || cst);
-        Declare(TorqueActual, 0, cst);
+        Declare(TorqueActual, 0, cst); // Table 258 requires 6077h for cst only.
         Declare(ProfileVelocity, 1, pp);
         Declare(ProfileAcceleration, 1, pp || pv);
         Declare(ProfileDeceleration, 1);
@@ -290,6 +293,9 @@ public sealed partial class Cia402Device : ICanOpenApplication
     private void ReadConfiguration(ObjectDictionary od)
     {
         _requestedPosition = Read(od, TargetPosition);
+        _targetVelocity = Read(od, TargetVelocity);
+        _targetTorque = Read(od, TargetTorque);
+        _vlTargetVelocity = Read(od, VlTargetVelocity);
         var abortOption = Read(od, AbortConnectionOption, 1);
         _quickStopOption = (int)Read(od, QuickStopOption, 2);
         var mode = Read(od, Mode, (sbyte)_initialMode);

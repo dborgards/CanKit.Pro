@@ -22,6 +22,29 @@ public class Cia402EndToEndTests
     private static Cia402Configuration Configuration => new() { Modes = new[] { Cia402Mode.ProfileVelocity } };
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(5);
 
+#if NET
+    [Fact]
+    public async Task Peer_polls_an_external_node_without_the_internal_clock()
+    {
+        var node = System.Reflection.DispatchProxy.Create<ICanOpenNode, StatusServer>();
+        var peer = new Cia402Profile(2, TimeSpan.FromMilliseconds(1)).CreatePeer(
+            node, DeviceId, new CanOpenLogicalDevice(0, Configuration.DeviceType));
+        await peer.EnableAsync().WithTimeoutAsync(Guard);
+        ((StatusServer)node).Reads.Should().Be(2);
+    }
+
+    private class StatusServer : System.Reflection.DispatchProxy
+    {
+        public int Reads { get; private set; }
+
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name != nameof(ICanOpenNode.SdoUploadAsync)) throw new NotSupportedException();
+            return Task.FromResult(Words(Reads++ == 0 ? (short)0 : (short)0x227));
+        }
+    }
+#endif
+
     [Fact]
     public async Task Discovery_gate_enable_feedback_observation_and_fault_recovery_use_one_axis()
     {

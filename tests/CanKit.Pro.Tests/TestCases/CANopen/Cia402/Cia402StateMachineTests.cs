@@ -90,6 +90,20 @@ public class Cia402StateMachineTests
     }
 
     [Fact]
+    public void Late_completion_after_disable_voltage_cannot_interrupt_a_new_enable_sequence()
+    {
+        var machine = new Cia402StateMachine();
+        machine.Start();
+        machine.Apply(6, false, 2);
+        machine.Apply(15, false, 2);
+        machine.Apply(2, false, 2);
+        machine.Apply(0, false, 2);
+        machine.Apply(6, false, 2);
+        machine.CompleteReaction(2);
+        machine.State.Should().Be(ReadyToSwitchOn);
+    }
+
+    [Fact]
     public void The_catalogue_resolves_subindex_types_directions_and_limits()
     {
         var all = Cia402Objects.All;

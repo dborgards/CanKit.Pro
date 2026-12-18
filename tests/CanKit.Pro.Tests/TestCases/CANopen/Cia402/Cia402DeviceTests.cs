@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using AwesomeAssertions;
 using CanKit.Pro.CANopen;
+using CanKit.Pro.CANopen.Application;
 using CanKit.Pro.CANopen.Cia402;
 using CanKit.Pro.CANopen.Cia408;
 using CanKit.Pro.CANopen.Nmt;
@@ -415,6 +416,88 @@ public class Cia402DeviceTests
             (rpdo3, Words(15, 30, 0))));
         rig.Advance(config.ProcessInterval);
         model.Sample.Position.Should().Be(20);
+    }
+
+    [Theory]
+    [InlineData(Cia402Mode.ProfileVelocity, 0x60FF)]
+    [InlineData(Cia402Mode.ProfileTorque, 0x6071)]
+    [InlineData(Cia402Mode.Velocity, 0x6042)]
+    public async Task Only_a_changed_target_after_the_mode_command_clears_the_indication(Cia402Mode mode, ushort index)
+    {
+        using var rig = new Cia402Rig();
+        rig.Control(6);
+        rig.Control(15);
+        void Target(short value) => rig.Od.WriteRaw(index, 0, index == 0x60FF ? Words(value, 0) : Words(value));
+        await rig.WhileActorHeldAsync(() =>
+        {
+            Target(12);
+            rig.Od.WriteRaw(0x6060, 0, new byte[] { (byte)mode });
+            return Task.CompletedTask;
+        });
+        rig.Settle();
+        rig.Status.TargetReached.Should().BeTrue("the mode change followed the target");
+        Target(12);
+        rig.Od.WriteRaw(index == 0x6071 ? (ushort)0x6042 : (ushort)0x6071, 0, Words(14));
+        rig.Settle();
+        rig.Status.TargetReached.Should().BeTrue("the active mode's target is unchanged");
+        await rig.WhileActorHeldAsync(() =>
+        {
+            rig.Od.WriteRaw(0x6060, 0, new byte[] { (byte)Cia402Mode.ProfilePosition });
+            rig.Od.WriteRaw(0x6060, 0, new byte[] { (byte)mode });
+            Target(15);
+            return Task.CompletedTask;
+        });
+        rig.Settle();
+        rig.Status.TargetReached.Should().BeFalse("the new target followed the mode change and differs from the feedback");
+    }
+
+    [Fact]
+    public void Velocity_command_for_another_axis_cannot_change_the_demand()
+    {
+        using var rig = new Cia402Rig();
+        rig.Control(6);
+        rig.Control(15);
+        rig.Od.WriteRaw(0x6060, 0, new byte[] { (byte)Cia402Mode.Velocity });
+        rig.Od.WriteRaw(0x6042, 0, Words(12));
+        rig.Settle();
+        rig.Drive.OnCommandWritten(new CanOpenObjectAddress(0x6842, 0), Words(18), default);
+        rig.Od.ReadRaw(0x6043, 0).Should().Equal(Words(12));
+    }
+
+    [Fact]
+    public void Velocity_process_uses_the_vl_target_and_masks_digital_outputs()
+    {
+        var config = new Cia402Configuration { Modes = new[] { Cia402Mode.Velocity } };
+        var model = new Model();
+        using var rig = new Cia402Rig(new Cia402Device(config, model));
+        rig.Control(6);
+        rig.Control(15);
+        rig.Od.WriteRaw(0x6042, 0, Words(-321));
+        rig.Od.WriteRaw(0x60FF, 0, Words(123, 0));
+        rig.Od.WriteRaw(0x607A, 0, Words(300, 0));
+        rig.Od.WriteUnsigned(0x60FE, 1, 0x37);
+        rig.Od.WriteUnsigned(0x60FE, 2, 0x0F);
+        rig.Advance(config.ProcessInterval);
+        model.Sample.Velocity.Should().Be(-321);
+        model.Sample.Position.Should().Be(300);
+        model.Sample.DigitalOutputs.Should().Be(7);
+    }
+
+    [Fact]
+    public async Task Repeated_stop_preserves_a_latched_fault_and_a_homing_error_suppresses_attained()
+    {
+        using var rig = new Cia402Rig(new Cia402Device(new Cia402Configuration { Modes = new[] { Cia402Mode.Homing } }));
+        await rig.StartAsync();
+        rig.Control(6);
+        rig.Control(31);
+        rig.Drive.SetFeedback(new Cia402Feedback(0, 0, 0, HomingAttained: true, ModeError: true));
+        rig.Settle();
+        rig.Status.ModeBits.Should().Be(2);
+        rig.Drive.ReportFault(0x2310);
+        rig.Settle();
+        await rig.StopAsync();
+        rig.Status.State.Should().Be(Cia402State.Fault);
+        rig.Od.ReadUnsigned(0x603F, 0).Should().Be(0x2310);
     }
 
     [Fact]
