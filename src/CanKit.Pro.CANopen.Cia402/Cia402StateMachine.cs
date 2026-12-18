@@ -108,8 +108,11 @@ internal sealed class Cia402StateMachine
     {
         var previous = Word;
         Word = word;
-        foreach (var row in Commands)
+        // Transition 3 can change the source state for row 4 in the same scan.
+        // Match against the live state without allocating a query per controlword.
+        for (int i = 0; i < Commands.Length; i++)
         {
+            var row = Commands[i];
             if (row.From != State || !row.Matches(previous, word)) continue;
             if (row.ResetEdge && causeActive) return;
             if (row.Number == 16 && quickStopOption < 5) return;

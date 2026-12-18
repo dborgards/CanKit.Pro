@@ -308,14 +308,16 @@ public sealed partial class Cia402Device : ICanOpenApplication
         if (subindex != 0) return OdWriteDecision.Accept;
         if (index == Index(Mode) && value.Length == 1 && value[0] != 0 && !ValidMode(value[0]))
             return OdWriteDecision.Reject(SdoAbortCode.ValueRangeExceeded);
-        if (value.Length == 2)
-        {
-            long word = CanOpenValueCodec.Decode(OdDataType.Unsigned16, value);
-            if ((index == Index(ControlWord) && (word & 0x400) != 0)
-                || (index == Index(QuickStopOption) && word > 8)
-                || (index == Index(AbortConnectionOption) && word > 3))
-                return OdWriteDecision.Reject(SdoAbortCode.ValueRangeExceeded);
-        }
+        if (value.Length == 2 && !ValidWord(index, CanOpenValueCodec.Decode(OdDataType.Unsigned16, value)))
+            return OdWriteDecision.Reject(SdoAbortCode.ValueRangeExceeded);
         return OdWriteDecision.Accept;
+    }
+
+    private bool ValidWord(ushort index, long word)
+    {
+        if (index == Index(ControlWord)) return (word & 0x0400) == 0; // Bit 10 is reserved.
+        if (index == Index(QuickStopOption)) return word <= 8;
+        if (index == Index(AbortConnectionOption)) return word <= 3;
+        return true;
     }
 }

@@ -80,6 +80,63 @@ public class Cia402EndToEndTests
     }
 
     [Fact]
+    public async Task Peer_writes_signed_targets_and_confirms_mode_and_stop_on_the_wire()
+    {
+        using var rig = new Cia402Rig();
+        using var bus = VirtualAdapterFixture.Open(rig.Session, 2);
+        using var tool = new CanOpenNode(new CanBusService(bus), 1, new CanOpenNodeOptions(), ownsService: true, new ManualTimeSource());
+        tool.BindPeerDeviceDescription(DeviceId, Description);
+        var peer = new Cia402Profile(4, TimeSpan.Zero).CreatePeer(tool, DeviceId, new CanOpenLogicalDevice(0, Configuration.DeviceType));
+        await peer.WriteModeAsync(Cia402Mode.ProfileTorque).WithTimeoutAsync(Guard);
+        await peer.WriteModeAsync(Cia402Mode.None).WithTimeoutAsync(Guard);
+        (await peer.ReadModeAsync().WithTimeoutAsync(Guard)).Should().Be(Cia402Mode.ProfileTorque);
+        await peer.WriteTargetPositionAsync(int.MinValue).WithTimeoutAsync(Guard);
+        await peer.WriteTargetTorqueAsync(short.MinValue).WithTimeoutAsync(Guard);
+        rig.Od.ReadSigned(0x607A, 0).Should().Be(int.MinValue);
+        rig.Od.ReadSigned(0x6071, 0).Should().Be(short.MinValue);
+        await peer.EnableAsync().WithTimeoutAsync(Guard);
+        await peer.QuickStopAsync().WithTimeoutAsync(Guard);
+        rig.Status.State.Should().Be(Cia402State.SwitchOnDisabled);
+    }
+
+    // A plain SDO server lets the test supply states the simulated remote drive never publishes.
+    private sealed class StatusRig : CanOpenProfileRig
+    {
+        internal StatusRig() : base("cia402-status", WritablePdoRecords, Description) { }
+    }
+
+    [Fact]
+    public async Task Peer_rejects_local_control_and_waits_for_readiness_on_the_tool_clock()
+    {
+        using var rig = new StatusRig();
+        using var bus = VirtualAdapterFixture.Open(rig.Session, 2);
+        var clock = new ManualTimeSource();
+        using var tool = new CanOpenNode(new CanBusService(bus), 1, new CanOpenNodeOptions(), ownsService: true, clock);
+        tool.BindPeerDeviceDescription(DeviceId, Description);
+        var pause = TimeSpan.FromMilliseconds(20);
+        var peer = new Cia402Profile(2, pause).CreatePeer(tool, DeviceId, new CanOpenLogicalDevice(0, Configuration.DeviceType));
+        rig.Od.WriteRawUnchecked(0x6041, 0, Words(0x40));
+        var local = await Assert.ThrowsAsync<InvalidOperationException>(() => peer.EnableAsync().WithTimeoutAsync(Guard));
+        local.Message.Should().Contain("local control");
+        rig.Od.ReadUnsigned(0x6040, 0).Should().Be(0);
+
+        rig.Od.WriteRawUnchecked(0x6041, 0, Words(0));
+        var enabling = peer.EnableAsync();
+        await WaitUntilAsync(() => tool.ActorForTests.NextTimerDelayAsync().GetAwaiter().GetResult() == pause,
+            "the drive status poll on the tool clock");
+        rig.Od.WriteUnsigned(0x6040, 0, Cia402ControlWord.EnableOperation);
+        rig.Od.WriteRawUnchecked(0x6041, 0, Words(0x227));
+        clock.Advance(pause);
+        await enabling.WithTimeoutAsync(Guard);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => peer.ResetFaultAsync().WithTimeoutAsync(Guard));
+        rig.Od.ReadUnsigned(0x6040, 0).Should().Be(Cia402ControlWord.EnableOperation);
+
+        rig.Od.WriteRawUnchecked(0x6041, 0, Words(0x208));
+        var fault = await Assert.ThrowsAsync<InvalidOperationException>(() => peer.DisableAsync().WithTimeoutAsync(Guard));
+        fault.Message.Should().Contain("Fault");
+    }
+
+    [Fact]
     public async Task Peer_rejects_bad_access_before_bus_traffic_and_preserves_signed_remapped_values()
     {
         using var rig = new Cia402Rig();
@@ -95,15 +152,61 @@ public class Cia402EndToEndTests
         await readOnly.Should().ThrowAsync<ArgumentException>();
         await tooWide.Should().ThrowAsync<ArgumentOutOfRangeException>();
         await cancelled.Should().ThrowAsync<OperationCanceledException>();
+        await Assert.ThrowsAsync<ArgumentException>(() => peer.ReadRawAsync(Cia402Objects.Get(0x60C4), 5));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => peer.WriteModeAsync((Cia402Mode)5));
+        var manufacturer = Cia402Objects.Get(0x6404);
+        manufacturer.Name.Should().Be("Motor manufacturer");
+        await Assert.ThrowsAsync<NotSupportedException>(() => peer.ReadAsync(manufacturer));
+        await Assert.ThrowsAsync<NotSupportedException>(() => peer.WriteAsync(manufacturer, 1));
+        Assert.Throws<ArgumentException>(() => peer.Interpret(new ForeignPdoSignal[]
+        {
+            new(4, default, 65, 0x184, 0x686C, 0, new byte[] { 0xFE }, default),
+        }));
         var signals = peer.Interpret(new ForeignPdoSignal[]
         {
             new(3, default, 65, 0x183, 0x686C, 0, new byte[] { 0xFE, 0x0F }, default, 12),
             new(3, default, 65, 0x183, 0x606C, 0, new byte[] { 0xFE }, default),
+            new(3, default, 65, 0x183, 0x686C, 1, new byte[] { 0xFE }, default),
+            new(3, default, 65, 0x183, 0x6FFD, 0, new byte[] { 0xFE }, default),
         });
         signals[0].Definition.Should().BeSameAs(Cia402Objects.VelocityActual);
         signals[0].Value.Should().Be(-2);
-        signals[1].Definition.Should().BeNull();
-        signals[1].Value.Should().Be(254);
+        signals.Skip(1).Should().OnlyContain(s => s.Definition == null && s.Value == 254);
+    }
+
+    [Theory]
+    [InlineData("1000", "0x00040192", "Drive type")]
+    [InlineData("6502", "1", "6502h")]
+    [InlineData("6040", "15", "controlword")]
+    [InlineData("6060", "5", "Invalid drive mode")]
+    [InlineData("6060", "11", "Invalid drive mode")]
+    [InlineData("6007", "4", "reaction option")]
+    [InlineData("6007", "-1", "reaction option")]
+    [InlineData("605A", "9", "reaction option")]
+    [InlineData("605A", "-1", "reaction option")]
+    public void Inconsistent_EDS_defaults_are_rejected_at_attachment(string index, string value, string reason)
+    {
+        var description = WithDefault(index, value);
+        Action open = () => new Cia402Rig(Cia402Device.FromDescription(Configuration), description).Dispose();
+        open.Should().Throw<ArgumentException>().WithMessage($"*{reason}*");
+    }
+
+    [Fact]
+    public void A_zero_mode_default_selects_the_first_configured_mode()
+    {
+        using var rig = new Cia402Rig(Cia402Device.FromDescription(Configuration), WithDefault("6060", "0"));
+        rig.Drive.CurrentMode.Should().Be(Cia402Mode.ProfileVelocity);
+        rig.Od.ReadSigned(0x6061, 0).Should().Be(3);
+    }
+
+    private static CanOpenDeviceDescription WithDefault(string index, string value)
+    {
+        var text = CanOpenFixtures.Text("cia402-drive.eds");
+        int section = text.IndexOf($"[{index}]", StringComparison.Ordinal);
+        const string key = "DefaultValue=";
+        int start = text.IndexOf(key, section, StringComparison.Ordinal) + key.Length;
+        int end = text.IndexOf('\n', start);
+        return CanOpenDeviceDescription.ParseEds(text.Remove(start, end - start).Insert(start, value));
     }
 
     [Fact]
@@ -116,5 +219,8 @@ public class Cia402EndToEndTests
             "ParameterName=Target velocity\nObjectType=0x7\nDataType=0x0007");
         Action wrongType = () => new Cia402Rig(Cia402Device.FromDescription(Configuration), CanOpenDeviceDescription.ParseEds(altered)).Dispose();
         wrongType.Should().Throw<ArgumentException>();
+        var missing = CanOpenFixtures.Text("cia402-drive.eds").Replace("0x60FF", "0x60F0").Replace("[60FF]", "[60F0]");
+        Action absent = () => new Cia402Rig(Cia402Device.FromDescription(Configuration), CanOpenDeviceDescription.ParseEds(missing)).Dispose();
+        absent.Should().Throw<ArgumentException>().WithMessage("*Missing 60FFh*");
     }
 }

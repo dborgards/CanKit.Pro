@@ -139,9 +139,9 @@ public sealed partial class Cia402Device
     /// <inheritdoc />
     public void OnEntriesWritten(IReadOnlyList<CanOpenWrittenEntry> entries)
     {
-        foreach (var e in entries)
+        for (int i = 0; _modeChanged && i < entries.Count; i++)
         {
-            var index = e.Address.Index;
+            var index = entries[i].Address.Index;
             if (index == Index(TargetVelocity) || index == Index(TargetTorque) || index == Index(VlTargetVelocity))
                 _modeChanged = false;
         }
