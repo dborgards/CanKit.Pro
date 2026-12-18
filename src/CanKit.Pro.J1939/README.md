@@ -163,7 +163,9 @@ against the specifications; they are unlisted and deprecated on nuget.org and sh
 
 **Validated:** PGN send and receive, SPN extraction and its indicator values, address claiming and its fallback, Request-PGN and periodic sends, by the test suite in `tests/CanKit.Pro.Tests`, between nodes of this implementation over `CanKit.Adapter.Virtual`, directly or through a controllable bus double.
 
-**Not validated:** Address-claim arbitration against third-party ECUs and behaviour on a real J1939 network. Nothing in this package has run against real CAN hardware, a conformance tester or a third-party implementation: the test project references `CanKit.Adapter.Virtual` and no hardware adapter.
+The separate [SocketCAN interoperability tests](https://github.com/dborgards/CanKit.Pro/tree/main/tools/CanKit.Pro.J1939Interop) run against the Linux kernel J1939 stack on `vcan`. They check address ownership with either NAME winning, fallback and Cannot Claim, and discovery in both directions.
+
+**Not validated:** Physical CAN timing and arbitration, interoperability with hardware ECUs or SAE J1939/82 conformance.
 
 **Not supported: PCAN in Echo mode.** Measured on a PCAN USB Pro FD, the adapter delivers the node's own frames in Echo mode without the echo flag ([#249](https://github.com/dborgards/CanKit.Pro/issues/249), filed upstream as [pkuyo/CanKit#71](https://github.com/pkuyo/CanKit/issues/71)). In Echo mode `CanBusService` confirms a send only by a flagged echo, so the confirmation of every Address Claim times out and every `ClaimAddressAsync` faults with `J1939NodeException`. This stays so until RawCan can match an echo that is not flagged.
 
