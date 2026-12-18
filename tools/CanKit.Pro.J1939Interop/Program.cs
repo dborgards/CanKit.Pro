@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using System.Threading.Tasks;
 using CanKit.Abstractions.API.Can;
 using CanKit.Abstractions.API.Common.Definitions;
 using CanKit.Core;
+using CanKit.Core.Exceptions;
 using CanKit.Pro.Addressing;
 using CanKit.Pro.J1939;
 using CanKit.Pro.RawCan;
@@ -40,7 +42,9 @@ internal static class Program
             await new InteropTests(service, device, directory.FullName, stop.Token).RunAsync();
             return 0;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OperationCanceledException
+            or IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception
+            or DllNotFoundException or CanKitException or JsonException or FormatException)
         {
             Console.Error.WriteLine($"FAIL: {ex}");
             return 1;
@@ -54,7 +58,8 @@ internal static class Program
         await ip.EnsureSuccessAsync(token);
         using var links = JsonDocument.Parse(json);
         var link = links.RootElement[0];
-        if (link.GetProperty("linkinfo").GetProperty("info_kind").GetString() != "vcan" ||
+        if (!link.TryGetProperty("linkinfo", out var info) ||
+            !info.TryGetProperty("info_kind", out var kind) || kind.GetString() != "vcan" ||
             !link.GetProperty("flags").EnumerateArray().Any(flag => flag.GetString() == "UP"))
             throw new InvalidOperationException($"Expected an up, dedicated vcan interface, got {device}.");
     }
@@ -79,7 +84,7 @@ internal sealed class InteropTests(ICanBusService service, string device, string
     private async Task ContestAsync(string label, ulong localName, ulong peerName, byte? expected)
     {
         Console.WriteLine($"Running {label}");
-        await using var trace = new Trace(device, Path.Combine(directory, label + ".log"));
+        await using var trace = new Trace(device, Path.Join(directory, label + ".log"));
         using var daemon = new CanUtils("j1939acd", "-a", "0x80", "-r", "0x80-0x81", $"{peerName:X16}", device);
         // Let Linux finish its initial survey before creating the conflict. Otherwise
         // j1939acd can pick a free address without ever contesting the preferred one.
@@ -144,7 +149,7 @@ internal sealed class InteropTests(ICanBusService service, string device, string
         }
         Console.WriteLine("PASS CanKit.Pro discovered Linux");
 
-        var path = Path.Combine(directory, "request.bin");
+        var path = Path.Join(directory, "request.bin");
         File.WriteAllBytes(path, request);
         using var sender = new CanUtils("j1939cat", "-B", "-i", path, $"{device}:0x81", ":0xff,0xea00");
         await sender.EnsureSuccessAsync(token);

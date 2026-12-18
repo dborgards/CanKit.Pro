@@ -13,7 +13,7 @@ internal sealed class Transport(IJ1939Node node, Trace trace, string device, Can
 
     public async Task CheckAsync(string directory)
     {
-        var path = Path.Combine(directory, "payload.bin");
+        var path = Path.Join(directory, "payload.bin");
         File.WriteAllBytes(path, Payload);
         await TransferAsync("BAM", 0xFF42, 0xFF, 0xFF, path);
         await TransferAsync("RTS/CTS", 0xEF00, 0x81, 0x80, path);
