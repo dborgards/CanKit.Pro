@@ -41,10 +41,9 @@ packages=(
   CanKit.Pro.CANopen.Cia510
   CanKit.Pro.J1939
   CanKit.Pro.J1939.Diagnostics
+  CanKit.Pro.J1939.Generator
 )
 
-# The documentation is generated from the modern target; netstandard2.0 offers the same API.
-tfm="net10.0"
 config="$repo_root/eng/DefaultDocumentation.json"
 api_dir="$repo_root/docs/api"
 python="${PYTHON:-python3}"
@@ -75,6 +74,8 @@ generate() {
   # generate <package> <output-dir> [extra args...]
   local package="$1" output="$2"
   shift 2
+  local tfm="net10.0"
+  if [[ "$package" == CanKit.Pro.J1939.Generator ]]; then tfm=netstandard2.0; fi
   local assembly="$repo_root/src/$package/bin/Release/$tfm/$package.dll"
   if [ ! -f "$assembly" ]; then
     echo "$assembly is missing — run without --no-build." >&2

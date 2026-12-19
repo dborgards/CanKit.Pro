@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ElementTree
 import zipfile
 from pathlib import Path
 
-EXPECTED_PACKAGE_COUNT = 17
+EXPECTED_PACKAGE_COUNT = 18
 PROPERTY_VALUES = {
     'bsi:component:executable': {'executable', 'non-executable'},
     'bsi:component:archive': {'archive', 'no archive'},

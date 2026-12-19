@@ -40,6 +40,7 @@
 > | L4 CANopen: CiA 301 (SDO/PDO/NMT/EMCY/SYNC/MPDO), CiA 302-2 Flying Master und Boot-up, CiA 304 Safety, CiA 305 LSS (Master, Slave, Inbetriebnahme), CiA 801 Bitratenerkennung, CiA 319 Konfigurationsinstanz und Geräteseite, CiA 306 EDS/DCF (§5.1, ADR-12, ADR-13) | `CanKit.Pro.CANopen` |
 > | L4 J1939-Applikation | `CanKit.Pro.J1939` |
 > | L4 J1939-73 DM1/DM2 | `CanKit.Pro.J1939.Diagnostics` |
+> | J1939 DBC / Roslyn | `CanKit.Pro.J1939.Generator` |
 >
 > Der Frame-Ownership-/Lifetime-Vertrag (§8.1, ADR-9) ist die eine Ausnahme: er wurde im Fork
 > *innerhalb von CanKit* umgesetzt und ist damit dort geblieben — im Vorgänger-Repository, nicht
