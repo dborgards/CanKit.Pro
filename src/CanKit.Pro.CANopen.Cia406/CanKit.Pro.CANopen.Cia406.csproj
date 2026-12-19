@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>CiA 406 encoders for CANopen and J1939. Device simulation, parameter access and process data.</Description>
+    <PackageTags>$(PackageTags);CANopen;CiA 406;DS406;encoder;J1939</PackageTags>
+    <PackageValidationBaselineVersion Condition="'$(PackageValidationBaselineVersion)' == '1.6.0'"></PackageValidationBaselineVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../CanKit.Pro.CANopen/Utils/IsExternalInit.cs" Link="Utils/IsExternalInit.cs" />
+    <ProjectReference Include="../CanKit.Pro.CANopen/CanKit.Pro.CANopen.csproj" />
+    <ProjectReference Include="../CanKit.Pro.CANopen.Cia510/CanKit.Pro.CANopen.Cia510.csproj" />
+  </ItemGroup>
+</Project>

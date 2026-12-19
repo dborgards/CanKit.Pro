@@ -14,6 +14,7 @@ No family row establishes complete coverage of a test plan.
 | Performance | CiA 312-1 §7 and 312-2 §7 | CiA 308 v1.0.1 §§5–6 for measurement definitions and load scenarios | Resolve the CiA 313 reference before claiming Performance. Bench calibration and bus load measurements remain open. |
 | Upper/interoperability | CiA 312-1 §8; 312-2 §8 and informative Annex B; 312-4 §8 | Profile process models and end-to-end tests | Application/bench owner: define device-specific upper procedures and independent peers; no blanket interoperability claim |
 | CiA 402 | CiA 402-1, 402-2 and 402-3 v5.0.0 and FR-CO-084 | Drive commands, status, PDO sets, mixed CiA 402/408 devices, EDS and SDO round trips | Project tests only. |
+| CiA 406 | CiA 406-B/-C v1.1.0 and FR-CO-085 | Encoder simulation, signedness, scaling and presets, EDS and PDO tests, passive Safety mapping | Project tests only. Hardware interoperability and Safety certification are outside this suite. |
 | CiA 408 | CiA 408 v2.2.0 and FR-CO-080 | Mixed modules and the pQ valve below plus the existing `Cia408` profile tests | An applicable conformance plan is still needed. CiA 312-4 covers CiA 425. |
 
 The initial upstream 401 and 408 checks have landed in eds-dcf-net. The tests below use the

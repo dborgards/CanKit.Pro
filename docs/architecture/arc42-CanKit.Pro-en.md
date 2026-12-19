@@ -1361,6 +1361,11 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   each RPDO. `TriggerInterruptionCount` counts stops, resets and communication failure
   onsets between commit and delivery. CiA 402 accepts a queued controlword only if every
   intervening event selected no action. Existing applications keep their defaults.
+- **Addendum 2026-12-19** – `CanKit.Pro.CANopen.Cia406` shares one encoder model between
+  CANopen CC and J1939 (FR-CO-085). The node actor orders configuration and preset writes.
+  The J1939 adapter serializes samples and CiA 510 parameter transfers under a dictionary lock.
+  Safety interpretation consumes observations from the existing passive SRDO monitor.
+  The shared PDO descriptions also express the default 406-F layouts. The transport remains CC.
 
 ---
 
