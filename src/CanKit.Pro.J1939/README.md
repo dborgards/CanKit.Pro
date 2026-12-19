@@ -189,7 +189,9 @@ var allObserved = network.GetSnapshot();
 
 `DiscoverAsync` sends one global Request (PGN 59904, DA `FF`, bytes
 `00 EE 00`). It collects claims from the start of the driver call through
-the chosen window after TX confirmation. This includes immediate replies
+the chosen window after driver acceptance. Waiting for the TX echo never
+extends the window. For a service without transmit timestamps, the window
+starts when the observer issues the request. This includes immediate replies
 and unsolicited claims, which carry no request identifier. Each scan
 returns the last observation per NAME in that interval, or an empty list
 if nobody replied. Run one scan at a time per observer. Cancellation or

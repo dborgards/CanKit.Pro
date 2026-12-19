@@ -92,6 +92,38 @@ public class J1939NetworkTests : IClassFixture<VirtualAdapterFixture>
     }
 
     [Fact]
+    public void Opening_requires_a_service_or_a_node_with_access_to_its_bus()
+    {
+        Assert.Throws<ArgumentNullException>(() => J1939Network.Listen(null!));
+        Assert.Throws<ArgumentNullException>(() => J1939Network.Observe(null!));
+        using var external = new CANopen.Cia510.Cia510TestNode();
+        Assert.Throws<NotSupportedException>(() => J1939Network.Observe(external));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_failed_or_closed_subscription_ends_observation(bool fault)
+    {
+        var error = new InvalidOperationException();
+        var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var report = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var service = new StarvedReaderBusService
+        {
+            ReaderFault = fault ? error : null,
+            EndSubscriptionOnWake = !fault,
+            OnSubscriptionDisposed = () => closed.TrySetResult(true),
+        };
+        using var network = J1939Network.Listen(service);
+        network.BackgroundExceptionOccurred += (_, ex) => report.TrySetResult(ex);
+        service.WakeReader();
+        await closed.Task.WithTimeout(Timeout);
+        if (fault) (await report.Task.AsTaskWithTimeout(Timeout)).Should().BeSameAs(error);
+        Assert.Throws<ObjectDisposedException>(() => network.GetSnapshot());
+        service.IsDisposed.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task A_throwing_handler_cannot_hide_a_claim_from_other_handlers()
     {
         using var bus = ControllableBus.Plain(Session());
@@ -201,7 +233,7 @@ public class J1939NetworkTests : IClassFixture<VirtualAdapterFixture>
         bus.RaiseObserved(Claim(A, 0x83), false);
         await clock.SettleAsync();
         var result = await scan.AsTaskWithTimeout(Timeout);
-        result.Select(d => (d.Name, d.Address)).Should().Equal((B, (byte?)null), (A, (byte?)0x81));
+        result.Select(d => (d.Name, d.Address)).Should().Equal((B, null), (A, (byte?)0x81));
 
         node.AfterSendGate = null;
         bus.OnTransmitting = null;
@@ -212,6 +244,51 @@ public class J1939NetworkTests : IClassFixture<VirtualAdapterFixture>
         (await empty.AsTaskWithTimeout(Timeout)).Should().BeEmpty();
         network.GetSnapshot().Single(d => d.Name == A).Address.Should().Be(0x83);
         bus.TransmitCount.Should().Be(3, "one local claim and two requests");
+    }
+
+    [Fact]
+    public async Task A_service_without_host_timestamps_uses_the_local_clock()
+    {
+        using var clock = new VirtualClock();
+        using var bus = ControllableBus.Plain(Session());
+        using var service = new CanBusService(bus, () => 0);
+        var actor = clock.NewActor();
+        using var node = new J1939NodeImpl(service, new J1939NodeOptions(Local), false, actor);
+        await ClaimAsync(node, 0x30, clock, actor);
+        using var network = J1939Network.Observe(node);
+        var scan = network.DiscoverAsync(Window);
+        await clock.WaitUntilTimerArmedAsync(actor, Window, Timeout);
+        bus.RaiseObserved(Claim(A, 0x80), false);
+        network.GetSnapshot().Single().Name.Should().Be(A);
+        await clock.AdvanceAsync(Window);
+        (await scan.AsTaskWithTimeout(Timeout)).Single().Name.Should().Be(A);
+    }
+
+    [Fact]
+    public async Task A_delayed_TX_echo_cannot_extend_the_window_or_replace_a_timely_claim()
+    {
+        using var clock = new VirtualClock();
+        using var bus = ControllableBus.EchoCapable(Session());
+        using var service = new ClockedCanBusService(bus, clock.NewActor());
+        var actor = clock.NewActor();
+        using var node = new J1939NodeImpl(service, new J1939NodeOptions(Local), false, actor);
+        await ClaimAsync(node, 0x30, clock, actor);
+        using var network = J1939Network.Observe(node);
+        bus.EchoMode = EchoDelivery.Deferred;
+        var scan = network.DiscoverAsync(Window);
+        await bus.DeferredEchoes.WaitForEnqueuedAsync(1, Timeout);
+        await clock.AdvanceAsync(Window - TimeSpan.FromTicks(1));
+        bus.RaiseObserved(Claim(A, 0x80), false);
+        await clock.AdvanceAsync(TimeSpan.FromTicks(2));
+        bus.RaiseObserved(Claim(A, 0x81), false);
+        bus.RaiseObserved(Claim(B, 0x82), false);
+        // Force all three claims through the reader before the send can return its stamps.
+        network.GetSnapshot().Single(d => d.Name == A).Address.Should().Be(0x81);
+        scan.IsCompleted.Should().BeFalse();
+        bus.DeferredEchoes.ReleaseNext().Should().BeTrue();
+        var result = await scan.AsTaskWithTimeout(Timeout); // no further advance
+        result.Select(d => (d.Name, d.Address)).Should().Equal((A, (byte?)0x80));
+        (await actor.NextTimerDelayAsync()).Should().BeNull();
     }
 
     [Fact]

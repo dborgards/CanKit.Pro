@@ -120,7 +120,9 @@ public sealed class J1939Network : IDisposable
 
     /// <summary>
     /// Sends a global Request for Address Claimed and returns one entry per NAME heard during
-    /// the request and for <paramref name="window"/> after TX confirmation, ordered by NAME.
+    /// the driver call and for <paramref name="window"/> after driver acceptance, ordered by NAME.
+    /// Waiting for a TX echo does not extend this interval. If the service supplies no
+    /// transmit timestamps, the interval starts when the observer issues the request.
     /// Unsolicited claims in this interval also count. Earlier observations stay in
     /// <see cref="GetSnapshot"/> only.
     /// </summary>
@@ -137,42 +139,35 @@ public sealed class J1939Network : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
 
         var scan = new Scan();
-        CancellationTokenSource linked;
-        lock (_gate)
-        {
-            ThrowIfDisposed();
-            if (_scan is not null) throw new InvalidOperationException("A scan is already running.");
-            DrainClaims();
-            linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
-            _scan = scan; // A response can arrive inside the driver's transmit call.
-        }
-
+        using var linked = BeginScan(scan, cancellationToken);
         try
         {
-            using var registration = linked.Token.Register(() => scan.End.TrySetCanceled(cancellationToken));
-            var request = _node.RequestPgnWithHandoffAsync(J1939Pgn.AddressClaimed, J1939Pgn.GlobalAddress, linked.Token);
-            if (await Task.WhenAny(request, scan.End.Task).ConfigureAwait(false) != request)
+            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = linked.Token.Register(() => cancelled.TrySetCanceled(cancellationToken));
+            var time = _actor.TimeSource;
+            long issued = time.GetTimestamp();
+            var request = _node.RequestPgnWithTimestampsAsync(J1939Pgn.AddressClaimed, J1939Pgn.GlobalAddress, linked.Token);
+            if (await Task.WhenAny(request, cancelled.Task).ConfigureAwait(false) != request)
             {
                 // A custom service may ignore cancellation while awaiting TX confirmation.
                 _ = request.ContinueWith(t => _ = t.Exception, CancellationToken.None,
                     TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
                 linked.Token.ThrowIfCancellationRequested();
             }
-            long start = await request.ConfigureAwait(false);
-            var time = _actor.TimeSource;
+            var stamps = await request.ConfigureAwait(false);
+            long start = stamps.Handoff != 0 ? stamps.Handoff : issued;
+            long end = TickMath.DueAt(stamps.Transmit != 0 ? stamps.Transmit : start, window, time.Frequency);
             lock (_gate)
             {
                 ThrowIfDisposed();
-                scan.EndsAt = TickMath.DueAt(time.GetTimestamp(), window, time.Frequency);
+                scan.SetWindow(start, end);
             }
-            using var timer = _actor.ScheduleAt(scan.EndsAt, () => scan.End.TrySetResult(true));
-            await scan.End.Task.ConfigureAwait(false);
+            await ClockTimeout.WaitUntilAsync(_actor, end, linked.Token).ConfigureAwait(false);
             lock (_gate)
             {
                 ThrowIfDisposed();
                 DrainClaims();
-                return scan.Heard.Values.Where(h => h.Arrival >= start)
-                    .Select(h => h.Device).OrderBy(d => d.Name).ToArray();
+                return scan.Heard.Values.OrderBy(d => d.Name).ToArray();
             }
         }
         catch (OperationCanceledException) when (_disposed)
@@ -182,15 +177,45 @@ public sealed class J1939Network : IDisposable
         finally
         {
             lock (_gate) _scan = null;
-            linked.Dispose();
+        }
+    }
+
+    private CancellationTokenSource BeginScan(Scan scan, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            if (_scan is not null) throw new InvalidOperationException("A scan is already running.");
+            DrainClaims();
+            var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
+            _scan = scan; // A response can arrive inside the driver's transmit call.
+            return linked;
         }
     }
 
     private sealed class Scan
     {
-        internal readonly TaskCompletionSource<bool> End = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal readonly Dictionary<J1939Name, (J1939Device Device, long Arrival)> Heard = new();
-        internal long EndsAt = long.MaxValue;
+        internal readonly Dictionary<J1939Name, J1939Device> Heard = new();
+        private List<(J1939Device Device, long Arrival)>? _pending = new();
+        private long _start;
+        private long _end;
+
+        internal void Record(J1939Device device, long arrival)
+        {
+            if (_pending is not null) _pending.Add((device, arrival));
+            else if (arrival >= _start && arrival < _end) Heard[device.Name] = device;
+        }
+
+        // RawCan returns both timestamps with the confirmation. Until then a late claim
+        // for the same NAME must not overwrite an earlier, punctual one.
+        internal void SetWindow(long start, long end)
+        {
+            _start = start;
+            _end = end;
+            var pending = _pending!;
+            _pending = null;
+            foreach (var claim in pending) Record(claim.Device, claim.Arrival);
+        }
     }
 
     private static bool IsClaim(CanFrameEvent input)
@@ -216,10 +241,13 @@ public sealed class J1939Network : IDisposable
                 }
             }
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        catch (Exception ex) { _events.Raise(this, BackgroundExceptionOccurred, ex); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+        catch (Exception ex) when (!IsFatal(ex)) { _events.Raise(this, BackgroundExceptionOccurred, ex); }
         finally { Dispose(); }
     }
+
+    private static bool IsFatal(Exception error)
+        => error is OutOfMemoryException or StackOverflowException or AccessViolationException;
 
     // All reads, including a final drain at the deadline, share the same lock. Drain up
     // to one full buffer so new arrivals cannot hold up a snapshot or disposal forever.
@@ -236,7 +264,7 @@ public sealed class J1939Network : IDisposable
             if (_scan is { } scan)
             {
                 long arrival = input.HostArrivalTimestamp != 0 ? input.HostArrivalTimestamp : _actor!.TimeSource.GetTimestamp();
-                if (arrival < scan.EndsAt) scan.Heard[name] = (device, arrival);
+                scan.Record(device, arrival);
             }
 
             if (previous is null || previous.Address != device.Address)
@@ -259,7 +287,7 @@ public sealed class J1939Network : IDisposable
             foreach (EventHandler<J1939DeviceChangedEventArgs> handler in handlers.GetInvocationList())
             {
                 try { handler(this, args); }
-                catch (Exception ex) { _events.Raise(this, BackgroundExceptionOccurred, ex); }
+                catch (Exception ex) when (!IsFatal(ex)) { _events.Raise(this, BackgroundExceptionOccurred, ex); }
             }
         });
     }
@@ -279,11 +307,8 @@ public sealed class J1939Network : IDisposable
             _disposed = true;
         }
         _nodeDisposal.Dispose();
-        try { _stop.Cancel(); }
-        finally
-        {
-            _stop.Dispose();
-            _claims.Dispose();
-        }
+        using (_claims)
+        using (_stop)
+            _stop.Cancel();
     }
 }
