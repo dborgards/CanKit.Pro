@@ -27,6 +27,7 @@
     <ProjectReference Include="../../src/CanKit.Pro.CANopen/CanKit.Pro.CANopen.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.CANopen.Cia401/CanKit.Pro.CANopen.Cia401.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.CANopen.Cia402/CanKit.Pro.CANopen.Cia402.csproj" />
+    <ProjectReference Include="../../src/CanKit.Pro.CANopen.Cia404/CanKit.Pro.CANopen.Cia404.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.CANopen.Cia406/CanKit.Pro.CANopen.Cia406.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.CANopen.Cia408/CanKit.Pro.CANopen.Cia408.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.IsoTp/CanKit.Pro.IsoTp.csproj" />

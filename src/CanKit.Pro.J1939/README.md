@@ -56,6 +56,8 @@ For DM1 and DM2 fault codes and lamp states, pass received messages to the optio
   and the text has not been checked. Until it is, only a global request is
   answered during the arbitration window.
 - **Request-PGN** (PGN 0xEA00) send and receive (**FR-J1939-005**).
+- **[Network discovery](#network-discovery)** tracks participants by NAME across address
+  changes and supports both passive observation and a global scan.
 - **Auto-routing** to J1939-TP for payloads > 8 bytes; direct 29-bit frames
   for payloads ≤ 8 bytes (**FR-J1939-006**).
 - **TP sessions end silently when the address is lost.** Once a stronger
@@ -155,6 +157,63 @@ code can still be logged or forwarded. `J1939Spn.Classify` exposes the range
 check on its own, and `J1939SpnDefinition` carries an `IsSigned` flag so the
 catalog decodes signed parameters too.
 
+## Network discovery
+
+For a silent listener, use `J1939Network.Listen(service)` with an existing
+`ICanBusService`. It opens no node, sends no requests and never answers one.
+It can see other participants on the same host, including their TX echoes.
+
+To scan as well, attach the observer to a node opened by `J1939Node.Open`.
+The observer excludes that node's NAME. The node still arbitrates claims
+and answers requests as usual. Its `AddressClaimChanged` event describes
+its own address and `MessageReceived` still delivers requests.
+
+```csharp
+using var network = J1939Network.Observe(node);
+network.DeviceChanged += (_, change) =>
+{
+    var device = change.Device;
+    string address = device.Address?.ToString("X2") ?? "Cannot Claim";
+    string previous = change.Previous is null ? "new" :
+        change.Previous.Address?.ToString("X2") ?? "Cannot Claim";
+    Console.WriteLine($"{device.Name}  {previous} -> {address}");
+    foreach (var other in change.ConflictingNames)
+        Console.WriteLine($"  {other} also claimed {address}");
+};
+
+// The node must have completed ClaimAddressAsync before an active scan.
+var devices = await network.DiscoverAsync(TimeSpan.FromSeconds(1), cancellationToken);
+foreach (var device in devices)
+    Console.WriteLine($"{device.Name}  {device.Address?.ToString("X2") ?? "Cannot Claim"}  {device.LastSeen:O}");
+
+// Keep the observer alive for as long as you want to follow changes.
+var allObserved = network.GetSnapshot();
+```
+
+`DiscoverAsync` sends one global Request (PGN 59904, DA `FF`, bytes
+`00 EE 00`). It collects claims from the start of the driver call through
+the chosen window after driver acceptance. Waiting for the TX echo never
+extends the window. For a service without transmit timestamps, the window
+starts when the observer issues the request. This includes immediate replies
+and unsolicited claims, which carry no request identifier. Each scan
+returns the last observation per NAME in that interval, or an empty list
+if nobody replied. Run one scan at a time per observer. Cancellation or
+a failed send ends the scan and leaves passive observation running.
+Disposing the observer releases its subscription and stops any active
+scan. The caller retains ownership of the node or bus service.
+
+`GetSnapshot()` includes every NAME heard since observation began. Each
+valid global Address Claimed (PGN 60928) updates the entry and its UTC
+`LastSeen` time when the observer reads it. Cannot Claim (SA `FE`) sets
+`Address` to `null`. Other PGNs leave the timestamp unchanged. Entries
+never expire, so a last claim alone cannot establish current reachability.
+
+`DeviceChanged` reports first sightings and address changes in order on
+the thread pool. Repeated claims at the same address only refresh the
+snapshot. During a conflict both NAMEs retain their last advertised
+address. `ConflictingNames` lists the other participants last seen there.
+A move or Cannot Claim removes the old association immediately.
+
 ## Status
 
 **1.3.0 is the first stable release**: from 1.3.0 on the public API follows SemVer, so a breaking
@@ -164,7 +223,7 @@ against the specifications; they are unlisted and deprecated on nuget.org and sh
 
 ## What is validated, and what is not
 
-**Validated:** PGN send and receive, SPN extraction and its indicator values, address claiming and its fallback, Request-PGN and periodic sends, by the test suite in `tests/CanKit.Pro.Tests`, between nodes of this implementation over `CanKit.Adapter.Virtual`, directly or through a controllable bus double.
+**Validated:** PGN send and receive, SPN extraction and its indicator values, address claiming and its fallback, network discovery, Request-PGN and periodic sends, by the test suite in `tests/CanKit.Pro.Tests`, between nodes of this implementation over `CanKit.Adapter.Virtual`, directly or through a controllable bus double.
 
 The separate [SocketCAN interoperability tests](https://github.com/dborgards/CanKit.Pro/tree/main/tools/CanKit.Pro.J1939Interop) run against the Linux kernel J1939 stack on `vcan`. They check address ownership with either NAME winning, fallback and Cannot Claim, and discovery in both directions.
 

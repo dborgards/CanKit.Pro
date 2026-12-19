@@ -21,6 +21,10 @@ public sealed class CanOpenApplicationRequirements
     /// exceed the node's PDO count.</summary>
     public int PdoCount { get; init; }
 
+    /// <summary>Leave this application's default RPDOs disabled until explicitly enabled.
+    /// The mapping remains installed. Does not override a device description.</summary>
+    public bool DisableDefaultRpdos { get; init; }
+
     /// <summary>Transmission type of this application's default TPDOs. Defaults to profile
     /// event-driven (255); synchronous profiles may use 0 to 240.</summary>
     public byte DefaultTpdoTransmissionType { get; init; } = 255;

@@ -46,6 +46,10 @@ internal sealed class StarvedReaderBusService : ICanBusService
     /// <summary>When set, the subscription ends on the wake: the reader's wait returns false, as when its service is disposed.</summary>
     public bool EndSubscriptionOnWake { get; set; }
 
+    /// <summary>Lets a successful first wait arrive after cancellation, modelling a wake that won
+    /// the race with disposal but whose continuation has not yet been scheduled.</summary>
+    public bool AllowWakeAfterCancellation { get; set; }
+
     /// <summary>When set, a <c>TryRead</c> that took a frame holds it until the gate opens: a caller-side pump caught between taking a frame and posting it.</summary>
     public ManualResetEventSlim? TryReadGate { get; set; }
 
@@ -166,7 +170,8 @@ internal sealed class StarvedReaderBusService : ICanBusService
         {
             if (Interlocked.Exchange(ref _owner._wakesServed, 1) == 0)
             {
-                var woken = await _owner._wake.Task.WaitAsync(cancellationToken);
+                var woken = await _owner._wake.Task.WaitAsync(
+                    _owner.AllowWakeAfterCancellation ? CancellationToken.None : cancellationToken);
                 if (_owner.ReaderFault is { } fault) throw fault;
                 if (_owner.EndSubscriptionOnWake) return false;
                 return woken;

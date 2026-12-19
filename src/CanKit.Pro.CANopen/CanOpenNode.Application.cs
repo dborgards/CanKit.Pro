@@ -1064,7 +1064,7 @@ internal sealed partial class CanOpenNode : ICanOpenPeerClock
             => _node.SetApplicationDefaultPdo(Slot, isTpdo: true, pdoNumber, mapping, enabled);
 
         public void SetDefaultRpdo(int pdoNumber, PdoMapping mapping)
-            => _node.SetApplicationDefaultPdo(Slot, isTpdo: false, pdoNumber, mapping, enabled: true);
+            => _node.SetApplicationDefaultPdo(Slot, isTpdo: false, pdoNumber, mapping, enabled: !Slot.Requirements.DisableDefaultRpdos);
 
         public void RequestTransmission(IReadOnlyList<CanOpenObjectAddress> entries, int? answeringRpdo = null)
         {

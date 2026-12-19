@@ -45,6 +45,7 @@ currently available.
 | [`CanKit.Pro.CANopen`](src/CanKit.Pro.CANopen) | CiA 301: an object dictionary that carries the communication profile and drives the node, SDO client/server incl. block transfer, a PDO engine with every Table 72 transmission type and SDO-configurable mapping, NMT, heartbeat, node and life guarding, EMCY; the dictionary can be loaded from an EDS/DCF device description; CANopen Safety (CiA 304; the configuration entity after CiA 319) opt-in; an LSS master, slave and commissioning tool (CiA 305). |
 | [`CanKit.Pro.CANopen.Cia401`](src/CanKit.Pro.CANopen.Cia401) | CiA 401-1 digital and analog I/O catalogue, local device and typed remote access. |
 | [`CanKit.Pro.CANopen.Cia402`](src/CanKit.Pro.CANopen.Cia402) | CiA 402 (DS402) drive simulation, power drive state machine, PDO mappings and typed remote access. |
+| [`CanKit.Pro.CANopen.Cia404`](src/CanKit.Pro.CANopen.Cia404) | CiA 404 (DS404) measurement and closed-loop control simulation, alarms, EUROMAP and typed remote access. |
 | [`CanKit.Pro.CANopen.Cia406`](src/CanKit.Pro.CANopen.Cia406) | CiA 406 (DS406) rotary and linear encoders, CANopen device and peer, passive SRDO decoding and J1939. |
 | [`CanKit.Pro.CANopen.Cia408`](src/CanKit.Pro.CANopen.Cia408) | CiA 408 fluid power device catalogue, local valve or drive simulation and typed remote access. |
 | [`CanKit.Pro.CANopen.Cia410`](src/CanKit.Pro.CANopen.Cia410) | Inclinometer classes C1–C4, CANopen device/tool access, Safety, J1939 process groups, configuration and diagnostics. |
