@@ -88,20 +88,7 @@ internal sealed partial class J1939NodeImpl
                 pending.Deadline = _deadlines.Arm(window, () => CheckRequestOnLoop(pending, expired: true));
                 pending.Registration = pending.StopSend.Token.Register(() => PostRequestCheck(pending));
                 if (!cancellationToken.IsCancellationRequested)
-                {
-                    pending.Send = SendPgnRequest(pgn, destinationAddress, pending.StopSend.Token, pending);
-                    if (pending.Send.IsCompleted)
-                        _ = pending.Send.Exception; // The service outcome below can precede this send's cleanup.
-                    else
-                    {
-                        _ = pending.Send.ContinueWith(completed =>
-                        {
-                            // Observe even a late fault after cancellation or disposal.
-                            _ = completed.Exception;
-                            PostRequestCheck(pending);
-                        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                    }
-                }
+                    StartRequestSend(pending);
             }
             catch (ObjectDisposedException ex)
             {
@@ -112,6 +99,25 @@ internal sealed partial class J1939NodeImpl
             return pending;
         }, cancellationToken).ConfigureAwait(false);
         return await request.Completion.Task.ConfigureAwait(false);
+    }
+
+    private void StartRequestSend(PendingRequest request)
+    {
+        var send = SendPgnRequest(request.Pgn, request.Destination, request.StopSend.Token, request);
+        request.Send = send;
+        // CheckRequestOnLoop can use the service result directly. Observe the
+        // outer send's failure even if its cleanup finishes after the request.
+        if (send.IsCompleted)
+        {
+            _ = send.Exception;
+            return;
+        }
+
+        _ = send.ContinueWith(completed =>
+        {
+            _ = completed.Exception;
+            PostRequestCheck(request);
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     private void PostRequestCheck(PendingRequest request)
