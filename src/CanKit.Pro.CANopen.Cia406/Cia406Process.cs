@@ -68,7 +68,8 @@ internal sealed partial class Cia406Process
             }
             else
             {
-                if (_od.TryGet(absolute, sub, out _)) throw new ArgumentException("Use FromDescription for declared encoder objects.");
+                // CANopen reserves the entire profile range before attaching. The J1939
+                // adapter owns a fresh dictionary with only the communication entries.
                 _od.AddRaw(absolute, sub, definition.DataType, CanOpenValueCodec.Encode(definition.DataType, initial),
                     definition.Access, definition.PdoMappable);
             }
@@ -222,8 +223,9 @@ internal sealed partial class Cia406Process
             0x6003 or 0x6009 or 0x6010 => PresetAllowed(local, sub, value),
             0x6031 or 0x6041 or 0x6051 => sub switch
             {
-                1 => _config.Multi ? value == 5 : value == 1 || (value == 2 && _od.ContainsIndex(Shift(0x600C)))
-                    || (_config.HighResolution && value is 3 or 4),
+                // Only C3 single sensors and multi-sensor devices declare motion records.
+                // C3 requires both 6004h and 600Ch, including when adopting a description.
+                1 => _config.Multi ? value == 5 : value is 1 or 2 || (_config.HighResolution && value is 3 or 4),
                 2 or 4 => value != 0,
                 _ => true,
             },

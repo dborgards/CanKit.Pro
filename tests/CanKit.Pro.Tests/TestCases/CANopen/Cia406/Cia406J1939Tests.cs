@@ -205,6 +205,7 @@ public sealed class Cia406J1939Tests
         Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(new(Cia406Pgn.Position, 1L << 31)));
         Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(new(Cia406Pgn.Position, 1L << 31), true));
         Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(new(Cia406Pgn.Speed)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(new(Cia406Pgn.Acceleration)));
         Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(new((Cia406Pgn)0xFC64)));
     }
 
@@ -309,5 +310,27 @@ public sealed class Cia406J1939Tests
         Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(value with { Position = null }));
         Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(value with { Group = 0 }));
         Assert.Throws<ArgumentException>(() => Cia406J1939.Decode(new J1939Message(0xFC5E, new byte[8])));
+    }
+
+    [Fact]
+    public async Task Periodic_sender_takes_a_fresh_snapshot_after_an_asynchronous_send()
+    {
+        using var node = new Cia510TestNode();
+        using var device = new Cia406J1939Device(new Cia406Configuration());
+        var firstSend = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        node.SendHandler = (_, _) =>
+        {
+            if (node.Sent.Count == 1) return firstSend.Task;
+            device.Dispose();
+            return Task.CompletedTask;
+        };
+
+        device.SetMeasurement(17);
+        var running = device.StartAsync(node, TimeSpan.FromMilliseconds(10), guard.Token);
+        device.SetMeasurement(31);
+        firstSend.SetResult(true);
+        await running;
+        Assert.Equal(new long?[] { 17, 31 }, node.Sent.Select(message => Cia406J1939.Decode(message).Position));
     }
 }

@@ -23,7 +23,7 @@ public sealed class Cia406J1939Device : IDisposable, ICia510DataDictionary, ICia
     private Cia510Server? _server;
     private IJ1939Node? _node;
     private bool _fault;
-    private bool _disposed;
+    private volatile bool _disposed;
     private bool _running;
 
     /// <summary>Builds 1000h, 1001h, 1018h and the encoder application dictionary.</summary>
@@ -162,18 +162,15 @@ public sealed class Cia406J1939Device : IDisposable, ICia510DataDictionary, ICia
         {
             while (true)
             {
-                token.ThrowIfCancellationRequested();
+                // Snapshot reads only the device-owned dictionary. No transport call runs under the lock.
                 IReadOnlyList<J1939Message> messages;
-                lock (_gate)
-                {
-                    // Dispose marks the device stopped before cancelling outstanding sends.
-                    // Take the snapshot under the same lock, but never hold it across I/O.
-                    if (_disposed) return;
-                    messages = Snapshot();
-                }
+                lock (_gate) messages = Snapshot();
                 foreach (var message in messages)
                 {
-                    token.ThrowIfCancellationRequested();
+                    // Check each frame, including when a send callback disposes the device
+                    // partway through a group. Caller cancellation takes precedence.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (_disposed) return;
                     await node.SendAsync(message, token).ConfigureAwait(false);
                 }
                 await Task.Delay(period, token).ConfigureAwait(false);

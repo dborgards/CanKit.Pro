@@ -235,4 +235,21 @@ public sealed class Cia406DescriptionTests
         Assert.Equal(-20, host.ObjectDictionary.ReadSigned(0x6030, 2));
         Assert.Equal(SdoAbortCode.ValueRangeExceeded, encoder.ValidateWrite(0x6031, 1, new byte[] { 1 }, false).Abort);
     }
+
+    [Fact]
+    public void Single_sensor_motion_cannot_be_adopted_without_the_raw_position()
+    {
+        var config = new Cia406Configuration { Class = Cia406Class.C3 };
+        var original = Generated(config).ObjectDictionary;
+        var incomplete = new Host();
+        foreach (var address in original.GetAddresses())
+        {
+            if (address.Index == 0x600C) continue;
+            Assert.True(original.TryGet(address.Index, address.Subindex, out var entry));
+            incomplete.ObjectDictionary.AddRaw(address.Index, address.Subindex, entry.DataType,
+                original.ReadRaw(address.Index, address.Subindex), entry.Access, entry.PdoMappable);
+        }
+        var error = Assert.Throws<ArgumentException>(() => Cia406Device.FromDescription(config).Attach(incomplete));
+        Assert.Contains("600Ch", error.Message);
+    }
 }
