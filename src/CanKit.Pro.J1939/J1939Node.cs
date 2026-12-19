@@ -1,5 +1,6 @@
 using System;
 using CanKit.Abstractions.API.Can;
+using CanKit.Pro.J1939Tp;
 using CanKit.Pro.RawCan;
 
 namespace CanKit.Pro.J1939;
@@ -58,5 +59,27 @@ public static class J1939Node
         if (service is null) throw new ArgumentNullException(nameof(service));
         if (options is null) throw new ArgumentNullException(nameof(options));
         return new J1939NodeImpl(service, options, ownsService: !leaveOpen);
+    }
+
+    /// <summary>
+    /// Starts a fixed-rate send with a copy of <paramref name="message"/>'s payload.
+    /// Use <see cref="J1939PeriodicSend.UpdatePayload"/> to change subsequent emissions.
+    /// As with <see cref="IJ1939Node.StartPeriodicSend"/>, the first tick is one period
+    /// from now, busy ticks are skipped and each send uses the current claimed address.
+    /// Send failures are reported through <see cref="IJ1939Node.BackgroundExceptionOccurred"/>.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The node was not opened by <see cref="J1939Node"/>.</exception>
+    /// <exception cref="J1939NoAddressException">The node has no claimed address.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Invalid priority, nonpositive period
+    /// or payload longer than 1785 bytes.</exception>
+    public static J1939PeriodicSend StartUpdatablePeriodicSend(this IJ1939Node node,
+        J1939Message message, TimeSpan period)
+    {
+        if (node is null) throw new ArgumentNullException(nameof(node));
+        if (node is not J1939NodeImpl local)
+            throw new NotSupportedException("Updatable periodic sends require a node opened by J1939Node.Open.");
+        if (message.Payload.Length > J1939TpFrames.MaxTpPayloadLength)
+            throw new ArgumentOutOfRangeException(nameof(message), "Payload exceeds the J1939-TP limit.");
+        return new J1939PeriodicSend(local.StartPeriodicSchedule(message, period));
     }
 }

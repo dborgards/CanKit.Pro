@@ -1502,6 +1502,9 @@ internal sealed class J1939NodeImpl : IJ1939Node
 
     /// <inheritdoc />
     public IDisposable StartPeriodicSend(J1939Message message, TimeSpan period)
+        => StartPeriodicSchedule(message, period);
+
+    internal PeriodicSchedule StartPeriodicSchedule(J1939Message message, TimeSpan period)
     {
         ThrowIfDisposed();
         if (period <= TimeSpan.Zero)
@@ -2279,10 +2282,13 @@ internal sealed class J1939NodeImpl : IJ1939Node
     /// into an owned buffer at construction so in-place caller mutation after Start is not
     /// observable on the wire.
     /// </summary>
-    private sealed class PeriodicSchedule : IDisposable
+    internal sealed class PeriodicSchedule : IDisposable
     {
         private readonly J1939NodeImpl _owner;
-        private readonly J1939Message _message;
+        private readonly uint _pgn;
+        private readonly byte _priority;
+        private readonly byte _destination;
+        private byte[] _payload;
         // In units of the owner's clock, not Stopwatch's. The anchor and the deadline it arms
         // are the same quantity measured twice, and the only way they cannot disagree is to read
         // them off one clock -- which for a test means the one it drives (#92).
@@ -2302,18 +2308,21 @@ internal sealed class J1939NodeImpl : IJ1939Node
             _owner = owner;
             _periodTicks = TickMath.ToTicks(period, owner._time.Frequency);
 
-            // Snapshot the caller's payload into an owned array so the wire traffic is
-            // frozen at Start-time regardless of whether the caller mutates the buffer that
-            // backs message.Payload afterwards. J1939Message.Payload is
-            // a ReadOnlyMemory<byte> and its ctor doesn't copy, so re-reading it every
-            // emission would alias the caller's buffer — J1939Message's own contract is
-            // "payload is copied by the sender". We rebuild the message once here with the
-            // owned array so every emission hands SendAsync the same immutable bytes.
-            var owned = new byte[message.Payload.Length];
-            if (message.Payload.Length > 0) message.Payload.Span.CopyTo(owned);
-            _message = new J1939Message(message.Pgn, owned, message.Priority,
-                sourceAddress: message.SourceAddress,
-                destinationAddress: message.DestinationAddress);
+            _pgn = message.Pgn;
+            _priority = message.Priority;
+            _destination = message.DestinationAddress;
+            _payload = message.Payload.ToArray();
+        }
+
+        internal void UpdatePayload(ReadOnlySpan<byte> payload)
+        {
+            _owner.ThrowIfDisposed();
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(J1939PeriodicSend));
+            if (payload.Length > J1939TpFrames.MaxTpPayloadLength)
+                throw new ArgumentOutOfRangeException(nameof(payload), "Payload exceeds the J1939-TP limit.");
+
+            Volatile.Write(ref _payload, payload.ToArray());
         }
 
         public void Start()
@@ -2332,12 +2341,16 @@ internal sealed class J1939NodeImpl : IJ1939Node
             // dropped rather than queued.
             if (Interlocked.CompareExchange(ref _sendInFlight, 1, 0) == 0)
             {
+                // Pin one immutable array at the tick, before dispatch. Updates publish
+                // a new array without taking a lock or running user code on the actor.
+                var message = new J1939Message(_pgn, Volatile.Read(ref _payload), _priority,
+                    destinationAddress: _destination);
                 Interlocked.Increment(ref _owner._periodicEmissionsStarted);
                 _sendTask = Task.Run(async () =>
                 {
                     try
                     {
-                        await _owner.SendAsync(_message, _cts.Token).ConfigureAwait(false);
+                        await _owner.SendAsync(message, _cts.Token).ConfigureAwait(false);
                     }
                     catch (ObjectDisposedException) { /* node disposed mid-send */ }
                     catch (OperationCanceledException) when (_cts.IsCancellationRequested) { /* schedule disposed mid-send */ }
@@ -2377,7 +2390,10 @@ internal sealed class J1939NodeImpl : IJ1939Node
             // Called from the tick that just fired. That deadline has resolved, and Deadline.Rearm
             // refuses one that has left Pending, so the next tick is always a new deadline: the
             // re-arm attempt this replaced could never succeed (#355, J-8).
-            _tick = _owner._deadlines.Arm(delay, OnTick);
+            var next = _owner._deadlines.Arm(delay, OnTick);
+            Interlocked.Exchange(ref _tick, next);
+            // Dispose can race this turn and cancel the already expired tick.
+            if (Volatile.Read(ref _disposed) != 0) next.Dispose();
         }
 
         // Actor loop, from the node's teardown: the tick goes, the handle stays the caller's. A
@@ -2388,7 +2404,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             lock (_owner._schedulesGate) _owner._schedules.Remove(this);
-            try { _tick?.Dispose(); }
+            try { Volatile.Read(ref _tick)?.Dispose(); }
             finally
             {
                 try { _cts.Cancel(); }

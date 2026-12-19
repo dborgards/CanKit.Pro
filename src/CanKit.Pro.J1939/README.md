@@ -7,7 +7,7 @@ FR-J1939-001..006 (Must) and FR-J1939-007 (Should).
 
 - **PGN send/receive** with 29-bit Priority / PF / PS / SA encoding &
   decoding via `CanKit.Pro.Addressing.J1939Id` (**FR-J1939-001**).
-- **SPN extraction** from PGN payloads with configurable resolution and
+- **SPN encoding and extraction** in PGN payloads with configurable resolution and
   offset (little-endian, 1..64-bit fields, unsigned or two's-complement
   signed) via `J1939Spn` (**FR-J1939-002**). Extraction returns a
   `J1939SpnValue`, not a `double`: SAE J1939-71 §5.1.1 reserves the top of
@@ -71,10 +71,9 @@ FR-J1939-001..006 (Must) and FR-J1939-007 (Should).
   on the L2 `DeadlineScheduler` (t0 + n × period), so the long-run rate
   does not drift by the per-emission send time; ticks whose previous
   emission is still in flight are skipped and ticks that fell behind are
-  coalesced. The schedule snapshots the caller's payload into an owned
-  buffer at Start-time and hands `SendAsync` the same immutable bytes on
-  every tick, so in-place edits to the caller buffer after
-  `StartPeriodicSend` are not observable on the wire. `SendAsync`'s
+  coalesced. `StartPeriodicSend` uses its startup copy for every emission.
+  [`StartUpdatablePeriodicSend`](#changing-engine-speed) also accepts
+  new payloads while the schedule runs. `SendAsync`'s
   pre-flight claim gate runs on every emission, so the schedule stops
   putting frames on the wire as soon as the node leaves `Claimed` and
   resumes automatically after a fresh claim — the emitted 29-bit ID is
@@ -153,6 +152,58 @@ returned value is always the bit pattern as read off the wire, so the exact
 code can still be logged or forwarded. `J1939Spn.Classify` exposes the range
 check on its own, and `J1939SpnDefinition` carries an `IsSigned` flag so the
 catalog decodes signed parameters too.
+
+## Changing engine speed
+
+After claiming an address, send EEC1 (PGN 61444) every 20 ms. The catalog
+entry for SPN 190 supplies the location and scale. At 1500 rpm the raw
+value is 12000, so bytes 3 and 4 (zero-based) are `E0 2E`.
+
+```csharp
+var engineSpeed = J1939SpnCatalog.Default.Single(spn => spn.Spn == 190);
+var payload = Enumerable.Repeat((byte)0xFF, 8).ToArray();
+engineSpeed.Write(payload, 1500);
+using var schedule = node.StartUpdatablePeriodicSend(
+    new J1939Message(engineSpeed.Pgn, payload, priority: 3),
+    TimeSpan.FromMilliseconds(20));
+
+// Simulate a change in speed after one second.
+await Task.Delay(1000);
+engineSpeed.Write(payload, 1800);
+schedule.UpdatePayload(payload);
+
+// Simulate a sensor fault after a further second.
+await Task.Delay(1000);
+engineSpeed.WriteIndicator(payload, J1939SpnValueKind.Error);
+schedule.UpdatePayload(payload);
+await Task.Delay(1000);
+```
+
+The first send is due after one period. If several updates arrive between
+emissions, the next send takes the latest complete copy.
+The [J1939 quickstart](https://github.com/dborgards/CanKit.Pro/tree/main/samples/CanKit.Pro.Sample.J1939Quickstart)
+with `--pro` waits for the receiver to observe each speed.
+
+Build the payload on the application thread and keep it stable during
+`UpdatePayload`. The call copies 0 through 1785 bytes before returning.
+An update can change the length and hence the transport, while any TP
+transfer already underway keeps all its original bytes. If building the
+payload fails or the update is too large, the schedule keeps its last
+copy. No application callback runs on the protocol actor. Disposing the
+handle stops the timer and requests cancellation of a pending send.
+Disposing the node also stops future ticks. Updates after either disposal
+throw `ObjectDisposedException`. The extension requires a node opened by
+`J1939Node.Open`.
+
+`J1939SpnDefinition.Write` rounds `(value - Offset) / Resolution` to the
+nearest integer, with ties away from zero. The input and scale parameters
+must be finite and the resolution must be nonzero. The rounded integer
+must fit the signed or unsigned field and decode to a finite measurement.
+`WriteIndicator` selects the highest code of the requested band according
+to `J1939Spn.Classify`, including for narrow fields. Use `WriteRaw` for an
+exact bit pattern, including 64-bit values beyond the precision of a
+`double`. Invalid fields, out-of-range values and unavailable indicator
+kinds throw `ArgumentOutOfRangeException` before any bytes change.
 
 ## Network discovery
 

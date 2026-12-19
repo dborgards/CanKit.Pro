@@ -42,14 +42,7 @@ public static class J1939Spn
     /// requested field extends past <paramref name="payload"/>.</exception>
     public static ulong ExtractRaw(ReadOnlySpan<byte> payload, int byteOffset, int startBit, int bitLength)
     {
-        if (byteOffset < 0) throw new ArgumentOutOfRangeException(nameof(byteOffset));
-        if ((uint)startBit > 7) throw new ArgumentOutOfRangeException(nameof(startBit));
-        if (bitLength is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(bitLength));
-        int totalBits = startBit + bitLength;
-        int bytesNeeded = byteOffset + ((totalBits + 7) >> 3);
-        if (bytesNeeded > payload.Length)
-            throw new ArgumentOutOfRangeException(nameof(bitLength),
-                $"SPN field extends past the payload (offset={byteOffset}, startBit={startBit}, bitLength={bitLength}, payload={payload.Length}).");
+        ValidateField(payload.Length, byteOffset, startBit, bitLength);
 
         ulong acc = 0;
         int remaining = bitLength;
@@ -219,6 +212,17 @@ public static class J1939Spn
             : (long)raw;
     }
 
+    private static void ValidateField(int payloadLength, int byteOffset, int startBit, int bitLength)
+    {
+        if (byteOffset < 0) throw new ArgumentOutOfRangeException(nameof(byteOffset));
+        if ((uint)startBit > 7) throw new ArgumentOutOfRangeException(nameof(startBit));
+        if (bitLength is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(bitLength));
+        int fieldBytes = (startBit + bitLength + 7) >> 3;
+        if (byteOffset > payloadLength - fieldBytes)
+            throw new ArgumentOutOfRangeException(nameof(bitLength),
+                $"SPN field extends past the payload (offset={byteOffset}, startBit={startBit}, bitLength={bitLength}, payload={payloadLength}).");
+    }
+
     /// <summary>
     /// Encodes an SPN raw value back into a payload buffer, little-endian. Useful for tests and
     /// for round-tripping simulated PGN payloads.
@@ -227,14 +231,7 @@ public static class J1939Spn
     /// <paramref name="payload"/>.</exception>
     public static void WriteRaw(Span<byte> payload, int byteOffset, int startBit, int bitLength, ulong rawValue)
     {
-        if (byteOffset < 0) throw new ArgumentOutOfRangeException(nameof(byteOffset));
-        if ((uint)startBit > 7) throw new ArgumentOutOfRangeException(nameof(startBit));
-        if (bitLength is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(bitLength));
-        int totalBits = startBit + bitLength;
-        int bytesNeeded = byteOffset + ((totalBits + 7) >> 3);
-        if (bytesNeeded > payload.Length)
-            throw new ArgumentOutOfRangeException(nameof(bitLength),
-                $"SPN field extends past the payload (offset={byteOffset}, startBit={startBit}, bitLength={bitLength}, payload={payload.Length}).");
+        ValidateField(payload.Length, byteOffset, startBit, bitLength);
 
         int remaining = bitLength;
         int bitPos = startBit;

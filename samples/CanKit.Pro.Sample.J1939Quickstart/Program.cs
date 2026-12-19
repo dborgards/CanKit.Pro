@@ -66,6 +66,7 @@ Console.WriteLine($"   A owns 0x{nodeA.Address:X2}, B owns 0x{nodeB.Address:X2}"
 // 16 bits at byte offset 3, little-endian, 0.125 rpm per bit.
 Step("3. A sends the engine-speed message (PGN 0xF004); B decodes SPN 190");
 const uint Eec1Pgn = 0xF004;
+var engineSpeed = J1939SpnCatalog.Default.Single(spn => spn.Spn == 190);
 var nextAtB = NextMessage(nodeB, m => m.Pgn == Eec1Pgn, cts.Token);
 await nodeA.SendAsync(new J1939Message(Eec1Pgn, Eec1(rpm: 2500.0), priority: 3), cts.Token);
 var eec1 = await nextAtB;
@@ -106,20 +107,19 @@ if (!pro)
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 
 // ── A. Periodic sending ────────────────────────────────────────────────────────────────────
-// Most J1939 data is broadcast at a fixed rate. StartPeriodicSend keeps a fixed-rate schedule
-// (no drift from the time each send takes) until the returned handle is disposed.
-Step("A. Broadcast engine speed every 100 ms for ~350 ms");
+// UpdatePayload copies the new reading without restarting the 20 ms schedule.
+Step("A. Broadcast engine speed every 20 ms and change it from 1500 to 1800 rpm");
 {
-    var count = 0;
-    void Count(object? _, J1939Message m) { if (m.Pgn == Eec1Pgn) Interlocked.Increment(ref count); }
-    nodeB.MessageReceived += Count;
-    using (nodeA.StartPeriodicSend(new J1939Message(Eec1Pgn, Eec1(2500.0), priority: 3),
-               TimeSpan.FromMilliseconds(100)))
-    {
-        await Task.Delay(350, cts.Token);
-    }
-    nodeB.MessageReceived -= Count;
-    Console.WriteLine($"   B received {count} messages (about 3 to 4 expected)");
+    var first = NextMessage(nodeB, m => m.Pgn == Eec1Pgn, cts.Token);
+    using var schedule = nodeA.StartUpdatablePeriodicSend(
+        new J1939Message(Eec1Pgn, Eec1(1500), priority: 3), TimeSpan.FromMilliseconds(20));
+    Console.WriteLine($"   B received {DescribeEngineSpeed(await first)}");
+
+    // A previous emission may still be on its way. Wait for the changed reading.
+    var changed = NextMessage(nodeB, m => m.Pgn == Eec1Pgn &&
+        engineSpeed.Extract(m.Payload.Span).GetValueOrDefault() == 1800, cts.Token);
+    schedule.UpdatePayload(Eec1(1800));
+    Console.WriteLine($"   B received {DescribeEngineSpeed(await changed)}");
 }
 
 // ── B. Ask for a parameter group ───────────────────────────────────────────────────────────
@@ -201,19 +201,17 @@ static J1939Name MakeName(uint identity, bool arbitraryAddressCapable = false) =
 
 // EEC1 payload: SPN 190 (engine speed) in bytes 3..4, little-endian, 0.125 rpm/bit.
 // Bytes without data are 0xFF by J1939 convention; a null rpm writes 0xFFFF = "not available".
-static byte[] Eec1(double? rpm)
+byte[] Eec1(double? rpm)
 {
     var payload = Enumerable.Repeat((byte)0xFF, 8).ToArray();
-    var raw = rpm is { } value ? (ushort)(value / 0.125) : (ushort)0xFFFF;
-    payload[3] = (byte)(raw & 0xFF);
-    payload[4] = (byte)(raw >> 8);
+    if (rpm is { } value) engineSpeed.Write(payload, value);
+    else engineSpeed.WriteIndicator(payload, J1939SpnValueKind.NotAvailable);
     return payload;
 }
 
-static string DescribeEngineSpeed(J1939Message message)
+string DescribeEngineSpeed(J1939Message message)
 {
-    var speed = J1939Spn.Extract(message.Payload.Span, byteOffset: 3, startBit: 0,
-        bitLength: 16, resolution: 0.125, offset: 0.0);
+    var speed = engineSpeed.Extract(message.Payload.Span);
     return speed.TryGetValue(out var rpm) ? $"{rpm:F1} rpm" : speed.ToString();   // e.g. NotAvailable
 }
 

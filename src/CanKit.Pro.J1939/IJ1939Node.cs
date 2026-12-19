@@ -160,9 +160,8 @@ public interface IJ1939Node : IDisposable, IAsyncDisposable
     /// into an owned buffer when this method returns and every emission transmits that
     /// snapshot. In-place mutation of the caller's original buffer after
     /// <c>StartPeriodicSend</c> is NOT observed on the wire — this matches
-    /// <see cref="J1939Message"/>'s "payload is copied by the sender" contract
-    ///. To change the transmitted data, dispose the returned handle and
-    /// start a fresh schedule with a new <see cref="J1939Message"/>.
+    /// <see cref="J1939Message"/>'s "payload is copied by the sender" contract.
+    /// For changing data, use <see cref="J1939Node.StartUpdatablePeriodicSend"/>.
     /// </para>
     /// </summary>
     /// <exception cref="J1939NoAddressException">The node has not yet claimed an address

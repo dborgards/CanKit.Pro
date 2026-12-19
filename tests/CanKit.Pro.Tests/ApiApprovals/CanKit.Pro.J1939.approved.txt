@@ -77,6 +77,7 @@ namespace CanKit.Pro.J1939
     {
         public static CanKit.Pro.J1939.IJ1939Node Open(CanKit.Abstractions.API.Can.ICanBus bus, CanKit.Pro.J1939.J1939NodeOptions options) { }
         public static CanKit.Pro.J1939.IJ1939Node Open(CanKit.Pro.RawCan.ICanBusService service, CanKit.Pro.J1939.J1939NodeOptions options, bool leaveOpen = true) { }
+        public static CanKit.Pro.J1939.J1939PeriodicSend StartUpdatablePeriodicSend(this CanKit.Pro.J1939.IJ1939Node node, CanKit.Pro.J1939.J1939Message message, System.TimeSpan period) { }
     }
     public class J1939NodeException : CanKit.Core.Exceptions.CanKitException
     {
@@ -96,6 +97,11 @@ namespace CanKit.Pro.J1939
             "eived. Removed in 2.0 (#299).")]
         public int ReceiveBufferCapacity { get; init; }
         public CanKit.Pro.J1939Tp.J1939TpOptions TransportOptions { get; init; }
+    }
+    public sealed class J1939PeriodicSend : System.IDisposable
+    {
+        public void Dispose() { }
+        public void UpdatePayload(System.ReadOnlySpan<byte> payload) { }
     }
     public static class J1939Spn
     {
@@ -130,6 +136,9 @@ namespace CanKit.Pro.J1939
         public int StartBit { get; init; }
         public string Unit { get; init; }
         public CanKit.Pro.J1939.J1939SpnValue Extract(System.ReadOnlySpan<byte> payload) { }
+        public void Write(System.Span<byte> payload, double value) { }
+        public void WriteIndicator(System.Span<byte> payload, CanKit.Pro.J1939.J1939SpnValueKind kind) { }
+        public void WriteRaw(System.Span<byte> payload, ulong raw) { }
     }
     public readonly struct J1939SpnValue : System.IEquatable<CanKit.Pro.J1939.J1939SpnValue>
     {
