@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopen.Application;
 using CanKit.Pro.CANopen.Cia406;
@@ -242,9 +243,8 @@ public sealed class Cia406DescriptionTests
         var config = new Cia406Configuration { Class = Cia406Class.C3 };
         var original = Generated(config).ObjectDictionary;
         var incomplete = new Host();
-        foreach (var address in original.GetAddresses())
+        foreach (var address in original.GetAddresses().Where(item => item.Index != 0x600C))
         {
-            if (address.Index == 0x600C) continue;
             Assert.True(original.TryGet(address.Index, address.Subindex, out var entry));
             incomplete.ObjectDictionary.AddRaw(address.Index, address.Subindex, entry.DataType,
                 original.ReadRaw(address.Index, address.Subindex), entry.Access, entry.PdoMappable);
