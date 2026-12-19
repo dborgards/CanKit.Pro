@@ -39,6 +39,7 @@ packages=(
   CanKit.Pro.CANopen.Cia410
   CanKit.Pro.CANopen.Cia510
   CanKit.Pro.J1939
+  CanKit.Pro.J1939.Diagnostics
 )
 
 # The documentation is generated from the modern target; netstandard2.0 offers the same API.

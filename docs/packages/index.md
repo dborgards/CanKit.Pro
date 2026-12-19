@@ -61,6 +61,7 @@ thread state changes, how a timeout is guaranteed to fire, how an ID is composed
 | [CanKit.Pro.CANopen.Cia410](cia410.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.CANopen.Cia410) | Inclinometers of classes C1–C4: CANopen device and tool access, CANopen Safety, J1939 process groups, configuration and diagnostics. | CiA 410 (B, C, J; legacy DS410) |
 | [CanKit.Pro.CANopen.Cia510](cia510.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.CANopen.Cia510) | CANopen SDO client/server (expedited, segmented, block) and EMCY over J1939 parameter groups. | CiA 510 v1.1.1 |
 | [CanKit.Pro.J1939](j1939.md) | [![NuGet](https://img.shields.io/nuget/v/CanKit.Pro.J1939?style=flat-square&label=&color=10233f)](https://www.nuget.org/packages/CanKit.Pro.J1939) | Node: address claim with arbitrary-address fallback, PGN send/receive with automatic TP routing, SPN extraction, fixed-rate periodic send. | SAE J1939 |
+| [CanKit.Pro.J1939.Diagnostics](j1939-diagnostics.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.J1939.Diagnostics) | DM1 and DM2 trouble codes, lamp states and flash states. | SAE J1939-73 |
 
 </div>
 
@@ -83,6 +84,7 @@ flowchart BT
     UDS["CanKit.Pro.Uds"]:::l4
     CO["CanKit.Pro.CANopen"]:::l4
     J["CanKit.Pro.J1939"]:::l4
+    DM["CanKit.Pro.J1939.Diagnostics"]:::l4
 
     RAW --> ABS
     REL --> ABS
@@ -92,6 +94,7 @@ flowchart BT
     UDS --> ISO
     CO --> RAW & ACT & REL
     J --> JTP & ADR
+    DM --> J
 
     classDef upstream stroke:#8a97ab,stroke-width:1.5px,stroke-dasharray:4 3
     classDef l2 stroke:#7f9fd0,stroke-width:2.5px

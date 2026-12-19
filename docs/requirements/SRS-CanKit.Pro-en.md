@@ -28,6 +28,7 @@ review `docs/reviews/2026-07-14-deep-code-review.md`)
 > | `FR-UDS-001..012` | `CanKit.Pro.Uds` |
 > | `FR-CO-001..064` | `CanKit.Pro.CANopen` |
 > | `FR-J1939-001..007` | `CanKit.Pro.J1939` |
+> | `FR-J1939-073` | `CanKit.Pro.J1939.Diagnostics` |
 >
 > Thus every requirement family of this document is assigned to a package of this repository
 > (exception: `FR-RAW-001..005`, see above). Which individual requirement is backed by a test is
@@ -400,6 +401,7 @@ As-is state (2026-09-15): shipped as `CanKit.Pro.J1939`, built on `CanKit.Pro.J1
 | FR-J1939-005 | The system MUST be able to send and receive Request PGN (PGN 0xEA00) to request a specific PGN from one or all network participants. | Must | Integration test: Request PGN triggers the expected response PGN. | SAE J1939-21 |
 | FR-J1939-006 | The system MUST automatically use J1939-TP (FR-TP-030ff.) for PGN messages > 8 bytes and the direct single-frame path for ≤8 bytes. | Must | Integration test: a PGN with a 20-byte payload uses TP.BAM/TP.CM, a PGN with a 6-byte payload uses a single frame. | SAE J1939-21 |
 | FR-J1939-007 | The system SHOULD support periodic transmission of PGNs at the specification's standard rate (use of `IPeriodicTx`/L2 scheduling). | Should | Integration test: a configured PGN is sent at the correct period. | SAE J1939-71; `IPeriodicTx` |
+| FR-J1939-073 | The decoder MUST preserve the sender, message type, lamp and flash states and raw DTCs of DM1 and DM2, identify ambiguous conversion methods and reject malformed reports. | Must | `J1939DiagnosticsTests`, `J1939DiagnosticsIntegrationTests` | SAE J1939/73_202208 |
 
 ---
 
@@ -471,6 +473,7 @@ References to architecture building blocks use the layer names L0–L4 defined i
 | FR-UDS-001..012 | L4 – UDS client, shipped as `CanKit.Pro.Uds` (`UdsClientImpl` on `IIsoTpChannel`) | Virtual-loopback integration test, HIL sample |
 | FR-CO-001..064 | L4 – CANopen stack, shipped as `CanKit.Pro.CANopen` (`CanOpenNode` on L2 demultiplexing; communication profile and PDO engine are derived from the object dictionary, `CanOpenNode.CommunicationProfile.cs` / `CanOpenNode.Pdo.cs`; the object dictionary from an EDS/DCF, `CanOpenNode.DeviceDescription.cs` on `EdsDcfNet`; the master/tool role in `CanOpenNode.PeerSdo.cs`, `CanOpenNode.ForeignPdo.cs`, `CanOpenNode.FlyingMaster.cs`, `CanOpenNode.BootUp.cs` and `CanOpenDiscovery.cs`; CiA 304 as `Safety/SrdoEngine` on the same actor, `CanOpenNode.Safety.cs` / `CanOpenNode.PeerSafety.cs` / `CanOpenNode.ForeignSrdo.cs` / `CanOpenNode.BootUp.cs`; CiA 305 LSS master, LSS slave and commissioning in `Lss/` and `CanOpenNode.Lss.cs`) | Virtual-loopback integration test, unit test with virtual clock, HIL sample |
 | FR-J1939-001..007 | L4 – J1939 application layer, shipped as `CanKit.Pro.J1939` (`J1939NodeImpl`) | Virtual-loopback integration test, HIL sample |
+| `FR-J1939-073` | L4 – `CanKit.Pro.J1939.Diagnostics` | Unit and virtual-loopback integration tests |
 | NFR-001..003 | L2/L3 timing infrastructure, L1 `SoftwarePeriodicTx`/`PreciseDelay` (`src/core/CanKit.Core/Utils/SoftwarePeriodicTx.cs`) | Performance/timing test |
 | NFR-004, CON-001 | All layers – multi-targeting (`src/Directory.Build.props`) | CI test matrix |
 | NFR-005, CON-002, CON-003 | L0 – vendor adapters (`src/adapters/*`) | Build matrix, code review |

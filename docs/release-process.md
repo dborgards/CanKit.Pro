@@ -96,6 +96,7 @@ The shipping projects live under `src/`. Each has a tracked public API and is in
 | `CanKit.Pro.CANopen.Cia406` | L4 — Encoders | yes |
 | `CanKit.Pro.CANopen.Cia408` | L4 — Proportional valves and hydrostatic transmissions | yes |
 | `CanKit.Pro.J1939` | L4 — J1939 node and address claim | yes |
+| `CanKit.Pro.J1939.Diagnostics` | L4 — J1939-73 diagnostic reports | yes |
 | `CanKit.Pro.Uds` | L4 — ISO 14229-1 | yes |
 
 `dotnet pack CanKit.Pro.sln` packs whichever projects don't set `IsPackable=false`, without

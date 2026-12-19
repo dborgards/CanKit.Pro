@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/CanKit.Pro.J1939/CanKit.Pro.J1939.csproj" />
+    <ProjectReference Include="../../src/CanKit.Pro.J1939.Diagnostics/CanKit.Pro.J1939.Diagnostics.csproj" />
   </ItemGroup>
 
   <ItemGroup>

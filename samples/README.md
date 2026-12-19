@@ -46,7 +46,7 @@ dotnet run --project samples/CanKit.Pro.Sample.UdsQuickstart -- --pro
 | `Demux` | Predicate filters and runtime `Reconfigure`; detecting overlapping subscriptions; bounded queues (a slow reader loses the oldest frames, never blocks the bus); `ProtocolActor`, deadlines that are actually checked, and bus-state monitoring |
 | `IsoTpQuickstart` | Receiver-side flow control (block size, STmin); `IsoTpTimeoutException` and its timers; several channels on one bus service; CAN FD with 64-byte frames |
 | `UdsQuickstart` | NRC 0x78 "response pending" and the P2/P2\* timers; `UdsTimeoutException`; security access (seed/key); writing values; TesterPresent keep-alive |
-| `J1939Quickstart` | Periodic sending; requesting a parameter group; an address conflict and the fallback to an arbitrary address; composing and decomposing 29-bit IDs |
+| `J1939Quickstart` | Periodic sending; requesting a parameter group; an address conflict and the fallback to an arbitrary address; composing and decomposing 29-bit IDs, passive DM1 monitoring and a directed DM2 request |
 | `CanOpenQuickstart` | Heartbeat producer/consumer and timeouts; emergency (EMCY) messages; SDO aborts |
 
 `CanOpenBusScan` and `CanOpenLss` have their own switches; `--help` lists them. For the bus
