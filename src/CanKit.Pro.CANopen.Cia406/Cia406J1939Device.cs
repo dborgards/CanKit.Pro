@@ -129,55 +129,76 @@ public sealed class Cia406J1939Device : IDisposable, ICia510DataDictionary, ICia
         lock (_gate)
         {
             CheckDisposed();
-            long Read(ushort index, byte sub = 0) => Cia406Objects.Get(index, sub, _config.IsLinear).Decode(_od.ReadRaw(index, sub));
-            var result = new List<J1939Message>();
-            void Add(Cia406J1939Value value) => result.Add(Cia406J1939.Encode(value, _config.IsLinear));
-            long position = Read(0x6004);
-            Add(new(Cia406Pgn.Position, position));
-            if (_config.HighResolution) Add(new(Cia406Pgn.HighResolutionPosition, Read(0x6008)));
-            if (_config.Class == Cia406Class.C3)
-            {
-                short speed = (short)Read(0x6030, 1);
-                short acceleration = (short)Read(0x6040, 1);
-                Add(new(Cia406Pgn.Speed, Speed: speed));
-                Add(new(Cia406Pgn.Acceleration, Acceleration: acceleration));
-                Add(new(Cia406Pgn.PositionSpeedAcceleration, position, speed, acceleration));
-            }
-            return result.AsReadOnly();
+            return Snapshot();
         }
+    }
+
+    private IReadOnlyList<J1939Message> Snapshot()
+    {
+        long Read(ushort index, byte sub = 0) => Cia406Objects.Get(index, sub, _config.IsLinear).Decode(_od.ReadRaw(index, sub));
+        var result = new List<J1939Message>();
+        void Add(Cia406J1939Value value) => result.Add(Cia406J1939.Encode(value, _config.IsLinear));
+        long position = Read(0x6004);
+        Add(new(Cia406Pgn.Position, position));
+        if (_config.HighResolution) Add(new(Cia406Pgn.HighResolutionPosition, Read(0x6008)));
+        if (_config.Class == Cia406Class.C3)
+        {
+            short speed = (short)Read(0x6030, 1);
+            short acceleration = (short)Read(0x6040, 1);
+            Add(new(Cia406Pgn.Speed, Speed: speed));
+            Add(new(Cia406Pgn.Acceleration, Acceleration: acceleration));
+            Add(new(Cia406Pgn.PositionSpeedAcceleration, position, speed, acceleration));
+        }
+        return result.AsReadOnly();
     }
 
     /// <summary>Attaches parameter services and sends immediately, then periodically until cancellation or disposal.</summary>
     public async Task StartAsync(IJ1939Node node, TimeSpan period, CancellationToken cancellationToken = default)
     {
         if (period.TotalMilliseconds < 1 || period.TotalMilliseconds > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(period));
-        CancellationTokenSource linked;
-        lock (_gate)
-        {
-            Attach(node);
-            if (_running) throw new InvalidOperationException("The encoder is already running.");
-            linked = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, cancellationToken);
-            _running = true;
-        }
+        using var linked = BeginSending(node, cancellationToken);
+        var token = linked.Token;
         try
         {
             while (true)
             {
-                linked.Token.ThrowIfCancellationRequested();
-                foreach (var message in CreateMessages())
+                token.ThrowIfCancellationRequested();
+                IReadOnlyList<J1939Message> messages;
+                lock (_gate)
                 {
-                    linked.Token.ThrowIfCancellationRequested();
-                    await node.SendAsync(message, linked.Token).ConfigureAwait(false);
+                    // Dispose marks the device stopped before cancelling outstanding sends.
+                    // Take the snapshot under the same lock, but never hold it across I/O.
+                    if (_disposed) return;
+                    messages = Snapshot();
                 }
-                await Task.Delay(period, linked.Token).ConfigureAwait(false);
+                foreach (var message in messages)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await node.SendAsync(message, token).ConfigureAwait(false);
+                }
+                await Task.Delay(period, token).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (_stop.IsCancellationRequested && !cancellationToken.IsCancellationRequested) { }
-        catch (ObjectDisposedException) when (_stop.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            // Device shutdown completes normally. Caller cancellation still propagates.
+            return;
+        }
         finally
         {
-            linked.Dispose();
             lock (_gate) _running = false;
+        }
+    }
+
+    private CancellationTokenSource BeginSending(IJ1939Node node, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            Attach(node);
+            if (_running) throw new InvalidOperationException("The encoder is already running.");
+            var linked = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, cancellationToken);
+            _running = true;
+            return linked;
         }
     }
 

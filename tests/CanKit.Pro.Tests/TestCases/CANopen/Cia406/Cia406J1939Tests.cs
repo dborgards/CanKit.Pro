@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopen.Cia406;
 using CanKit.Pro.CANopen.Cia510;
 using CanKit.Pro.CANopen.Emcy;
@@ -14,6 +15,7 @@ using Xunit;
 
 namespace CanKit.Pro.Tests.TestCases.CANopen.Cia406;
 
+[Trait("Requirement", "FR-CO-085")]
 public sealed class Cia406J1939Tests
 {
     private static Cia406Configuration Linear => new()
@@ -128,5 +130,122 @@ public sealed class Cia406J1939Tests
         Assert.Equal(new byte[] { 1, 0 }, device.ReadParameter(0x6500));
         Assert.Throws<ArgumentException>(() => new Cia406J1939Device(new Cia406Configuration { LogicalDevice = 1 }));
         Assert.Throws<ArgumentException>(() => new Cia406J1939Device(new Cia406Configuration { EncoderType = Cia406EncoderType.MultiSensor }));
+    }
+
+    [Fact]
+    public async Task Sender_does_not_swallow_a_transport_failure_during_shutdown()
+    {
+        using var node = new Cia510TestNode();
+        using var device = new Cia406J1939Device(Linear);
+        var failure = new ObjectDisposedException("transport");
+        node.SendHandler = (_, _) =>
+        {
+            device.Dispose();
+            return Task.FromException(failure);
+        };
+
+        var error = await Assert.ThrowsAsync<ObjectDisposedException>(() => device.StartAsync(node, TimeSpan.FromSeconds(1)));
+        Assert.Same(failure, error);
+        Assert.Single(node.Sent);
+    }
+
+    [Fact]
+    public async Task Invalid_period_and_cancelled_start_do_not_leave_a_sender_running()
+    {
+        using var node = new Cia510TestNode();
+        using var other = new Cia510TestNode();
+        using var device = new Cia406J1939Device(Linear);
+        Assert.Throws<ArgumentNullException>(() => device.Attach(null!));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => device.StartAsync(other, TimeSpan.Zero));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => device.StartAsync(other, TimeSpan.FromDays(30)));
+        var period = TimeSpan.FromSeconds(1);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => device.StartAsync(node, period, new CancellationToken(true)));
+        Assert.Throws<InvalidOperationException>(() => device.Attach(other));
+        Assert.Empty(node.Sent);
+
+        node.SendHandler = (_, _) =>
+        {
+            device.Dispose();
+            return Task.CompletedTask;
+        };
+        await device.StartAsync(node, period);
+        Assert.Equal((uint)Cia406Pgn.Position, Assert.Single(node.Sent).Pgn);
+        Assert.Throws<ObjectDisposedException>(() => device.Attach(node));
+    }
+
+    [Fact]
+    public void Cem_failures_reach_the_device_observer_and_other_sources_are_ignored()
+    {
+        using var tool = new Cia510TestNode { Address = 200 };
+        using var node = new Cia510TestNode { Other = tool, Address = 41 };
+        using var device = new Cia406J1939Device(new Cia406Configuration());
+        using var peer = new Cia406J1939Peer(tool, 42, Cia406EncoderType.SingleTurnAbsolute);
+        var emergencies = new List<EmcyMessage>();
+        var errors = new List<Exception>();
+        peer.EmergencyReceived += (_, error) => emergencies.Add(error);
+        device.BackgroundExceptionOccurred += (_, error) => errors.Add(error);
+        device.Attach(node);
+        device.SetSensorDefect(true);
+        Assert.Empty(emergencies);
+        node.Address = 42;
+        var failure = new InvalidOperationException("send failed");
+        node.SendHandler = (_, _) => Task.FromException(failure);
+        device.SetSensorDefect(false);
+        Assert.Equal(0, Assert.Single(emergencies).ErrorCode);
+        Assert.Same(failure, Assert.Single(errors));
+    }
+
+    [Fact]
+    public void Rotary_wire_values_reserve_the_sign_bit_in_both_position_widths()
+    {
+        var wide = new Cia406J1939Value(Cia406Pgn.HighResolutionPosition, long.MaxValue);
+        Assert.Equal(wide, Cia406J1939.Decode(Cia406J1939.Encode(wide)));
+        Assert.Throws<InvalidDataException>(() => Cia406J1939.Decode(Cia406J1939.Encode(wide with { Position = -1 }, true)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(wide with { Position = -1 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(new(Cia406Pgn.Position, 1L << 31)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(new(Cia406Pgn.Position, 1L << 31), true));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(new(Cia406Pgn.Speed)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(new((Cia406Pgn)0xFC64)));
+    }
+
+    [Fact]
+    public void Invalid_peers_and_writes_are_rejected_before_any_transfer()
+    {
+        using var node = new Cia510TestNode();
+        const Cia406EncoderType type = Cia406EncoderType.SingleTurnAbsolute;
+        Assert.Throws<ArgumentNullException>(() => new Cia406J1939Device(null!));
+        Assert.Throws<ArgumentNullException>(() => new Cia406J1939Peer(null!, 42, type));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Cia406J1939Peer(node, 254, type));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Cia406J1939Peer(node, 42, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Cia406J1939Peer(node, 42, (Cia406EncoderType)12));
+        using var peer = new Cia406J1939Peer(node, 42, type);
+        Assert.Equal(42, peer.SourceAddress);
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = peer.PresetAsync(-1); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = peer.PresetAsync(1L << 31); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = peer.WriteAsync(0x6000, 65536); });
+        Assert.Throws<InvalidOperationException>(() => { _ = peer.WriteAsync(0x6101, 1, 5); });
+        Assert.Throws<InvalidOperationException>(() => { _ = peer.WriteAsync(0x61FF, 1, 1); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = peer.ReadPositionAsync(0); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = peer.PresetAsync(0, 255); });
+        Assert.Empty(node.Sent);
+    }
+
+    [Fact]
+    public async Task Cam_parameter_access_selects_the_requested_sensor_subindex()
+    {
+        using var tool = new Cia510TestNode { Address = 200 };
+        using var node = new Cia510TestNode { Address = 42, Other = tool };
+        tool.Other = node;
+        var dictionary = new ObjectDictionary();
+        dictionary.AddI32(0x6020, 1, 21, OdAccess.ReadOnly);
+        dictionary.AddI32(0x6020, 254, -37, OdAccess.ReadOnly);
+        dictionary.AddI32(0x6010, 254, 0);
+        using var server = new Cia510Server(node, dictionary);
+        using var peer = new Cia406J1939Peer(tool, 42, Cia406EncoderType.MultiSensor);
+        Assert.Equal(21, await peer.ReadPositionAsync());
+        Assert.Equal(-37, await peer.ReadPositionAsync(254));
+        await peer.PresetAsync(-81, 254);
+        Assert.Equal(-81, dictionary.ReadSigned(0x6010, 254));
+        Assert.Throws<ArgumentException>(() => { _ = peer.ReadPositionAsync(1, highResolution: true); });
     }
 }

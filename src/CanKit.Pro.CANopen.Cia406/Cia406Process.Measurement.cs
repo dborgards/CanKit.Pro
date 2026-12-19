@@ -10,8 +10,9 @@ internal sealed partial class Cia406Process
     {
         if (channel == 0 || channel > config.Channels) throw new ArgumentOutOfRangeException(nameof(channel));
         if (!config.IsLinear && (raw < 0 || raw >= config.NormalRange)) throw new ArgumentOutOfRangeException(nameof(raw));
-        if (highResolution.HasValue && (!config.HighResolution ||
-            (!config.IsLinear && (highResolution < 0 || highResolution >= config.PhysicalRange))))
+        if (highResolution is not { } wide) return;
+        if (!config.HighResolution) throw new ArgumentOutOfRangeException(nameof(highResolution));
+        if (!config.IsLinear && (wide < 0 || wide >= config.PhysicalRange))
             throw new ArgumentOutOfRangeException(nameof(highResolution));
     }
 

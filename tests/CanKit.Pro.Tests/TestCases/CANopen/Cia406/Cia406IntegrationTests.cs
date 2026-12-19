@@ -11,6 +11,7 @@ using static CanKit.Pro.Tests.TestCases.CANopen.CanOpenProfileRig;
 
 namespace CanKit.Pro.Tests.TestCases.CANopen.Cia406;
 
+[Trait("Requirement", "FR-CO-085")]
 public sealed class Cia406IntegrationTests
 {
     private sealed class Composite : CanOpenProfileRig

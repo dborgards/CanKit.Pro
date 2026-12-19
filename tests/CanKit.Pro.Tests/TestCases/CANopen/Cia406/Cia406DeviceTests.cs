@@ -39,6 +39,7 @@ internal sealed class Cia406Rig : CanOpenProfileRig
     }
 }
 
+[Trait("Requirement", "FR-CO-085")]
 public sealed class Cia406DeviceTests
 {
     [Fact]
@@ -231,5 +232,120 @@ public sealed class Cia406DeviceTests
         await rig.WriteU16Async(0x6000, 0, 2);
         rig.Settle();
         Assert.Equal(2, rig.Value(0x6503));
+    }
+
+    [Fact]
+    public async Task Wide_motion_sources_wrap_in_both_directions_and_reject_invalid_samples()
+    {
+        using var rig = new Cia406Rig(new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = Cia406EncoderType.MultiTurnHighResolution,
+            Resolution = 100,
+            Revolutions = 4,
+            Cams = true,
+        });
+        Assert.Throws<ArgumentOutOfRangeException>(() => rig.Measure(0, high: -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => rig.Measure(0, high: 400));
+        await rig.WriteU8Async(0x6031, 1, 3);
+        await rig.WriteU8Async(0x6041, 1, 4);
+        await rig.WriteU16Async(0x6000, 0, 1);
+        rig.Od.WriteRaw(0x6340, 1, CanOpenValueCodec.Encode(OdDataType.Integer64, 390));
+        rig.Od.WriteRaw(0x6350, 1, CanOpenValueCodec.Encode(OdDataType.Integer64, 10));
+        await rig.WriteU8Async(0x6301, 1, 1);
+        rig.Measure(50, high: 399);
+        Assert.Equal(1, rig.Value(0x6008));
+        Assert.Equal(10, rig.Value(0x6030, 1));
+        Assert.Equal(-100, rig.Value(0x6040, 1));
+        Assert.Equal(1, rig.Value(0x6300, 1));
+        rig.Measure(51, high: 1);
+        Assert.Equal(399, rig.Value(0x6008));
+        Assert.Equal(-20, rig.Value(0x6030, 1));
+        Assert.Equal(200, rig.Value(0x6040, 1));
+        Assert.Equal(1, rig.Value(0x6300, 1));
+        rig.Measure(52, high: 100);
+        Assert.Equal(0, rig.Value(0x6300, 1));
+        rig.Measure(12);
+        Assert.Equal(388, rig.Value(0x6008));
+    }
+
+    [Fact]
+    public async Task Failed_preset_after_an_earlier_queued_sample_preserves_calibration_until_retry()
+    {
+        using var rig = new Cia406Rig(new Cia406Configuration { EncoderType = Cia406EncoderType.AbsoluteLinear });
+        rig.Measure(0);
+        await rig.WhileActorHeldAsync(() =>
+        {
+            rig.Encoder.SetMeasurement(int.MinValue);
+            // Validation still sees zero. The queued measurement will run before this command.
+            rig.Od.WriteRaw(0x6003, 0, new byte[4]);
+            return Task.CompletedTask;
+        });
+        rig.Settle();
+        Assert.Equal(1, rig.Value(0x6503));
+        Assert.Equal(0, rig.Value(0x6509));
+        Assert.Equal(int.MinValue, rig.Value(0x6004));
+        Assert.Equal((uint)SdoAbortCode.ValueRangeExceeded, AbortCode(await rig.DownloadU32Async(0x6003, 0, 0)));
+        await rig.WriteI32Async(0x6003, 0, -1);
+        rig.Settle();
+        Assert.Equal(0, rig.Value(0x6503));
+        Assert.Equal(int.MaxValue, rig.Value(0x6509));
+        Assert.Equal(-1, rig.Value(0x6004));
+    }
+
+    [Fact]
+    public async Task Scaled_linear_ranges_retain_the_last_complete_pair_at_both_ends()
+    {
+        using var rig = new Cia406Rig(new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = Cia406EncoderType.AbsoluteLinear,
+            HighResolutionLinear = true,
+            Resolution = 1000,
+        });
+        await rig.WriteU32Async(0x6002, 0, 5);
+        rig.Od.WriteRaw(0x600A, 0, CanOpenValueCodec.Encode(OdDataType.Unsigned64, 8));
+        await rig.WriteU16Async(0x6000, 0, 20);
+        rig.Measure(-2, high: -4);
+        Assert.Equal(-2, rig.Value(0x6004));
+        Assert.Equal(-4, rig.Value(0x6008));
+        rig.Measure(-3, high: 1);
+        Assert.Equal(1, rig.Value(0x6503));
+        Assert.Equal(-4, rig.Value(0x6008));
+        rig.Measure(2, high: 4);
+        Assert.Equal(-2, rig.Value(0x6004));
+        Assert.Equal(-4, rig.Value(0x6008));
+        rig.Measure(2, high: 3);
+        Assert.Equal(0, rig.Value(0x6503));
+        Assert.Equal(2, rig.Value(0x6004));
+        Assert.Equal(3, rig.Value(0x6008));
+        Assert.Equal((uint)SdoAbortCode.ValueRangeExceeded, AbortCode(await rig.DownloadU32Async(0x6003, 0, 3)));
+        await rig.WriteU16Async(0x6000, 0, 8);
+        rig.Measure(1, high: long.MinValue);
+        Assert.Equal(1, rig.Value(0x6503));
+        rig.Measure(1, high: 1);
+        Assert.Equal(-1, rig.Value(0x6008));
+        Assert.Equal(0, rig.Value(0x6503));
+    }
+
+    [Fact]
+    public async Task Node_managed_error_behavior_keeps_a_multi_sensor_fault_local_to_the_profile()
+    {
+        using var rig = new Cia406Rig(new Cia406Configuration
+        {
+            EncoderType = Cia406EncoderType.MultiSensor,
+            Channels = 2,
+            UseNodeErrorBehavior = true,
+        });
+        Assert.Null(rig.Encoder.Requirements.ErrorBehavior);
+        await rig.StartAsync();
+        rig.Encoder.SetSensorDefect(true);
+        rig.Settle();
+        await rig.DrainEmcyAsync();
+        Assert.Equal(new byte[] { 0x62, 0x50, 0x21 }, rig.Payloads(Emcy).Last().Take(3).ToArray());
+        Assert.Equal(1, rig.Value(0x6503));
+        rig.Encoder.SetSensorDefect(false);
+        rig.Settle();
+        Assert.Equal(0, rig.Value(0x6503));
     }
 }
