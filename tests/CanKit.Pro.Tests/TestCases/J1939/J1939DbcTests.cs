@@ -8,11 +8,17 @@ namespace CanKit.Pro.Tests.TestCases.J1939;
 
 internal static class DbcFixtures
 {
-    private static readonly string Directory = Path.Combine(AppContext.BaseDirectory, "TestCases", "J1939", "Fixtures");
+    internal static string Vehicle => Read("Vehicle.dbc");
+    internal static string Other => Read("Other.dbc");
+    internal static string Invalid => Read("Invalid.dbc");
 
-    internal static string Vehicle => File.ReadAllText(Path.Combine(Directory, "Vehicle.dbc"));
-    internal static string Other => File.ReadAllText(Path.Combine(Directory, "Other.dbc"));
-    internal static string Invalid => File.ReadAllText(Path.Combine(Directory, "Invalid.dbc"));
+    // As in CanOpenFixtures, join fixed segments without allowing a later one to replace the base directory.
+    private static string Read(string fileName)
+    {
+        var separator = Path.DirectorySeparatorChar;
+        var root = AppContext.BaseDirectory.TrimEnd(separator, Path.AltDirectorySeparatorChar);
+        return File.ReadAllText(string.Join(separator.ToString(), root, "TestCases", "J1939", "Fixtures", fileName));
+    }
 }
 
 public class J1939DbcTests
