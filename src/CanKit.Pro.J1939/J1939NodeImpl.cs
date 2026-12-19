@@ -1351,7 +1351,10 @@ internal sealed class J1939NodeImpl : IJ1939Node
     /// </summary>
     internal Action? BeforeTransportRebind;
 
-    private async Task SendCoreAsync(J1939Message message, CancellationToken cancellationToken)
+    // Discovery accepts replies from the start of the driver call and measures the
+    // response deadline from driver acceptance. TP has no single handoff.
+    private async Task<(long Handoff, long Transmit)> SendCoreAsync(J1939Message message,
+        CancellationToken cancellationToken)
     {
         if (message.Priority > 7)
             throw new ArgumentOutOfRangeException(nameof(message.Priority), message.Priority,
@@ -1368,6 +1371,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
             throw new J1939NoAddressException();
 
         byte sa = (byte)addr;
+        (long Handoff, long Transmit) stamps = default;
         AfterSendGate?.Invoke();
         try
         {
@@ -1389,6 +1393,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
                 try
                 {
                     confirmation = await _service.SendConfirmedAsync(frame, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    stamps = (confirmation.HostHandoffTimestamp, confirmation.HostTransmitTimestamp);
                     mayStillEcho = ClaimEchoMayFollow(confirmation.FailureReason);
                 }
                 finally
@@ -1457,6 +1462,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
         // frame path); the caller must not observe a successful send that crossed reclaim.
         if (HasReclaimCrossed(sa))
             throw new J1939NoAddressException();
+        return stamps;
     }
 
     private bool HasReclaimCrossed(byte capturedSa)
@@ -1466,6 +1472,10 @@ internal sealed class J1939NodeImpl : IJ1939Node
     /// <inheritdoc />
     public Task RequestPgnAsync(uint requestedPgn, byte destinationAddress = 0xFF,
         CancellationToken cancellationToken = default)
+        => RequestPgnWithTimestampsAsync(requestedPgn, destinationAddress, cancellationToken);
+
+    internal Task<(long Handoff, long Transmit)> RequestPgnWithTimestampsAsync(uint requestedPgn, byte destinationAddress,
+        CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
         if (requestedPgn > J1939Pgn.MaxValue)
@@ -1482,6 +1492,12 @@ internal sealed class J1939NodeImpl : IJ1939Node
         var message = new J1939Message(J1939Pgn.Request, payload, _options.ClaimPriority,
             sourceAddress: 0, destinationAddress: destinationAddress);
         return SendCoreAsync(message, cancellationToken);
+    }
+
+    internal J1939Network ObserveNetwork()
+    {
+        ThrowIfDisposed();
+        return new J1939Network(_service, this, _actor, _readerCts.Token);
     }
 
     /// <inheritdoc />

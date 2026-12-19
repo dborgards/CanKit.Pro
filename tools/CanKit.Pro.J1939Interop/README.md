@@ -61,9 +61,8 @@ observes a collision. The lower NAME is `81122334455667F0`, the higher
 
 - **Discovery** uses a global Request (PGN 59904, bytes `00 EE 00`) in both
   directions and checks the source address and all eight NAME bytes in
-  Address Claimed (PGN 60928). The node consumes claims internally. A
-  subscription on its shared CanKit.Pro.RawCan service verifies reception
-  of the Linux reply alongside the trace.
+  Address Claimed (PGN 60928). The runner checks the Linux reply in
+  `J1939Network.DiscoverAsync` results and in the independent trace.
 - **Transport** sends `00112233445566778899AABBCCDDEEFF10203040` in each
   direction for both BAM (PGN `0xFF42`) and addressed RTS/CTS (PGN `0xEF00`).
   Both receivers must reproduce all 20 bytes. The trace must show the
