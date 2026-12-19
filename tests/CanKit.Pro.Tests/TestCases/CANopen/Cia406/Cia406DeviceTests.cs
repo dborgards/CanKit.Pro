@@ -368,4 +368,54 @@ public sealed class Cia406DeviceTests
         Assert.Equal(-1, rig.Value(0x6008));
         Assert.Equal((uint)SdoAbortCode.ValueRangeExceeded, AbortCode(await rig.DownloadU8Async(0x6031, 1, 5)));
     }
+
+    [Fact]
+    public void Physical_limit_bits_include_both_endpoints_without_a_work_area_violation()
+    {
+        using var rig = new Cia406Rig(new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = Cia406EncoderType.MultiTurnHighResolution,
+            Resolution = 16,
+            Revolutions = 2,
+        });
+        Assert.Equal(1, rig.Value(0x6400, 1));
+        Assert.Equal(1, rig.Value(0x6410, 1));
+        rig.Measure(1, high: 30);
+        Assert.Equal(0, rig.Value(0x6400, 1));
+        Assert.Equal(0, rig.Value(0x6410, 1));
+        rig.Measure(31, high: 31);
+        Assert.Equal(1, rig.Value(0x6400, 1));
+        Assert.Equal(1, rig.Value(0x6410, 1));
+        Assert.Equal(0, rig.Value(0x6503));
+    }
+
+    [Fact]
+    public async Task Unsigned_rotary_span_does_not_allow_a_position_with_the_reserved_sign_bit()
+    {
+        using var rig = new Cia406Rig(new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = Cia406EncoderType.MultiTurnHighResolution,
+            Resolution = 100,
+            Revolutions = 2,
+        });
+        void SetRange(ulong range) => rig.Od.WriteRaw(0x600A, 0,
+            CanOpenValueCodec.Encode(OdDataType.Unsigned64, unchecked((long)range)));
+
+        SetRange(1UL << 63);
+        await rig.WriteU16Async(0x6000, 0, 17);
+        rig.Measure(5, high: 1);
+        Assert.Equal(long.MaxValue, rig.Value(0x6008));
+        Assert.Equal(0, rig.Value(0x6503));
+        SetRange(ulong.MaxValue);
+        rig.Measure(6, high: 2);
+        Assert.Equal(1, rig.Value(0x6503));
+        Assert.Equal(long.MaxValue, rig.Value(0x6008));
+        Assert.Equal(195, rig.Value(0x6004));
+        rig.Measure(0, high: 0);
+        Assert.Equal(0, rig.Value(0x6503));
+        Assert.Equal(0, rig.Value(0x6008));
+        Assert.Throws<ArgumentException>(() => SetRange(0));
+    }
 }

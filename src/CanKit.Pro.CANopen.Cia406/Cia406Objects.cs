@@ -38,6 +38,8 @@ public sealed class Cia406ObjectDefinition
     {
         if (Access != OdAccess.ReadWrite || Index is >= 0x6100 and <= 0x61FF)
             throw new InvalidOperationException("The encoder peer only writes ordinary writable parameters.");
+        // 600Ah uses the full unsigned width. The common codec carries its bits in a long.
+        if (Index == 0x600A) return CanOpenValueCodec.Encode(DataType, value);
         if (!CanOpenValueCodec.IsInRange(DataType, value) || (Index == 0x6003 && value > int.MaxValue))
             throw new ArgumentOutOfRangeException(nameof(value));
         return CanOpenValueCodec.Encode(DataType, value);
@@ -46,6 +48,7 @@ public sealed class Cia406ObjectDefinition
     internal long Decode(byte[] bytes)
     {
         long value = CanOpenValueCodec.Decode(DataType, bytes);
+        if (Index == 0x600A) return value;
         if ((DataType == Unsigned64 && value < 0) || (Index == 0x6004 && value > int.MaxValue))
             throw new InvalidDataException("Encoder value outside the supported positive range.");
         return value;

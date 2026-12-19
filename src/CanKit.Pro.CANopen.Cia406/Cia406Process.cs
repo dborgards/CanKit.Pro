@@ -161,6 +161,7 @@ internal sealed partial class Cia406Process
 
         Add(0x6500, required: true);
         Add(0x6501, _config.Resolution, required: true);
+        // 406-B Table 140, note a: 6510h supersedes 6502h even for a small turn count.
         Add(0x6502, c3 && !_config.IsLinear ? 0 : _config.Revolutions, required: true);
         if (scalable)
         {
@@ -219,7 +220,8 @@ internal sealed partial class Cia406Process
             0x6000 => (value & ~allowed) == 0,
             0x6001 => value is > 0 and <= int.MaxValue,
             0x6002 => value > 0 && (_config.IsLinear || value <= 1L << 31),
-            0x6005 or 0x600A => value > 0,
+            0x6005 => value > 0,
+            0x600A => value != 0,
             0x6003 or 0x6009 or 0x6010 => PresetAllowed(local, sub, value),
             0x6031 or 0x6041 or 0x6051 => sub switch
             {

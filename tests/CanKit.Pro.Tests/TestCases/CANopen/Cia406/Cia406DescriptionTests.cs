@@ -252,4 +252,36 @@ public sealed class Cia406DescriptionTests
         var error = Assert.Throws<ArgumentException>(() => Cia406Device.FromDescription(config).Attach(incomplete));
         Assert.Contains("600Ch", error.Message);
     }
+
+    [Theory]
+    [InlineData(0x30)]
+    [InlineData(0x38)]
+    [InlineData(0x3F)]
+    public void Safety_identity_can_be_observed_but_cannot_be_advertised_by_a_local_encoder(int mapping)
+    {
+        var config = new Cia406Configuration();
+        var type = new CanOpenDeviceType(config.DeviceType.Value | ((uint)mapping << 24));
+        using var rig = new Cia406Rig(config);
+        var peer = new Cia406Profile().CreatePeer(rig.Node, 17, new CanOpenLogicalDevice(0, type));
+        Assert.True(peer.SupportsSafety);
+
+        var host = Generated(config);
+        host.ObjectDictionary.AddU32(0x67FF, 0, type.Value, OdAccess.ReadOnly);
+        var error = Assert.Throws<ArgumentException>(() => Cia406Device.FromDescription(config).Attach(host));
+        Assert.Contains("cannot produce SRDOs", error.Message);
+        Assert.Equal(type.Value, host.ObjectDictionary.ReadUnsigned(0x67FF, 0));
+    }
+
+    [Fact]
+    public void C3_rotary_uses_the_extended_turn_object_even_when_the_count_fits_in_a_byte()
+    {
+        var host = Generated(new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = Cia406EncoderType.MultiTurnAbsolute,
+            Revolutions = 8,
+        });
+        Assert.Equal(0u, host.ObjectDictionary.ReadUnsigned(0x6502, 0));
+        Assert.Equal(8, CanOpenValueCodec.Decode(OdDataType.Unsigned40, host.ObjectDictionary.ReadRaw(0x6510, 0)));
+    }
 }

@@ -21,14 +21,16 @@ public abstract class Cia406Parameters
     private protected abstract Task<byte[]> UploadAsync(Cia406ObjectDefinition entry, CancellationToken token);
     private protected abstract Task DownloadAsync(Cia406ObjectDefinition entry, byte[] bytes, CancellationToken token);
 
-    /// <summary>Reads an unshifted profile entry and checks the response width.</summary>
+    /// <summary>Reads an unshifted profile entry and checks the response width.
+    /// For the UNSIGNED64 span at 600Ah, interpret the returned bits as <c>unchecked((ulong)result)</c>.</summary>
     public async Task<long> ReadAsync(ushort index, byte subindex = 0, CancellationToken cancellationToken = default)
     {
         var entry = Cia406Objects.Get(index, subindex, IsLinear);
         return entry.Decode(await UploadAsync(entry, cancellationToken).ConfigureAwait(false));
     }
 
-    /// <summary>Writes an ordinary writable profile parameter in object units.</summary>
+    /// <summary>Writes an ordinary writable profile parameter in object units.
+    /// Pass the UNSIGNED64 span at 600Ah as <c>unchecked((long)span)</c> to preserve all bits.</summary>
     public Task WriteAsync(ushort index, long value, byte subindex = 0, CancellationToken cancellationToken = default)
     {
         var entry = Cia406Objects.Get(index, subindex, IsLinear);

@@ -76,7 +76,28 @@ the bits of 6301h. An active cam retains its state within the hysteresis margin.
 Polarity is applied before the enable mask. A low limit above the high limit
 selects a window across wrap. High-resolution devices use the 6340h to 6367h
 limits. Area status uses the read-only limits of the device description or
-the physical range by default.
+the physical range by default. Per 406-B Tables 120 and 127, reaching either
+physical endpoint sets bit 0, even at rotary position zero. Bits 1 and 2
+report a strict crossing of the work area limits. The endpoint flag alone
+does not raise a position alarm.
+
+For a C3 rotary encoder, 6510h holds the number of revolutions even when
+the count fits in 32 bits. With 6510h present, 6502h reports zero (406-B
+Table 140 note a and Table A.4).
+
+The high-resolution measuring range at 600Ah counts distinguishable steps.
+It admits any nonzero UNSIGNED64 value. The shared parameter API uses a
+`long` carrier. Convert its bits explicitly on both CANopen and J1939.
+
+```csharp
+ulong span = 1UL << 63;
+await peer.WriteAsync(0x600A, unchecked((long)span));
+ulong actual = unchecked((ulong)await peer.ReadAsync(0x600A));
+```
+
+Position limits still apply. In particular, if a rotation or scaling would
+produce a rotary position above `long.MaxValue`, the device holds the last
+complete position pair and reports a position fault.
 
 ## Communication and compatibility
 
@@ -109,7 +130,10 @@ where the supplied editions differ.
   core monitor to `Decode`. It returns null for a mismatched configuration,
   unsupported layout or invalid pair. A historical sample makes no claim about
   current safety. Safety writes, SRDO production and certification are outside
-  this package.
+  this package. A peer can observe a device advertising default or custom
+  SRDO mapping. Local `FromDescription` attachment rejects those identities
+  explicitly because a simulated encoder cannot fulfil the advertised
+  producer role. It preserves the original device description.
 
 ## J1939
 

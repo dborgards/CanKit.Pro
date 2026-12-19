@@ -101,18 +101,21 @@ internal sealed partial class Cia406Process
 
     private static bool Scaling(long flags, bool wide) => (flags & (wide ? 16 : 4)) != 0;
 
-    private long Range(bool wide, long flags, bool live = false)
+    private BigInteger Range(bool wide, long flags, bool live = false)
     {
         if (!Scaling(flags, wide)) return wide ? _config.PhysicalRange : _config.NormalRange;
         ushort index = wide ? (ushort)0x600A : (ushort)0x6002;
-        return live ? Read(index) : Parameter(index);
+        // 600Ah counts distinguishable steps (406-B §6.3.9). Its top bit is part of
+        // the range even though §5.4 limits positive positions to 63 bits.
+        long bits = live ? Read(index) : Parameter(index);
+        return new BigInteger(unchecked((ulong)bits));
     }
 
     private bool InLinearRange(BigInteger position, bool wide, long flags, bool live = false)
     {
         if (!Fits(position, wide)) return false;
         if (!Scaling(flags, wide)) return true;
-        long span = Range(wide, flags, live);
+        BigInteger span = Range(wide, flags, live);
         return position >= -(span / 2) && position < span - span / 2;
     }
 
@@ -122,7 +125,7 @@ internal sealed partial class Cia406Process
         return Scaling(flags, wide) ? oriented * _config.Resolution / step : oriented;
     }
 
-    private static BigInteger Wrap(BigInteger value, long range)
+    private static BigInteger Wrap(BigInteger value, BigInteger range)
     {
         var remainder = value % range;
         return remainder.Sign < 0 ? remainder + range : remainder;
@@ -149,8 +152,9 @@ internal sealed partial class Cia406Process
         var normal = Position(_raw[channel], channel, false);
         var high = _config.HighResolution ? Position(_wide, channel, true) : 0;
         long flags = Parameter(0x6000);
-        bool invalid = _config.IsLinear && (!InLinearRange(normal, false, flags)
-            || (_config.HighResolution && !InLinearRange(high, true, flags)));
+        bool invalid = _config.IsLinear
+            ? !InLinearRange(normal, false, flags) || (_config.HighResolution && !InLinearRange(high, true, flags))
+            : high > long.MaxValue;
         _rangeFaults[channel] = invalid;
         if (invalid) return; // Hold the last complete pair of positions.
         long position = (long)normal;
@@ -171,6 +175,8 @@ internal sealed partial class Cia406Process
         if (!_od.TryGet(Shift(index), channel, out _)) return;
         long min = wide ? (_config.IsLinear ? long.MinValue : 0) : Read(0x650A, 2, int.MinValue);
         long max = wide ? (_config.IsLinear ? long.MaxValue : _config.PhysicalRange - 1) : Read(0x650A, 3, int.MaxValue);
+        // 406-B Tables 120 and 127 set bit 0 at either physical limit. The work
+        // area bits below use strict comparisons against separate software limits.
         int state = position <= min || position >= max ? 1 : 0;
         if (position < Read((ushort)(index + 1), channel, min)) state |= 4;
         if (position > Read((ushort)(index + 2), channel, max)) state |= 2;
@@ -216,7 +222,7 @@ internal sealed partial class Cia406Process
             BigInteger delta = raw ? (BigInteger)now - before : Position(now, channel, wide) - Position(before, channel, wide);
             if (!_config.IsLinear)
             {
-                long range = raw ? (wide ? _config.PhysicalRange : _config.NormalRange) : Range(wide, Parameter(0x6000));
+                BigInteger range = raw ? (wide ? _config.PhysicalRange : _config.NormalRange) : Range(wide, Parameter(0x6000));
                 if (delta > range / 2) delta -= range;
                 else if (delta < -(range / 2)) delta += range;
             }

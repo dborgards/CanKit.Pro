@@ -333,4 +333,29 @@ public sealed class Cia406J1939Tests
         await running;
         Assert.Equal(new long?[] { 17, 31 }, node.Sent.Select(message => Cia406J1939.Decode(message).Position));
     }
+
+    [Fact]
+    public async Task High_resolution_span_round_trips_all_unsigned_bits_and_centres_linear_travel()
+    {
+        using var tool = new Cia510TestNode { Address = 200 };
+        using var sensor = new Cia510TestNode { Address = 42, Other = tool };
+        tool.Other = sensor;
+        using var device = new Cia406J1939Device(Linear);
+        device.Attach(sensor);
+        using var peer = new Cia406J1939Peer(tool, 42, Linear.EncoderType);
+        foreach (ulong span in new[] { (ulong)long.MaxValue, 1UL << 63, ulong.MaxValue })
+        {
+            await peer.WriteAsync(0x600A, unchecked((long)span));
+            Assert.Equal(span, unchecked((ulong)await peer.ReadAsync(0x600A)));
+        }
+        await peer.SetOperatingParametersAsync(Cia406OperatingParameters.HighResolutionScaling);
+        device.SetMeasurement(1, long.MaxValue);
+        Assert.Equal(long.MaxValue, await peer.ReadPositionAsync(highResolution: true));
+        device.SetMeasurement(2, long.MinValue);
+        Assert.Equal(1, await peer.ReadAsync(0x6503));
+        Assert.Equal(long.MaxValue, await peer.ReadPositionAsync(highResolution: true));
+        device.SetMeasurement(3, -long.MaxValue);
+        Assert.Equal(0, await peer.ReadAsync(0x6503));
+        Assert.Equal(-long.MaxValue, await peer.ReadPositionAsync(highResolution: true));
+    }
 }

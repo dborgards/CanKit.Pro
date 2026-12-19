@@ -40,7 +40,8 @@ public sealed class Cia406Device : ICanOpenApplication
         };
     }
 
-    /// <summary>Adopts matching EDS/DCF entries, including their initial values and PDO configuration.</summary>
+    /// <summary>Adopts matching EDS/DCF entries, including their initial values and PDO configuration.
+    /// A local device cannot advertise SRDO mapping. Use <see cref="Cia406Profile"/> to observe a Safety peer.</summary>
     public static Cia406Device FromDescription(Cia406Configuration configuration) => new(configuration, true);
 
     /// <summary>Adds this encoder and reserves its logical device's TPDO slots.
@@ -85,8 +86,10 @@ public sealed class Cia406Device : ICanOpenApplication
                     : _config.LogicalDevice == 0 ? od.ReadUnsigned(0x1000, 0) : 0;
                 if (declared != 0 && (declared >> 16) != 0xFFFF)
                 {
-                    if ((declared & 0x00FF_FFFF) != type.Value || (declared >> 24) is not (0 or 7))
+                    if ((declared & 0x00FF_FFFF) != type.Value || !Cia406Profile.ValidMapping(declared >> 24))
                         throw new ArgumentException("Encoder type or mapping conflicts with the description.");
+                    if ((declared & 0x3800_0000u) != 0)
+                        throw new ArgumentException("Local encoders cannot produce SRDOs. Use Cia406Profile to observe a Safety peer.");
                     type = new CanOpenDeviceType(declared);
                 }
             }
