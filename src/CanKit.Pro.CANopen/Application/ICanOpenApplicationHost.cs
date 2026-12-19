@@ -212,7 +212,8 @@ public interface ICanOpenApplicationHost
     /// type <c>FFh</c> and its COB-ID. <see cref="ICanOpenApplication.Attach"/> only.</summary>
     /// <remarks>As <see cref="SetDefaultTpdo"/>, with <see cref="ICanOpenNode.ConfigureRpdo"/>'s
     /// procedure (CiA 301 v4.2.0 §7.5.2.36), the transmission type of §7.5.2.35 Table 68 that
-    /// CiA 401-1 v3.1.0 §6.2.5 gives an RPDO, and the RPDO always enabled up to RPDO 4. Above RPDO 4
+    /// CiA 401-1 v3.1.0 §6.2.5 gives an RPDO, and RPDOs 1 to 4 enabled unless
+    /// <see cref="CanOpenApplicationRequirements.DisableDefaultRpdos"/> is set. Above RPDO 4
     /// the record keeps the invalid COB-ID the node writes for an unassigned RPDO,
     /// <c>80000000h</c>. On an LSS slave without a node-id RPDO 4's COB-ID is <c>5FFh</c>, a
     /// restricted CAN-ID (CiA 301 v4.2.0 §7.3.5, Table 40), and is written all the same (see

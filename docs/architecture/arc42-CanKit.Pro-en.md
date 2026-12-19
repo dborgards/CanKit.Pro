@@ -1366,6 +1366,11 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   The J1939 adapter serializes samples and CiA 510 parameter transfers under a dictionary lock.
   Safety interpretation consumes observations from the existing passive SRDO monitor.
   The shared PDO descriptions also express the default 406-F layouts. The transport remains CC.
+- **Addendum 2026-12-19** – `CanKit.Pro.CANopen.Cia404` adds measuring devices and closed-loop controllers (FR-CO-086).
+  The four numeric formats occupy absolute indices from 6000h to 9FFFh, so the profile uses a standalone device.
+  The peer catalogue includes optional objects. The simulator generates the configured blocks or validates
+  their entries in the node description. Generated mappings start disabled through the existing TPDO flag
+  and the new opt-in `CanOpenApplicationRequirements.DisableDefaultRpdos`. An EDS or DCF owns its mappings.
 
 ---
 
