@@ -1367,6 +1367,12 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   Schreibreihenfolge. Der J1939-Adapter synchronisiert Messwerte und CiA-510-Parameterzugriffe
   am Objektverzeichnis. Die Safety-Auswertung verwendet den vorhandenen passiven SRDO-Monitor.
   Die PDO-Beschreibungen bilden auch die Standardbelegung aus 406-F ab. Der Transport bleibt CC.
+- **Nachtrag 19.12.2026** – `CanKit.Pro.CANopen.Cia404` ergänzt Messgeräte und Regler (FR-CO-086).
+  Die vier Zahlenformate belegen absolute Indizes von 6000h bis 9FFFh. Das Profil verwendet daher ein eigenständiges Gerät.
+  Der Objektkatalog für den Gerätezugriff enthält auch optionale Objekte. Der Simulator erzeugt die konfigurierten
+  Blöcke oder prüft deren Einträge in der Gerätebeschreibung. Generierte PDOs starten über das vorhandene TPDO-Flag
+  und die neue Option `CanOpenApplicationRequirements.DisableDefaultRpdos` deaktiviert. Bei einer EDS oder DCF
+  gelten die Zuordnungen der Gerätebeschreibung.
 
 ---
 

@@ -5,6 +5,7 @@ namespace CanKit.Pro.CANopen.Application
         public CanOpenApplicationRequirements() { }
         public bool CommunicationFailureMonitoring { get; init; }
         public byte DefaultTpdoTransmissionType { get; init; }
+        public bool DisableDefaultRpdos { get; init; }
         public CanKit.Pro.CANopen.Application.CanOpenErrorBehaviorLayout? ErrorBehavior { get; init; }
         public int PdoCount { get; init; }
         public CanKit.Pro.CANopen.Application.CanOpenObjectAddress? RpdoTrigger { get; init; }
