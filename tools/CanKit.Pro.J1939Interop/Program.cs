@@ -133,18 +133,16 @@ internal sealed class InteropTests(ICanBusService service, string device, string
         return bytes;
     }
 
-    // FR-J1939-005. Address Claimed is consumed internally by the node, so verify
-    // reception on its shared CanKit service in addition to the independent trace.
+    // FR-J1939-005. Check discovery against the independent wire trace.
     private async Task DiscoverAsync(IJ1939Node node, Trace trace)
     {
         byte[] request = [0x00, 0xEE, 0x00];
-        using (var replies = service.Subscribe(e => e.Frame.IsExtendedFrame && (e.Frame.ID & 0x03FFFFFF) == 0xEEFF81))
+        using (var network = J1939Network.Observe(node))
         {
-            await node.RequestPgnAsync(0xEE00, cancellationToken: token);
+            var devices = await network.DiscoverAsync(TimeSpan.FromSeconds(1), token);
             (await trace.NextAsync(token)).Expect(0xEAFF80, request);
             (await trace.NextAsync(token)).Expect(0xEEFF81, NameBytes(Higher));
-            if (!await replies.WaitToReadAsync(token) || !replies.TryRead(out var reply) ||
-                !reply.Frame.Data.Span.SequenceEqual(NameBytes(Higher)))
+            if (!devices.Any(d => d.Name.Value == Higher && d.Address == Alternate))
                 throw new InvalidDataException("CanKit.Pro did not receive Linux's NAME at 0x81.");
         }
         Console.WriteLine("PASS CanKit.Pro discovered Linux");

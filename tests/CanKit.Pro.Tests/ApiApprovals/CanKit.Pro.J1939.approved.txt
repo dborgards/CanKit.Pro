@@ -34,6 +34,18 @@ namespace CanKit.Pro.J1939
         Claimed = 2,
         CannotClaim = 3,
     }
+    public sealed class J1939Device
+    {
+        public byte? Address { get; }
+        public System.DateTimeOffset LastSeen { get; }
+        public CanKit.Pro.Addressing.J1939Name Name { get; }
+    }
+    public sealed class J1939DeviceChangedEventArgs : System.EventArgs
+    {
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.Addressing.J1939Name> ConflictingNames { get; }
+        public CanKit.Pro.J1939.J1939Device Device { get; }
+        public CanKit.Pro.J1939.J1939Device? Previous { get; }
+    }
     public readonly struct J1939Message : System.IEquatable<CanKit.Pro.J1939.J1939Message>
     {
         public J1939Message(uint pgn, System.ReadOnlyMemory<byte> payload, byte priority = 6, byte sourceAddress = 254, byte destinationAddress = 255) { }
@@ -46,6 +58,16 @@ namespace CanKit.Pro.J1939
         public bool Equals(CanKit.Pro.J1939.J1939Message other) { }
         public override bool Equals(object? obj) { }
         public override int GetHashCode() { }
+    }
+    public sealed class J1939Network : System.IDisposable
+    {
+        public event System.EventHandler<System.Exception>? BackgroundExceptionOccurred;
+        public event System.EventHandler<CanKit.Pro.J1939.J1939DeviceChangedEventArgs>? DeviceChanged;
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CanKit.Pro.J1939.J1939Device>> DiscoverAsync(System.TimeSpan window, System.Threading.CancellationToken cancellationToken = default) { }
+        public void Dispose() { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.J1939.J1939Device> GetSnapshot() { }
+        public static CanKit.Pro.J1939.J1939Network Listen(CanKit.Pro.RawCan.ICanBusService service) { }
+        public static CanKit.Pro.J1939.J1939Network Observe(CanKit.Pro.J1939.IJ1939Node node) { }
     }
     public sealed class J1939NoAddressException : CanKit.Pro.J1939.J1939NodeException
     {
