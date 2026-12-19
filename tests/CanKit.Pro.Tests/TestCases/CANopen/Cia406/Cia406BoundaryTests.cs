@@ -62,6 +62,8 @@ public sealed class Cia406BoundaryTests
         Assert.Equal(OdDataType.Integer32, Cia406Objects.Get(0x6004, linear: true).DataType);
         Assert.Equal(OdDataType.Unsigned32, Cia406Objects.Get(0x6004).DataType);
         Assert.Equal(OdDataType.Unsigned40, Cia406Objects.Get(0x6510).DataType);
+        Assert.Equal(OdDataType.Unsigned32, Cia406Objects.Get(0x6502).DataType);
+        Assert.Equal(OdDataType.Unsigned64, Cia406Objects.Get(0x600A).DataType);
         Assert.Equal(OdDataType.Integer64, Cia406Objects.Get(0x6357, 254).DataType);
         Assert.Equal(OdDataType.Unsigned16, Cia406Objects.Get(0x6367, 254).DataType);
         Assert.Equal(OdAccess.ReadOnly, Cia406Objects.Get(0x6030).Access);

@@ -370,6 +370,19 @@ public sealed class Cia406DeviceTests
     }
 
     [Fact]
+    public void C3_rotary_reports_a_fitting_revolution_count_in_both_turn_objects()
+    {
+        using var rig = new Cia406Rig(new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = Cia406EncoderType.MultiTurnAbsolute,
+            Revolutions = 16,
+        });
+        Assert.Equal(16, rig.Value(0x6502));
+        Assert.Equal(16, rig.Value(0x6510));
+    }
+
+    [Fact]
     public void Physical_limit_bits_include_both_endpoints_without_a_work_area_violation()
     {
         using var rig = new Cia406Rig(new Cia406Configuration

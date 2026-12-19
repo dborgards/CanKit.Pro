@@ -161,8 +161,10 @@ internal sealed partial class Cia406Process
 
         Add(0x6500, required: true);
         Add(0x6501, _config.Resolution, required: true);
-        // 406-B Table 140, note a: 6510h supersedes 6502h even for a small turn count.
-        Add(0x6502, c3 && !_config.IsLinear ? 0 : _config.Revolutions, required: true);
+        // 6502h is UNSIGNED32. Zero means the turn count is carried only by 6510h,
+        // which is required when a C3 rotary count exceeds 32 bits.
+        bool extendedTurns = c3 && !_config.IsLinear && _config.Revolutions > uint.MaxValue;
+        Add(0x6502, extendedTurns ? 0 : _config.Revolutions, required: true);
         if (scalable)
         {
             Add(0x6503);

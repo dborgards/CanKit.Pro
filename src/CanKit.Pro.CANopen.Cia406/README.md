@@ -81,9 +81,9 @@ physical endpoint sets bit 0, even at rotary position zero. Bits 1 and 2
 report a strict crossing of the work area limits. The endpoint flag alone
 does not raise a position alarm.
 
-For a C3 rotary encoder, 6510h holds the number of revolutions even when
-the count fits in 32 bits. With 6510h present, 6502h reports zero (406-B
-Table 140 note a and Table A.4).
+For a C3 rotary encoder, 6510h holds the number of revolutions. 6502h
+reports the same count when it fits in 32 bits. When the count exceeds
+32 bits, 6502h reports zero and readers use 6510h.
 
 The high-resolution measuring range at 600Ah counts distinguishable steps.
 It admits any nonzero UNSIGNED64 value. The shared parameter API uses a
@@ -131,9 +131,9 @@ where the supplied editions differ.
   unsupported layout or invalid pair. A historical sample makes no claim about
   current safety. Safety writes, SRDO production and certification are outside
   this package. A peer can observe a device advertising default or custom
-  SRDO mapping. Local `FromDescription` attachment rejects those identities
-  explicitly because a simulated encoder cannot fulfil the advertised
-  producer role. It preserves the original device description.
+  SRDO mapping. Local `FromDescription` attachment accepts those identities
+  so a matching EDS can be adopted, and it preserves the original device
+  description. The simulated encoder still does not produce SRDOs.
 
 ## J1939
 

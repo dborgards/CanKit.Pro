@@ -254,26 +254,55 @@ public sealed class Cia406DescriptionTests
     }
 
     [Theory]
+    [InlineData(0x07)]
     [InlineData(0x30)]
     [InlineData(0x38)]
     [InlineData(0x3F)]
-    public void Safety_identity_can_be_observed_but_cannot_be_advertised_by_a_local_encoder(int mapping)
+    public void FromDescription_adopts_valid_mapping_identities_including_safety_encoders(int mapping)
     {
         var config = new Cia406Configuration();
         var type = new CanOpenDeviceType(config.DeviceType.Value | ((uint)mapping << 24));
         using var rig = new Cia406Rig(config);
         var peer = new Cia406Profile().CreatePeer(rig.Node, 17, new CanOpenLogicalDevice(0, type));
-        Assert.True(peer.SupportsSafety);
+        Assert.Equal(mapping >= 0x30, peer.SupportsSafety);
 
         var host = Generated(config);
         host.ObjectDictionary.AddU32(0x67FF, 0, type.Value, OdAccess.ReadOnly);
-        var error = Assert.Throws<ArgumentException>(() => Cia406Device.FromDescription(config).Attach(host));
-        Assert.Contains("cannot produce SRDOs", error.Message);
+        var encoder = Cia406Device.FromDescription(config);
+        encoder.Attach(host);
+        encoder.SetMeasurement(21);
         Assert.Equal(type.Value, host.ObjectDictionary.ReadUnsigned(0x67FF, 0));
+        Assert.Equal(21u, host.ObjectDictionary.ReadUnsigned(0x6004, 0));
     }
 
     [Fact]
-    public void C3_rotary_uses_the_extended_turn_object_even_when_the_count_fits_in_a_byte()
+    public void FromDescription_still_rejects_reserved_mapping_bits()
+    {
+        var config = new Cia406Configuration();
+        var host = Generated(config);
+        host.ObjectDictionary.AddU32(0x67FF, 0, config.DeviceType.Value | (1u << 24), OdAccess.ReadOnly);
+        Assert.Throws<ArgumentException>(() => Cia406Device.FromDescription(config).Attach(host));
+    }
+
+    [Fact]
+    public void High_resolution_span_write_accepts_unsigned_values_with_the_top_bit_set()
+    {
+        var encoder = new Cia406Device(new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = Cia406EncoderType.MultiTurnHighResolution,
+            Resolution = 16,
+            Revolutions = 2,
+        });
+        var host = new Host();
+        encoder.Attach(host);
+        byte[] span = CanOpenValueCodec.Encode(OdDataType.Unsigned64, unchecked((long)(1UL << 63)));
+        Assert.True(encoder.ValidateWrite(0x600A, 0, span, false).Store);
+        Assert.Equal(SdoAbortCode.ValueRangeExceeded, encoder.ValidateWrite(0x600A, 0, new byte[8], false).Abort);
+    }
+
+    [Fact]
+    public void C3_rotary_keeps_the_revolution_count_in_6502h_when_it_fits_in_32_bits()
     {
         var host = Generated(new Cia406Configuration
         {
@@ -281,7 +310,21 @@ public sealed class Cia406DescriptionTests
             EncoderType = Cia406EncoderType.MultiTurnAbsolute,
             Revolutions = 8,
         });
-        Assert.Equal(0u, host.ObjectDictionary.ReadUnsigned(0x6502, 0));
+        Assert.Equal(8u, host.ObjectDictionary.ReadUnsigned(0x6502, 0));
         Assert.Equal(8, CanOpenValueCodec.Decode(OdDataType.Unsigned40, host.ObjectDictionary.ReadRaw(0x6510, 0)));
+    }
+
+    [Fact]
+    public void C3_rotary_clears_6502h_only_when_the_turn_count_exceeds_32_bits()
+    {
+        var host = Generated(new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = Cia406EncoderType.MultiTurnHighResolution,
+            Resolution = 1,
+            Revolutions = 1L << 32,
+        });
+        Assert.Equal(0u, host.ObjectDictionary.ReadUnsigned(0x6502, 0));
+        Assert.Equal(1L << 32, CanOpenValueCodec.Decode(OdDataType.Unsigned40, host.ObjectDictionary.ReadRaw(0x6510, 0)));
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using CanKit.Pro.CANopen;
+using CanKit.Pro.CANopen.Application;
 using CanKit.Pro.CANopen.Cia406;
 using CanKit.Pro.CANopen.Lss;
 using CanKit.Pro.CANopen.Safety;
@@ -76,6 +77,8 @@ public sealed class Cia406IntegrationTests
         Assert.Equal((1L << 61) - 1, rig.Value(0x6008));
         Assert.Equal(24, rig.Value(0x6004));
         Assert.Throws<ArgumentException>(() => rig.Od.WriteRaw(0x600A, 0, new byte[8]));
+        rig.Od.WriteRaw(0x600A, 0, CanOpenValueCodec.Encode(OdDataType.Unsigned64, unchecked((long)(1UL << 63))));
+        Assert.Equal(1UL << 63, unchecked((ulong)rig.Value(0x600A)));
         Assert.Throws<ArgumentException>(() => rig.Od.WriteRaw(0x6009, 0, Enumerable.Repeat(byte.MaxValue, 8).ToArray()));
         Assert.Equal((uint)SdoAbortCode.ValueRangeExceeded, AbortCode(await rig.DownloadU16Async(0x6000, 0, 0x8000)));
         Assert.Equal(16, rig.Value(0x6500));
