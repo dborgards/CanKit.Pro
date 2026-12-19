@@ -124,6 +124,9 @@ public sealed partial class Cia404Device
             _ => value & (int)Read(0x6161, c),
         };
         var state = _channels[c];
+        // A sensor fault freezes the published PV. Its raw sample is not a calibration reference.
+        // Acknowledge dictionary changes independently of the sensor state.
+        if (state.SensorFault) bits &= 8;
         if ((bits & 2) != 0)
         {
             double baseline = BaseValue(c);

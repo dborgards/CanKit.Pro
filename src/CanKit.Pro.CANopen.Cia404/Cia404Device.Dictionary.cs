@@ -22,11 +22,15 @@ public sealed partial class Cia404Device
                 bool header = obj.IsArray && sub == 0;
                 var type = obj.EntryType(sub);
                 var access = header ? OdAccess.ReadOnly : obj.Access;
+                // CiA 404-2 Table 10 allows rw or const. A generated device has fixed capacity.
                 if (index == 0x61E0) access = OdAccess.ReadOnly;
                 if (_fromDescription)
                 {
-                    if (!od.TryGet(index, sub, out var item) || item.DataType != type || item.Access != access)
+                    if (!od.TryGet(index, sub, out var item) || item.DataType != type)
                         throw new ArgumentException($"Missing or incompatible entry at {index:X4}h:{sub:X2}.", "options");
+                    if (index == 0x61E0 && item.Access == OdAccess.ReadWrite) access = OdAccess.ReadWrite;
+                    if (item.Access != access)
+                        throw new ArgumentException($"Incompatible access at {index:X4}h:{sub:X2}.", "options");
                     if (!ValidInitial(index, item, header))
                         throw new ArgumentException($"Invalid initial value at {index:X4}h:{sub:X2}.", "options");
                 }
@@ -265,13 +269,19 @@ public sealed partial class Cia404Device
         };
     }
 
+    private bool UsesIndex(ushort index)
+    {
+        int offset = index & 0xFFF;
+        return Cia404Objects.IsBanked(offset) ? index == X(offset) : index < 0x7000;
+    }
+
     /// <inheritdoc />
     public OdWriteDecision ValidateWrite(ushort index, byte subindex, byte[] value, bool isOwnWrite)
     {
         if (isOwnWrite || _host is not { } host || !host.ObjectDictionary.TryGet(index, subindex, out var entry))
             return OdWriteDecision.Accept;
         if (entry.Access == OdAccess.ReadOnly) return OdWriteDecision.Reject(SdoAbortCode.AttemptWriteReadOnly);
-        if (!Cia404Objects.TryGet(index, out var obj) || OdEntryLayout.FixedSize(obj.DataType) <= 0)
+        if (!UsesIndex(index) || !Cia404Objects.TryGet(index, out var obj) || OdEntryLayout.FixedSize(obj.DataType) <= 0)
             return OdWriteDecision.Accept;
         if (value.Length != OdEntryLayout.FixedSize(obj.DataType))
             return OdWriteDecision.Reject(SdoAbortCode.DataTypeLengthMismatch);
@@ -286,6 +296,7 @@ public sealed partial class Cia404Device
 
     private bool Compatible(ObjectDictionary od, ushort index, byte c, double v)
     {
+        if (index == 0x61E0) return (byte)v == _config.Channels;
         if (index is >= 0x6500 and <= 0x65FF && (index & 15) is 3 or 5)
         {
             uint link = (uint)v;

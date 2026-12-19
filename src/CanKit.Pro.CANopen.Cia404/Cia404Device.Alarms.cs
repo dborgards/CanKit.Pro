@@ -6,6 +6,7 @@ public sealed partial class Cia404Device
 {
     private struct AlarmState
     {
+        internal int Type;
         internal bool Active;
         internal bool Armed;
         internal TimeSpan? Reached;
@@ -70,7 +71,7 @@ public sealed partial class Cia404Device
             int type = (int)Read(A(8), c);
             var actions = (Cia404AlarmAction)Read(A(9), c);
             bool before = alarm.Active;
-            if ((reset & (1 << i)) != 0) alarm = default;
+            if ((reset & (1 << i)) != 0 || alarm.Type != type) alarm = new AlarmState { Type = type };
             bool next = Compare(type & 15, input, reference, Read(X(offset + 10), c),
                 Read(X(offset + 11), c, 1), alarm.Active, state.SensorFault);
             if (!next) alarm.Armed = true;

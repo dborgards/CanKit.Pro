@@ -162,4 +162,21 @@ public class Cia404AlarmTests
         AbortCode(await rig.DownloadU8Async(0x6509, 1, 16)).Should().Be(range);
         AbortCode(await rig.DownloadU8Async(0x660C, 1, 9)).Should().Be(range);
     }
+
+    [Fact]
+    public void Rewriting_the_same_type_preserves_an_active_after_clear_alarm()
+    {
+        using var rig = new Cia404Rig(new Cia404Configuration { Blocks = Alarm });
+        rig.Write(0x950A, 10);
+        rig.Write(0x6508, (byte)Cia404AlarmType.AboveAfterClear);
+        rig.Write(0x9500, 15);
+        rig.Read(0x6600).Should().Be(1);
+        rig.Write(0x6508, (byte)Cia404AlarmType.AboveAfterClear);
+        rig.Read(0x6600).Should().Be(1);
+        rig.Write(0x6508, (byte)Cia404AlarmType.DifferenceAboveAfterClear);
+        rig.Read(0x6600).Should().Be(0);
+        rig.Write(0x9500, 0);
+        rig.Write(0x9500, 15);
+        rig.Read(0x6600).Should().Be(1);
+    }
 }

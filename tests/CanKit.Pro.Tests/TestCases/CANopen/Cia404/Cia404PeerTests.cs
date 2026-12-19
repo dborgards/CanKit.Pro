@@ -7,6 +7,7 @@ using AwesomeAssertions;
 using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopen.Application;
 using CanKit.Pro.CANopen.Cia404;
+using CanKit.Pro.CANopen.Nmt;
 using CanKit.Pro.CANopen.Sdo;
 using CanKit.Pro.RawCan;
 using CanKit.Pro.Tests.Infrastructure;
@@ -175,20 +176,20 @@ public class Cia404PeerTests
     }
 
     [Fact]
-    public void Euromap_description_validates_channel_count_and_preserves_independent_alarm_source()
+    public async Task Euromap_description_validates_channel_count_and_preserves_independent_alarm_source()
     {
         var config = new Cia404Configuration
         {
             Blocks = Cia404Blocks.AnalogInput | Cia404Blocks.Alarm,
             Function = Cia404Function.Euromap75,
         };
-        CanOpenDeviceDescription Description(int channelCount)
+        CanOpenDeviceDescription Description(int channelCount, string access = "const")
         {
             var eds = new StringBuilder(CanOpenFixtures.Text(Fixture)
                 .Replace("0x80020194", "0x81220194")
                 .Replace("SupportedObjects=12", "SupportedObjects=19")
                 .Replace("12=0x9140", "12=0x9140\n13=0x61E0\n14=0x9500\n15=0x6503\n16=0x6508\n17=0x6509\n18=0x950A\n19=0x6600"));
-            eds.Append($"\n[61E0]\nParameterName=Channels\nObjectType=7\nDataType=5\nAccessType=ro\nDefaultValue={channelCount}\n");
+            eds.Append($"\n[61E0]\nParameterName=Channels\nObjectType=7\nDataType=5\nAccessType={access}\nDefaultValue={channelCount}\n");
             AppendArray(eds, 0x9500, 4, "rw");
             AppendArray(eds, 0x6503, 7, "rw");
             AppendArray(eds, 0x6508, 5, "rw");
@@ -199,7 +200,12 @@ public class Cia404PeerTests
         }
 
         Assert.Throws<ArgumentException>(() => new Cia404Rig(config, Description(2))).Message.Should().Contain("61E0h");
+        using var writable = new Cia404Rig(config, Description(1, "rw"));
+        await writable.WriteU8Async(0x61E0, 0, 1);
+        AbortCode(await writable.DownloadU8Async(0x61E0, 0, 2)).Should().Be((uint)SdoAbortCode.ValueRangeExceeded);
+        writable.Read(0x61E0, 0).Should().Be(1);
         using var rig = new Cia404Rig(config, Description(1));
+        AbortCode(await rig.DownloadU8Async(0x61E0, 0, 1)).Should().Be((uint)SdoAbortCode.AttemptWriteReadOnly);
         rig.Write(0x950A, 10);
         rig.Write(0x6508, (byte)Cia404AlarmType.AboveOrEqual);
         rig.Sample(20);
@@ -208,5 +214,25 @@ public class Cia404PeerTests
         rig.Read(0x6600).Should().Be(1);
         rig.Sample(0, fault: true);
         rig.Read(0x6600).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(NmtCommand.ResetNode)]
+    [InlineData(NmtCommand.ResetCommunication)]
+    public async Task Persistent_sensor_fault_reapplies_the_described_stop_reaction_after_boot(NmtCommand reset)
+    {
+        string eds = CanOpenFixtures.Text(Fixture);
+        string section = eds.Substring(eds.IndexOf("[1029sub3]", StringComparison.Ordinal));
+        section = section.Substring(0, section.IndexOf("[1029sub4]", StringComparison.Ordinal));
+        var description = CanOpenDeviceDescription.ParseEds(eds.Replace(section, section.Replace("DefaultValue=0", "DefaultValue=2")));
+        using var rig = new Cia404Rig(new Cia404Configuration(), description);
+        await rig.StartAsync();
+        rig.Sample(10, fault: true);
+        rig.Node.State.Should().Be(NmtState.Stopped);
+        await rig.ResetAsync(reset);
+        rig.Node.State.Should().Be(NmtState.Stopped);
+        rig.Sample(11);
+        await rig.ResetAsync(reset);
+        rig.Node.State.Should().Be(NmtState.PreOperational);
     }
 }

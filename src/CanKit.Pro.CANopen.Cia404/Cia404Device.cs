@@ -19,7 +19,7 @@ public sealed partial class Cia404Device : ICanOpenApplication
     private readonly double _maximum;
     private readonly ChannelState[] _channels;
     private readonly List<CanOpenObjectAddress> _changed = new();
-    private readonly Dictionary<ushort, HashSet<int>> _errors = new();
+    private readonly Dictionary<ushort, (byte ErrorClass, HashSet<int> Causes)> _errors = new();
     private ICanOpenApplicationHost? _host;
     private bool _fromDescription;
     private bool _fault;
@@ -205,7 +205,7 @@ public sealed partial class Cia404Device : ICanOpenApplication
     /// <inheritdoc />
     public void OnEntriesWritten(IReadOnlyList<CanOpenWrittenEntry> entries)
     {
-        foreach (var group in entries.GroupBy(e => e.Address.Subindex))
+        foreach (var group in entries.Where(e => UsesIndex(e.Address.Index)).GroupBy(e => e.Address.Subindex))
         {
             byte c = group.Key;
             if (c == 0 || c > _config.Channels) continue;
@@ -227,10 +227,6 @@ public sealed partial class Cia404Device : ICanOpenApplication
                     case 3: outputs |= AnalogOutput; break;
                     case 4: controller = true; break;
                     case 5:
-                        if ((offset & 15) == 8 && ((offset >> 4) & 15) < _channels[c].Alarms.Length)
-                            _channels[c].Alarms[(offset >> 4) & 15].Armed = false;
-                        alarm = true;
-                        break;
                     case 6:
                     case 15: alarm = true; break;
                 }
@@ -264,7 +260,15 @@ public sealed partial class Cia404Device : ICanOpenApplication
     public void OnRpdoReceived(int pdoNumber) { }
 
     /// <inheritdoc />
-    public void OnNmtStateChanged(NmtState previous, NmtState current) => UpdateFault();
+    public void OnNmtStateChanged(NmtState previous, NmtState current)
+    {
+        UpdateFault();
+        // The host ignores state requests during OnReset. Reapply 1029h for causes
+        // still present after boot-up, without raising a second EMCY.
+        if (previous != NmtState.Initializing) return;
+        foreach (var error in _errors.Values.Where(e => e.Causes.Count > 0))
+            ApplyErrorBehavior(error.ErrorClass);
+    }
 
     /// <inheritdoc />
     public void OnCommunicationFailureChanged(bool active) => UpdateFault();
@@ -307,7 +311,8 @@ public sealed partial class Cia404Device : ICanOpenApplication
     // The host tracks one active error per code. A second channel must not clear the first.
     private void Error(ushort code, byte c, bool active, byte errorClass, byte detail = 0)
     {
-        if (!_errors.TryGetValue(code, out var causes)) _errors[code] = causes = new();
+        if (!_errors.TryGetValue(code, out var error)) _errors[code] = error = (errorClass, new HashSet<int>());
+        var causes = error.Causes;
         int key = c * 256 + detail;
         if (!active)
         {
@@ -316,6 +321,11 @@ public sealed partial class Cia404Device : ICanOpenApplication
         }
         if (!causes.Add(key)) return;
         Host.RaiseError(code, 1, new byte[] { c, detail });
+        ApplyErrorBehavior(errorClass);
+    }
+
+    private void ApplyErrorBehavior(byte errorClass)
+    {
         if (errorClass != 0 && Host.ErrorBehaviorTarget(errorClass) is { } target) Host.RequestNmtState(target);
     }
 }

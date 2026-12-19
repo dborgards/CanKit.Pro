@@ -425,4 +425,41 @@ public class Cia404DeviceTests
         rig.Write(0x6122, float.Epsilon);
         rig.Read(0x6122).Should().Be(float.Epsilon);
     }
+
+    [Fact]
+    public void Sensor_fault_blocks_zero_and_tare_for_both_command_paths()
+    {
+        using var rig = new Cia404Rig(new Cia404Configuration { EnableOnBoot = true });
+        rig.Write(0x6127, 3);
+        rig.Write(0x9138, 4);
+        rig.Write(0x6161, 14);
+        rig.Sample(10);
+        rig.Sample(999, fault: true);
+        rig.Write(0x6125, Cia404Signatures.Zero);
+        rig.Write(0x6139, Cia404Signatures.Tare);
+        rig.Write(0x6160, 14);
+        rig.Read(0x6127).Should().Be(3);
+        rig.Read(0x9138).Should().Be(4);
+        rig.Read(0x6150).Should().Be((byte)Cia404InputStatus.Invalid);
+        rig.Sample(15);
+        rig.Read(0x9130).Should().Be(18);
+        rig.Read(0x9140).Should().Be(14);
+        rig.Write(0x6160, 4);
+        rig.Read(0x9140).Should().Be(0);
+    }
+
+    [Fact]
+    public void Writes_in_other_numeric_banks_do_not_recalculate_the_selected_bank()
+    {
+        using var rig = new Cia404Rig(new Cia404Configuration { Blocks = AnalogInput | AnalogOutput, EnableOnBoot = true });
+        rig.Od.AddRaw(0x7300, 1, OdDataType.Integer16, new byte[2], OdAccess.ReadWrite, false);
+        rig.Od.AddRaw(0x6138, 1, OdDataType.Real32, new byte[4], OdAccess.ReadWrite, false);
+        rig.Write(0x9330, 33);
+        rig.Write(0x7300, 10);
+        rig.Device.ReadAnalogOutput(1).Should().Be(33);
+        rig.Write(0x6138, 3.5);
+        rig.Read(0x6150).Should().Be(0);
+        rig.Write(0x9138, 7);
+        rig.Read(0x6150).Should().Be((byte)Cia404InputStatus.DictionaryChanged);
+    }
 }

@@ -71,7 +71,10 @@ and outputs start disabled unless `EnableOnBoot` is set. To adopt a description,
 use `Cia404Device.FromDescription(configuration)` and pass the EDS or DCF
 to the node. Its entries, initial values and PDO configuration apply. The
 simulator checks the device type, required arrays, access, types and parameter
-relationships at attachment.
+relationships at attachment. Writes to other numeric banks leave the selected
+bank unchanged. For EUROMAP, the generated channel count at `61E0h` is constant.
+An EDS may also declare it writable (CiA 404-2 Table 10). The simulator accepts
+only the configured count because its channel arrays have fixed lengths.
 
 - **Analog input.** Enable a channel at `6112h`. The simulator applies gain
   and offset (`6126h`, `6127h`) or two-point scaling (`TwoPointScaling`,
@@ -81,6 +84,7 @@ relationships at attachment.
   sends the four bytes for `tara` per CiA 404-1 Figure 16 and DS404 v1.2.
   Control bits at `6160h` require the corresponding mask bits at `6161h`.
   A sensor fault retains the last published value and sets the invalid bit.
+  Zero and tare commands leave calibration unchanged until the fault clears.
 - **Events.** A positive delta at `x133h` requests a TPDO when accumulated
   change reaches the delta. The reference is the last event request, even
   when transmission is disabled or inhibited. Set the lower limit below

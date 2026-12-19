@@ -40,11 +40,14 @@ public static class Cia404Objects
     public static Cia404ObjectDefinition Get(ushort index) => TryGet(index, out var item)
         ? item : throw new ArgumentOutOfRangeException(nameof(index));
 
+    // Every banked object has an INTEGER16 entry. Fixed objects share the 6000h area with REAL32.
+    internal static bool IsBanked(int offset) => Objects.ContainsKey((ushort)(0x7000 + offset));
+
     /// <summary>Resolves an xNNNh object. Pass the low three hexadecimal digits, e.g. 130h.</summary>
     public static ushort Numeric(int offset, OdDataType type)
     {
         int bank = Cia404Codec.Layout(type).Bank;
-        if (offset is < 0 or > 0xFFF || !Objects.ContainsKey((ushort)(0x7000 + offset)))
+        if (offset is < 0 or > 0xFFF || !IsBanked(offset))
             throw new ArgumentOutOfRangeException(nameof(offset));
         return (ushort)(bank + offset);
     }
