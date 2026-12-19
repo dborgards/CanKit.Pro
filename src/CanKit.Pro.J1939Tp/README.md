@@ -11,7 +11,9 @@ against the specifications; they are unlisted and deprecated on nuget.org and sh
 
 **Validated:** TP.BAM and TP.CM sessions, the T1–T4 timers, Connection Abort codes and retransmission, by the test suite in `tests/CanKit.Pro.Tests`, between instances of this implementation over `CanKit.Adapter.Virtual`, directly or through a controllable bus double.
 
-**Not validated:** Interoperation with third-party J1939 nodes and J1939-21 conformance testing. Nothing in this package has run against real CAN hardware, a conformance tester or a third-party implementation: the test project references `CanKit.Adapter.Virtual` and no hardware adapter.
+The separate [SocketCAN interoperability tests](https://github.com/dborgards/CanKit.Pro/tree/main/tools/CanKit.Pro.J1939Interop) run against the Linux kernel J1939 stack on `vcan`. They check byte-for-byte reassembly and the BAM and RTS/CTS frame sequences in both directions, including EndOfMsgAck for addressed transfers.
+
+**Not validated:** Physical CAN timing and arbitration, interoperability with hardware ECUs or SAE J1939/82 conformance.
 
 - **TP.BAM** (Broadcast Announce Message) — one sender pushes an up-to-1785-byte PDU to every node on the bus, no acknowledgement (FR-TP-030).
 - **TP.CM** (Connection Mode: RTS / CTS / EndOfMsgAck / Connection Abort) — point-to-point, with block-size negotiation and end-of-message acknowledgement (FR-TP-031).

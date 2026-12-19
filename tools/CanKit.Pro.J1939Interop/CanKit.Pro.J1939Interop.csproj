@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/CanKit.Pro.J1939/CanKit.Pro.J1939.csproj" />
+    <ProjectReference Include="../../src/CanKit.Pro.RawCan/CanKit.Pro.RawCan.csproj" />
+    <PackageReference Include="CanKit.Core" />
+    <PackageReference Include="CanKit.Adapter.SocketCAN" />
+  </ItemGroup>
+
+</Project>
