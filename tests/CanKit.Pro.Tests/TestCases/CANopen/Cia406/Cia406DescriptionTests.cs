@@ -327,4 +327,25 @@ public sealed class Cia406DescriptionTests
         Assert.Equal(0u, host.ObjectDictionary.ReadUnsigned(0x6502, 0));
         Assert.Equal(1L << 32, CanOpenValueCodec.Decode(OdDataType.Unsigned40, host.ObjectDictionary.ReadRaw(0x6510, 0)));
     }
+
+    [Fact]
+    public void C3_adoption_reads_the_extended_turn_count_when_6502h_is_zero()
+    {
+        var config = new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = Cia406EncoderType.MultiTurnHighResolution,
+            Resolution = 1,
+            Revolutions = 1L << 32,
+        };
+        var host = Generated(config);
+        var encoder = Cia406Device.FromDescription(config);
+        encoder.Attach(host);
+        encoder.SetMeasurement(0, highResolution: (1L << 32) - 1);
+        Assert.Equal((1L << 32) - 1, CanOpenValueCodec.Decode(OdDataType.Unsigned64, host.ObjectDictionary.ReadRaw(0x6008, 0)));
+
+        host.ObjectDictionary.AddRaw(0x6510, 0, OdDataType.Unsigned40,
+            CanOpenValueCodec.Encode(OdDataType.Unsigned40, 8), OdAccess.ReadOnly);
+        Assert.Throws<ArgumentException>(() => Cia406Device.FromDescription(config).Attach(host));
+    }
 }
