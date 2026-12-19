@@ -52,7 +52,8 @@ public sealed record J1939SpnDefinition(
     public void Write(Span<byte> payload, double value)
     {
         ulong mask = FieldMask();
-        if (!IsFinite(Resolution) || Resolution == 0)
+        // Reject both signed zeros. Even the smallest nonzero scale can encode a measurement.
+        if (!IsFinite(Resolution) || Resolution.Equals(0d))
             throw new ArgumentOutOfRangeException(nameof(Resolution), "Resolution must be finite and nonzero.");
         if (!IsFinite(Offset))
             throw new ArgumentOutOfRangeException(nameof(Offset), "Offset must be finite.");

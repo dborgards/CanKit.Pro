@@ -139,6 +139,21 @@ public class J1939SpnWriteTests
         => Reject(bytes => (Field(16) with { Resolution = resolution, Offset = offset }).Write(bytes, value));
 
     [Fact]
+    public void Resolution_Rejects_Both_Zeros_But_Accepts_The_Smallest_Signed_Scales()
+    {
+        foreach (double sign in new[] { -1d, 1d })
+        {
+            var zero = Field(8) with { Resolution = sign * 0d };
+            Reject(bytes => zero.Write(bytes, 0));
+
+            var tiny = Field(8) with { Resolution = sign * double.Epsilon };
+            var buffer = new byte[3];
+            tiny.Write(buffer, tiny.Resolution);
+            Assert.Equal(1UL, tiny.Extract(buffer).Raw);
+        }
+    }
+
+    [Fact]
     public void Field_Validation_Precedes_Writing()
     {
         Reject(bytes => Field(0).Write(bytes, 0));

@@ -6192,6 +6192,26 @@ public class J1939NodeTests : IClassFixture<VirtualAdapterFixture>
     }
 
     [Fact]
+    public async Task Disposing_A_Periodic_Send_During_Its_Tick_Prevents_Rearming()
+    {
+        using var clock = new VirtualClock();
+        using var bus = ControllableBus.EchoCapable(NewSession());
+        using var service = new CanBusService(bus);
+        var actor = clock.NewActor();
+        using var node = new J1939NodeImpl(service, new J1939NodeOptions(Name(1)), ownsService: false, actor);
+        await ClaimOnClockAsync(node, clock, actor, 0x31, node.Options.ClaimAnnounceTimeout);
+
+        var period = TimeSpan.FromMilliseconds(20);
+        using var handle = node.StartUpdatablePeriodicSend(new J1939Message(0xF004, new byte[8]), period);
+        node.BeforePeriodicRearm = handle.Dispose;
+        await clock.AdvanceAsync(period);
+        await WaitForAnnouncesAsync(() => node.PeriodicEmissionsCompleted, 1);
+        Assert.Null(await actor.NextTimerDelayAsync());
+        await clock.AdvanceAsync(period);
+        Assert.Equal(1, node.PeriodicEmissionsStarted);
+    }
+
+    [Fact]
     public async Task A_Periodic_Cancellation_Callback_Failure_Is_Observable_After_Stopping_The_Timer()
     {
         using var clock = new VirtualClock();

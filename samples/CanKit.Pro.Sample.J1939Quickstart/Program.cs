@@ -116,10 +116,10 @@ Step("A. Broadcast engine speed every 20 ms and change it from 1500 to 1800 rpm"
         new J1939Message(Eec1Pgn, Eec1(1500), priority: 3), TimeSpan.FromMilliseconds(20));
     Console.WriteLine($"   B received {DescribeEngineSpeed(await first)}");
 
-    // A previous emission may still be on its way. Wait for the changed reading.
-    var changed = NextMessage(nodeB, m => m.Pgn == Eec1Pgn &&
-        engineSpeed.Extract(m.Payload.Span).GetValueOrDefault() == 1800, cts.Token);
-    schedule.UpdatePayload(Eec1(1800));
+    // A previous emission may still be on its way. Wait for the new EEC1 bytes.
+    var updated = Eec1(1800);
+    var changed = NextMessage(nodeB, m => m.Pgn == Eec1Pgn && m.Payload.Span.SequenceEqual(updated), cts.Token);
+    schedule.UpdatePayload(updated);
     Console.WriteLine($"   B received {DescribeEngineSpeed(await changed)}");
 }
 

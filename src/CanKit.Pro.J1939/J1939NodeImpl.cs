@@ -1571,6 +1571,9 @@ internal sealed class J1939NodeImpl : IJ1939Node
     /// </summary>
     internal Action? AfterPeriodicScheduleStarted;
 
+    // Tests can dispose a handle after its tick fired but before it arms its successor.
+    internal Action? BeforePeriodicRearm;
+
     // =========================================================================================
     // Wire helpers
     // =========================================================================================
@@ -2329,7 +2332,19 @@ internal sealed class J1939NodeImpl : IJ1939Node
         {
             // First emission after one full period, then on the fixed-rate grid.
             _nextAnchorTicks = _owner._time.GetTimestamp() + _periodTicks;
-            _tick = _owner._deadlines.Arm(_owner.TimeSpanFromTicks(_periodTicks), OnTick);
+            ArmTick(_owner.TimeSpanFromTicks(_periodTicks));
+        }
+
+        private void ArmTick(TimeSpan delay)
+        {
+            // Dispose removes this schedule under the same gate before cancelling its
+            // tick. Either it sees the new deadline or we never arm one. This also keeps
+            // a fast first tick from publishing its successor before Start stores it.
+            lock (_owner._schedulesGate)
+            {
+                if (Volatile.Read(ref _disposed) != 0) return;
+                _tick = _owner._deadlines.Arm(delay, OnTick);
+            }
         }
 
         private void OnTick()
@@ -2376,8 +2391,6 @@ internal sealed class J1939NodeImpl : IJ1939Node
 
         private void Reschedule()
         {
-            if (Volatile.Read(ref _disposed) != 0) return;
-
             // Advance the anchor by whole periods until it is back in the future, coalescing
             // any ticks that fell behind (keeps the long-run rate at exactly 1/period).
             var now = _owner._time.GetTimestamp();
@@ -2390,10 +2403,8 @@ internal sealed class J1939NodeImpl : IJ1939Node
             // Called from the tick that just fired. That deadline has resolved, and Deadline.Rearm
             // refuses one that has left Pending, so the next tick is always a new deadline: the
             // re-arm attempt this replaced could never succeed (#355, J-8).
-            var next = _owner._deadlines.Arm(delay, OnTick);
-            Interlocked.Exchange(ref _tick, next);
-            // Dispose can race this turn and cancel the already expired tick.
-            if (Volatile.Read(ref _disposed) != 0) next.Dispose();
+            _owner.BeforePeriodicRearm?.Invoke();
+            ArmTick(delay);
         }
 
         // Actor loop, from the node's teardown: the tick goes, the handle stays the caller's. A
