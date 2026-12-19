@@ -55,7 +55,7 @@ For DM1 and DM2 fault codes and lamp states, pass received messages to the optio
   there is an open question: the review behind #355 cited §4.2.2 from memory,
   and the text has not been checked. Until it is, only a global request is
   answered during the arbitration window.
-- **Request-PGN** (PGN 0xEA00) send and receive (**FR-J1939-005**).
+- **Request-PGN** (PGN 0xEA00) transmission, directed replies and global collection (**FR-J1939-005**).
 - **[Network discovery](#network-discovery)** tracks participants by NAME across address
   changes and supports both passive observation and a global scan.
 - **Auto-routing** to J1939-TP for payloads > 8 bytes; direct 29-bit frames
@@ -122,7 +122,7 @@ await node.SendAsync(new J1939Message(pgn: 0xFEF0, payload: new byte[] { 1, 2, 3
 // Multi-frame PGN (> 8 bytes) auto-routes through J1939-TP.
 await node.SendAsync(new J1939Message(pgn: 0xFECA, payload: new byte[64]));
 
-// Request-PGN.
+// Send a request and wait only for transmission confirmation.
 await node.RequestPgnAsync(requestedPgn: 0xFEF1, destinationAddress: 0xFF);
 
 // SPN extraction (little-endian, physical = raw * resolution + offset).
@@ -155,6 +155,66 @@ returned value is always the bit pattern as read off the wire, so the exact
 code can still be logged or forwarded. `J1939Spn.Classify` exposes the range
 check on its own, and `J1939SpnDefinition` carries an `IsSigned` flag so the
 catalog decodes signed parameters too.
+
+## Request a PGN and wait for replies
+
+On a node opened by `J1939Node.Open` with a claimed address, ask one ECU for
+engine temperature. A single-frame reply to this request is broadcast.
+
+```csharp
+try
+{
+    var reply = await node.RequestAsync(pgn: 0xFEEE, destinationAddress: 0x00,
+        timeout: TimeSpan.FromSeconds(1), cancellationToken: ct);
+    if (reply.Kind == J1939ResponseKind.Data)
+        Console.WriteLine($"Engine temperature data from 0x{reply.SourceAddress:X2}, {reply.Message.Payload.Length} bytes");
+    else
+        Console.WriteLine($"ECU answered with {reply.Kind}");
+}
+catch (J1939RequestTimeoutException)
+{
+    Console.WriteLine("Engine temperature unknown");
+}
+```
+
+To ask every ECU, send one global request (destination `0xFF`). The result
+contains the first reply from each source in receive order. A NACK counts for
+its sender and leaves the window open for other ECUs. Silence after a confirmed
+send produces an empty list.
+
+```csharp
+var replies = await node.RequestAllAsync(pgn: 0xFEEE,
+    responseWindow: TimeSpan.FromSeconds(1), cancellationToken: ct);
+foreach (var reply in replies)
+    Console.WriteLine($"0x{reply.SourceAddress:X2} returned {reply.Kind}");
+```
+
+The node registers before sending PGN 59904. When the bus service supplies a
+handoff timestamp, frames received before the driver call are excluded.
+The node normalizes the requested PGN
+by clearing the destination byte for PDU1. It accepts data addressed to this
+node or broadcast, from the specified remote source for a directed request.
+An acknowledgement (PGN 59392) must also name this node in byte 5 and reference
+the requested PGN in bytes 6–8. `Kind` distinguishes `Data`, `Ack`, `Nack`,
+`AccessDenied` and `CannotRespond`. The original message, including a complete
+BAM or RTS/CTS payload, still reaches `MessageReceived`.
+
+J1939 has no transaction ID. Matching periodic traffic or a late reply to an
+earlier identical request can satisfy the current request. The first match
+wins. Requests can run concurrently for different PGNs or different directed
+sources. An overlapping request for the same normalized PGN and source, or
+one involving a global request for that PGN, fails with `InvalidOperationException`.
+
+The window starts when the node issues the request and includes transmission.
+An unconfirmed send at expiry raises `J1939RequestTimeoutException` for either
+method. A send failure propagates even if a reply arrived first. Cancellation
+raises `OperationCanceledException`, loss of the claim raises
+`J1939NoAddressException` and node disposal raises `ObjectDisposedException`.
+Each ends collection and discards any partial result.
+
+Use `RequestPgnAsync` when you only need transmission confirmation. The two
+response methods take application PGNs. For Address Claimed use
+[network discovery](#network-discovery).
 
 ## Changing engine speed
 

@@ -38,7 +38,7 @@ namespace CanKit.Pro.J1939;
 /// TP.BAM for global destinations or TP.CM for a specific destination.
 /// </para>
 /// </remarks>
-internal sealed class J1939NodeImpl : IJ1939Node
+internal sealed partial class J1939NodeImpl : IJ1939Node
 {
     private readonly ICanBusService _service;
     private readonly bool _ownsService;
@@ -1107,6 +1107,9 @@ internal sealed class J1939NodeImpl : IJ1939Node
             _equalNameHeardOn = null;
 
         Volatile.Write(ref _claimStateStore, (int)state);
+        if (state != J1939ClaimState.Claimed)
+            AbortRequestsOnLoop();
+
         var args = new J1939ClaimEventArgs(state, address, contendingSa, contendingName);
         try
         {
@@ -1661,8 +1664,9 @@ internal sealed class J1939NodeImpl : IJ1939Node
                 var canId = (uint)frame.ID;
                 var isEcho = frameEvent.IsEcho;
                 var receivedAt = _time.GetTimestamp();
+                var arrivedAt = frameEvent.HostArrivalTimestamp != 0 ? frameEvent.HostArrivalTimestamp : receivedAt;
                 AfterFrameRead?.Invoke(canId);
-                _actor.Post(() => HandleIncomingFrame(canId, pgn, priority, sa, da, isPdu1, payload, isEcho, receivedAt));
+                _actor.Post(() => HandleIncomingFrame(canId, pgn, priority, sa, da, isPdu1, payload, isEcho, receivedAt, arrivedAt));
             }
         }
         catch (OperationCanceledException) { /* expected on Dispose */ }
@@ -1731,12 +1735,13 @@ internal sealed class J1939NodeImpl : IJ1939Node
                 priority: _options.DefaultPriority,
                 sourceAddress: datagram.SourceAddress,
                 destinationAddress: datagram.DestinationAddress);
+            var assembledAt = _time.GetTimestamp();
             // Throws ObjectDisposedException once the node is disposed: the reader above takes
             // that as its end and drops the datagram in hand, as RunReaderAsync stops posting.
             _actor.Post(() =>
             {
                 if (!ReferenceEquals(transport, _transport)) return;
-                EmitMessage(message);
+                EmitMessage(message, assembledAt);
             });
         }
     }
@@ -1812,7 +1817,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
     }
 
     private void HandleIncomingFrame(uint canId, uint pgn, byte priority, byte sa, byte da, bool isPdu1, byte[] payload,
-        bool isEcho, long receivedAt)
+        bool isEcho, long receivedAt, long arrivedAt)
     {
         try
         {
@@ -1886,7 +1891,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
 
             var message = new J1939Message(pgn, payload, priority, sa,
                 isPdu1 ? da : J1939Pgn.GlobalAddress);
-            EmitMessage(message);
+            EmitMessage(message, arrivedAt, ownFrame);
         }
         catch (Exception ex)
         {
@@ -1894,8 +1899,11 @@ internal sealed class J1939NodeImpl : IJ1939Node
         }
     }
 
-    private void EmitMessage(J1939Message message)
+    private void EmitMessage(J1939Message message, long arrivedAt, bool ownFrame = false)
     {
+        if (!ownFrame && _requests.Count != 0)
+            MatchResponseOnLoop(message, arrivedAt);
+
         try
         {
             MessageReceived?.Invoke(this, message);
@@ -1904,8 +1912,6 @@ internal sealed class J1939NodeImpl : IJ1939Node
         {
             RaiseBackgroundException(ex);
         }
-        // No copy is kept: MessageReceived is the receive path. An internal inbox nothing read
-        // used to retain up to ReceiveBufferCapacity payloads per node (#355, J12).
     }
 
     // =========================================================================================
@@ -2082,6 +2088,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
     // and tearing the actor down means those handoffs never post.
     private Task TearDownOnLoop()
     {
+        AbortRequestsOnLoop();
         CompleteLostClaim();
         while (_cannotClaimsAwaitingHandoff.Count > 0)
             FaultLostClaim(_cannotClaimsAwaitingHandoff[0]);

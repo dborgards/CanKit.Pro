@@ -1,0 +1,328 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using AwesomeAssertions;
+using CanKit.Abstractions.API.Can.Definitions;
+using CanKit.Pro.Actor;
+using CanKit.Pro.Addressing;
+using CanKit.Pro.J1939;
+using CanKit.Pro.RawCan;
+using CanKit.Pro.Tests.Infrastructure;
+using Xunit;
+
+namespace CanKit.Pro.Tests.TestCases.J1939;
+
+/// <summary>FR-J1939-005. Virtual time bounds requests, wall time only guards against a hung test.</summary>
+public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
+{
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Window = TimeSpan.FromMilliseconds(700);
+    private const byte Local = 0x30, A = 0x40, B = 0x41;
+
+    private sealed class Rig : IDisposable
+    {
+        internal readonly VirtualClock Clock = new();
+        internal readonly ControllableBus Bus;
+        internal readonly ClockedCanBusService Service;
+        internal readonly ProtocolActor Actor;
+        internal readonly J1939NodeImpl Node;
+
+        internal Rig(bool echo = false)
+        {
+            string session = VirtualAdapterFixture.NewSession("j1939-request");
+            Bus = echo ? ControllableBus.EchoCapable(session) : ControllableBus.Plain(session);
+            Service = new ClockedCanBusService(Bus, Clock.NewActor());
+            Actor = Clock.NewActor();
+            Node = new J1939NodeImpl(Service, new J1939NodeOptions(J1939Name.Decompose(100)), false, Actor);
+        }
+
+        internal async Task ClaimAsync()
+        {
+            var claim = Node.ClaimAddressAsync(Local);
+            await Clock.WaitUntilTimerArmedAsync(Actor, Node.Options.ClaimAnnounceTimeout, Guard);
+            await Clock.AdvanceAsync(Node.Options.ClaimAnnounceTimeout);
+            await claim.WithTimeout(Guard);
+        }
+
+        internal Task ArmedAsync() => Clock.WaitUntilTimerArmedAsync(Actor, Window, Guard);
+
+        internal void Receive(uint pgn, byte source, byte destination, params byte[] data)
+        {
+            using var frame = CanFrame.Classic((int)J1939Id.ComposePgn(6, pgn, source, destination),
+                data, isExtendedFrame: true);
+            Bus.RaiseObserved(frame, isEcho: false);
+        }
+
+        // A sentinel on the same subscription proves the actor has processed all earlier frames.
+        internal async Task DrainAsync()
+        {
+            var seen = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnMessage(object? sender, J1939Message message)
+            {
+                if (message.Pgn == 0xFEF1) seen.TrySetResult(true);
+            }
+            Node.MessageReceived += OnMessage;
+            try
+            {
+                Receive(0xFEF1, B, 0xFF, 0);
+                await seen.Task.WaitAsync(Guard);
+            }
+            finally { Node.MessageReceived -= OnMessage; }
+        }
+
+        public void Dispose()
+        {
+            Node.Dispose();
+            Service.Dispose();
+            Bus.Dispose();
+            Clock.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Directed_request_normalizes_PDU1_and_keeps_the_first_inline_reply_until_TX_confirmation()
+    {
+        using var rig = new Rig(echo: true);
+        await rig.ClaimAsync();
+        int id = 0;
+        byte[]? sent = null;
+        rig.Node.AfterSendGate = () =>
+        {
+            // Demuxed before handoff, delivered by the node only after the send starts.
+            rig.Receive(0xEF00, A, Local, 0);
+            rig.Clock.Advance(TimeSpan.FromTicks(1));
+        };
+        rig.Bus.EchoMode = EchoDelivery.Deferred;
+        rig.Bus.OnTransmitting = frame =>
+        {
+            id = frame.ID;
+            sent = frame.Data.ToArray();
+            rig.Receive(0xEF00, B, Local, 1);
+            rig.Receive(0xEF00, A, B, 2);
+            rig.Receive(0xF0FF, A, 0xFF, 3);
+            rig.Receive(0xEF00, A, Local, 4);
+            rig.Receive(0xEF00, A, 0xFF, 5);
+        };
+        var reply = rig.Node.RequestAsync(0xEFAB, A, Window);
+        await rig.Bus.DeferredEchoes.WaitForEnqueuedAsync(1, Guard);
+        await rig.DrainAsync();
+        reply.IsCompleted.Should().BeFalse();
+        id.Should().Be((int)J1939Id.ComposePgn(6, J1939Pgn.Request, Local, A));
+        sent.Should().Equal(0, 0xEF, 0);
+        rig.Bus.DeferredEchoes.ReleaseNext().Should().BeTrue();
+        var result = await reply.WaitAsync(Guard);
+        result.Kind.Should().Be(J1939ResponseKind.Data);
+        result.SourceAddress.Should().Be(A);
+        result.Message.Pgn.Should().Be(0xEF00);
+        result.Message.DestinationAddress.Should().Be(Local);
+        result.Message.Payload.ToArray().Should().Equal(4);
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(0, J1939ResponseKind.Ack)]
+    [InlineData(1, J1939ResponseKind.Nack)]
+    [InlineData(2, J1939ResponseKind.AccessDenied)]
+    [InlineData(3, J1939ResponseKind.CannotRespond)]
+    public async Task Acknowledgement_requires_valid_control_sender_destination_recipient_and_full_PGN(
+        byte control, J1939ResponseKind kind)
+    {
+        using var rig = new Rig();
+        await rig.ClaimAsync();
+        var reply = rig.Node.RequestAsync(0x1EF00, A, Window);
+        await rig.ArmedAsync();
+        rig.Receive(0xE800, B, 0xFF, 1, 255, 255, 255, Local, 0, 0xEF, 1);
+        rig.Receive(0xE800, A, B, 1, 255, 255, 255, Local, 0, 0xEF, 1);
+        rig.Receive(0xE800, A, Local, 1, 255, 255, 255, B, 0, 0xEF, 1);
+        rig.Receive(0xE800, A, 0xFF, 1, 255, 255, 255, Local, 0, 0xEF, 0);
+        rig.Receive(0xE800, A, 0xFF, 1, 255, 255, 255, Local, 0, 0xEF, 5);
+        rig.Receive(0xE800, A, 0xFF, 1, 255, 255, 255, Local, 0, 0xEF);
+        rig.Receive(0xE800, A, 0xFF, 4, 255, 255, 255, Local, 0, 0xEF, 1);
+        rig.Receive(0xE800, A, 0xFF, control, 255, 255, 255, Local, 0xAB, 0xEF, 1);
+        var result = await reply.WaitAsync(Guard);
+        result.Kind.Should().Be(kind);
+        result.SourceAddress.Should().Be(A);
+        result.Message.Pgn.Should().Be(0xE800);
+        result.Message.Payload.ToArray().Should().Equal(control, 255, 255, 255, Local, 0xAB, 0xEF, 1);
+    }
+
+    [Fact]
+    public async Task Global_collects_first_reply_per_remote_source_including_NACK_and_stops_at_the_window()
+    {
+        using var rig = new Rig();
+        await rig.ClaimAsync();
+        int id = 0;
+        rig.Bus.OnTransmitting = frame => id = frame.ID;
+        var replies = rig.Node.RequestAllAsync(0xEF00, Window);
+        await rig.ArmedAsync();
+        id.Should().Be((int)J1939Id.ComposePgn(6, J1939Pgn.Request, Local, 0xFF));
+        rig.Receive(0xEF00, Local, Local, 1); // visible to MessageReceived as loopback
+        rig.Receive(0xEF00, 0xFE, 0xFF, 2);
+        rig.Receive(0xE800, B, Local, 1, 255, 255, 255, Local, 0, 0xEF, 0);
+        rig.Receive(0xEF00, B, 0xFF, 3);
+        await rig.DrainAsync();
+        await rig.Clock.AdvanceAsync(Window - TimeSpan.FromTicks(1));
+        replies.IsCompleted.Should().BeFalse();
+        rig.Receive(0xEF00, A, 0xFF, 4);
+        rig.Receive(0xEF00, A, Local, 5);
+        await rig.DrainAsync();
+        await rig.Clock.AdvanceAsync(TimeSpan.FromTicks(1));
+        var result = await replies.WaitAsync(Guard);
+        rig.Receive(0xEF00, 0x42, 0xFF, 6);
+        await rig.DrainAsync();
+        result.Select(r => (r.SourceAddress, r.Kind)).Should().Equal(
+            (B, J1939ResponseKind.Nack), (A, J1939ResponseKind.Data));
+        result[1].Message.Payload.ToArray().Should().Equal(4);
+
+        var empty = rig.Node.RequestAllAsync(0xEF00, Window);
+        await rig.ArmedAsync();
+        await rig.Clock.AdvanceAsync(Window);
+        (await empty.WaitAsync(Guard)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Only_overlapping_criteria_are_rejected_without_transmitting()
+    {
+        using var rig = new Rig();
+        await rig.ClaimAsync();
+        var first = rig.Node.RequestAsync(0xEF00, A, Window);
+        var second = rig.Node.RequestAsync(0xEF00, B, Window);
+        var third = rig.Node.RequestAsync(0xFEEE, A, Window);
+        var global = rig.Node.RequestAllAsync(0xFECB, Window);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Node.RequestAsync(0xEF23, A, Window));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Node.RequestAllAsync(0xEF00, Window));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Node.RequestAsync(0xFECB, B, Window));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Node.RequestAllAsync(0xFECB, Window));
+        rig.Bus.TransmitCount.Should().Be(5);
+        rig.Receive(0xEF00, B, Local, 2);
+        rig.Receive(0xFEEE, A, 0xFF, 3);
+        rig.Receive(0xEF00, A, 0xFF, 1);
+        (await first.WaitAsync(Guard)).Message.Payload.ToArray().Should().Equal(1);
+        (await second.WaitAsync(Guard)).Message.Payload.ToArray().Should().Equal(2);
+        (await third.WaitAsync(Guard)).Message.Payload.ToArray().Should().Equal(3);
+        await rig.Clock.AdvanceAsync(Window);
+        (await global.WaitAsync(Guard)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Timeout_cancellation_and_failed_send_each_release_the_same_criteria()
+    {
+        using var rig = new Rig();
+        await rig.ClaimAsync();
+        var timeout = rig.Node.RequestAsync(0xFECB, A, Window);
+        await rig.ArmedAsync();
+        await rig.Clock.AdvanceAsync(Window);
+        var failure = await Assert.ThrowsAsync<J1939RequestTimeoutException>(() => timeout.WaitAsync(Guard));
+        failure.ErrorCode.Should().Be(ProtocolErrorCodes.ProtocolTimeout);
+        rig.Receive(0xFECB, A, 0xFF, 1);
+        await rig.DrainAsync();
+
+        using var cancel = new CancellationTokenSource();
+        var cancelled = rig.Node.RequestAsync(0xFECB, A, Window, cancel.Token);
+        await rig.ArmedAsync();
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Guard));
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => rig.Node.RequestAllAsync(0xFECB, Window, cancel.Token));
+        rig.Bus.TransmitCount.Should().Be(3);
+
+        rig.Bus.AcceptTransmit = false;
+        await Assert.ThrowsAsync<J1939NodeException>(() => rig.Node.RequestAsync(0xFECB, A, Window).WaitAsync(Guard));
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+        rig.Bus.AcceptTransmit = true;
+        var retry = rig.Node.RequestAsync(0xFECB, A, Window);
+        await rig.ArmedAsync();
+        rig.Receive(0xFECB, A, 0xFF, 2);
+        (await retry.WaitAsync(Guard)).Message.Payload.ToArray().Should().Equal(2);
+    }
+
+    [Fact]
+    public async Task A_reply_cannot_mask_a_later_TX_failure()
+    {
+        using var rig = new Rig();
+        await rig.ClaimAsync();
+        rig.Bus.StallTransmitAsync = true;
+        var reply = rig.Node.RequestAsync(0xFEEE, A, Window);
+        await rig.ArmedAsync();
+        rig.Receive(0xFEEE, A, 0xFF, 1);
+        await rig.DrainAsync();
+        var failure = new InvalidOperationException("driver failure");
+        rig.Bus.FaultStalledTransmits(failure);
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() => reply.WaitAsync(Guard));
+        actual.Should().BeSameAs(failure);
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Cancelled_collection_discards_partial_results_and_allows_an_immediate_retry()
+    {
+        using var rig = new Rig(echo: true);
+        await rig.ClaimAsync();
+        rig.Bus.EchoMode = EchoDelivery.Deferred;
+        using var cancel = new CancellationTokenSource();
+        var cancelled = rig.Node.RequestAllAsync(0xFECB, Window, cancel.Token);
+        await rig.Bus.DeferredEchoes.WaitForEnqueuedAsync(1, Guard);
+        rig.Receive(0xFECB, A, 0xFF, 1);
+        await rig.DrainAsync();
+        cancel.Cancel();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Guard));
+        error.CancellationToken.Should().Be(cancel.Token);
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+
+        rig.Bus.EchoMode = EchoDelivery.Synchronous;
+        var retry = rig.Node.RequestAsync(0xFECB, A, Window);
+        await rig.ArmedAsync();
+        rig.Bus.DeferredEchoes.ReleaseNext().Should().BeTrue();
+        rig.Receive(0xFECB, A, 0xFF, 2);
+        (await retry.WaitAsync(Guard)).Message.Payload.ToArray().Should().Equal(2);
+    }
+
+    [Fact]
+    public async Task Losing_the_address_aborts_all_waiters_before_the_next_claim()
+    {
+        using var rig = new Rig();
+        await rig.ClaimAsync();
+        var one = rig.Node.RequestAsync(0xFEEE, A, Window);
+        var many = rig.Node.RequestAllAsync(0xFECB, Window);
+        await rig.Actor.PostAsync(() => { });
+        rig.Receive(J1939Pgn.AddressClaimed, Local, 0xFF, J1939Name.Decompose(1).ToBytes());
+        await Assert.ThrowsAsync<J1939NoAddressException>(() => one.WaitAsync(Guard));
+        await Assert.ThrowsAsync<J1939NoAddressException>(() => many.WaitAsync(Guard));
+        await Assert.ThrowsAsync<J1939NoAddressException>(() => rig.Node.RequestAsync(0xFEEE, A, Window));
+    }
+
+    [Fact]
+    public async Task Disposal_and_expiry_end_requests_even_with_TX_confirmation_outstanding()
+    {
+        using var rig = new Rig(echo: true);
+        await rig.ClaimAsync();
+        rig.Bus.EchoMode = EchoDelivery.Deferred;
+        var global = rig.Node.RequestAllAsync(0xFECB, Window);
+        await rig.Bus.DeferredEchoes.WaitForEnqueuedAsync(1, Guard);
+        await rig.Clock.AdvanceAsync(Window);
+        await Assert.ThrowsAsync<J1939RequestTimeoutException>(() => global.WaitAsync(Guard));
+        var one = rig.Node.RequestAsync(0xFEEE, A, Window);
+        await rig.Bus.DeferredEchoes.WaitForEnqueuedAsync(2, Guard);
+        rig.Receive(0xFEEE, A, 0xFF, 1);
+        await rig.DrainAsync();
+        rig.Node.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => one.WaitAsync(Guard));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => rig.Node.RequestAllAsync(0xFECB, Window));
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Invalid_requests_never_transmit()
+    {
+        using var rig = new Rig();
+        await rig.ClaimAsync();
+        foreach (byte destination in new byte[] { Local, 0xFE, 0xFF })
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => rig.Node.RequestAsync(0xFECB, destination, Window));
+        foreach (uint pgn in new uint[] { 0x40000, 0xE800, 0xEA00, 0xEB00, 0xEC00, 0xEE00 })
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => rig.Node.RequestAsync(pgn, A, Window));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => rig.Node.RequestAsync(0xFECB, A, TimeSpan.Zero));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => rig.Node.RequestAllAsync(0xFECB, TimeSpan.Zero));
+        rig.Bus.TransmitCount.Should().Be(1);
+    }
+}
