@@ -124,7 +124,8 @@ public static class J1939Dbc
         line.Expect('(');
         int column = line.Column;
         double factor = line.Number();
-        if (factor == 0) throw line.Error("Factor must be nonzero.", column);
+        // Like J1939SpnDefinition.Write, reject both signed zeros and allow arbitrarily small nonzero scales.
+        if (factor.Equals(0d)) throw line.Error("Factor must be nonzero.", column);
         line.Expect(',');
         double offset = line.Number();
         line.Expect(')');

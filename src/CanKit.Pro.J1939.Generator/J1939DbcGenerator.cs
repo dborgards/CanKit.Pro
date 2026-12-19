@@ -112,9 +112,8 @@ public sealed class J1939DbcGenerator : IIncrementalGenerator
                 continue;
             }
 
-            string name = Emitter.Identifier(message!.Name);
-            while (Emitter.Reserved.Contains(name) || !names.Add(entry.Namespace + "." + name))
-                name += $"_Pgn{message.Pgn:X}";
+            string name = Emitter.ReserveName(message!.Name, $"_Pgn{message.Pgn:X}",
+                candidate => !Emitter.Reserved.Contains(candidate) && names.Add(entry.Namespace + "." + candidate));
             result.Add(new Output(entry.Namespace, name, message, null));
         }
         return result.ToImmutable();

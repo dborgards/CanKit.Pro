@@ -15,9 +15,20 @@ internal static class Emitter
         "Equals", "GetHashCode", "GetType", "ToString", "ReferenceEquals", "MemberwiseClone", "Finalize",
     };
 
-    internal static string Identifier(string name)
-        => SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None
-            ? "_" + name : name;
+    internal static string ReserveName(string name, string suffix, Func<string, bool> tryReserve)
+    {
+        if (SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None)
+            name = "_" + name;
+        if (tryReserve(name)) return name;
+
+        // A DBC identifier can itself contain the generated suffix.
+        var buffer = new StringBuilder(name);
+        do
+        {
+            name = buffer.Append(suffix).ToString();
+        } while (!tryReserve(name));
+        return name;
+    }
 
     private static string Literal(string value) => SymbolDisplay.FormatLiteral(value, quote: true);
     private static string Number(double value) => value.ToString("R", CultureInfo.InvariantCulture) + "D";
@@ -66,8 +77,7 @@ internal static class Emitter
         var used = new HashSet<string>(Reserved, StringComparer.Ordinal) { name };
         foreach (var signal in message.Signals.OrderBy(s => s.StartBit))
         {
-            string member = Identifier(signal.Name);
-            while (!TryReserve(used, member)) member += $"_Bit{signal.StartBit:X}";
+            string member = ReserveName(signal.Name, $"_Bit{signal.StartBit:X}", candidate => TryReserve(used, candidate));
 
             string signed = signal.IsSigned ? "true" : "false";
             string spn = signal.Spn?.ToString(CultureInfo.InvariantCulture) ?? "null";

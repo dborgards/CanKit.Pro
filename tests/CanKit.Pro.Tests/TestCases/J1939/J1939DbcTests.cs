@@ -6,15 +6,21 @@ using Xunit;
 
 namespace CanKit.Pro.Tests.TestCases.J1939;
 
+internal static class DbcFixtures
+{
+    private static readonly string Directory = Path.Combine(AppContext.BaseDirectory, "TestCases", "J1939", "Fixtures");
+
+    internal static string Vehicle => File.ReadAllText(Path.Combine(Directory, "Vehicle.dbc"));
+    internal static string Other => File.ReadAllText(Path.Combine(Directory, "Other.dbc"));
+    internal static string Invalid => File.ReadAllText(Path.Combine(Directory, "Invalid.dbc"));
+}
+
 public class J1939DbcTests
 {
-    internal static string Fixture(string name)
-        => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "TestCases", "J1939", "Fixtures", name));
-
     [Fact]
     public void Signal_identity_includes_the_message_and_routing_is_separate_from_the_pgn()
     {
-        var messages = J1939Dbc.Parse(Fixture("Vehicle.dbc"));
+        var messages = J1939Dbc.Parse(DbcFixtures.Vehicle);
         var eec = messages[0];
         eec.Pgn.Should().Be(0xF004);
         eec.Fields.DestinationAddress.Should().BeNull();
@@ -50,7 +56,31 @@ public class J1939DbcTests
         payload.Should().Equal(0xC6, 0xBF);
     }
 
+    [Fact]
+    public void Null_text_and_path_are_argument_errors()
+    {
+        Assert.Throws<ArgumentNullException>("text", () => J1939Dbc.Parse(null!));
+        Assert.Throws<ArgumentNullException>("path", () => J1939Dbc.Parse("", null!));
+    }
+
     [Theory]
+    [InlineData("", "No BO_")]
+    [InlineData("SG_ Value : 0|1@1+ (1,0) [0|1] \"\" Node", "without a preceding BO_")]
+    [InlineData("UNKNOWN_", "Unsupported DBC keyword")]
+    public void Invalid_document_reports_the_file_and_first_line(string text, string expected)
+    {
+        var error = Assert.Throws<J1939DbcException>(() => J1939Dbc.Parse(text, "input.dbc"));
+        error.Path.Should().Be("input.dbc");
+        error.Line.Should().Be(1);
+        error.Column.Should().Be(1);
+        error.Reason.Should().Contain(expected);
+    }
+
+    [Theory]
+    [InlineData("BO_ 4294967296 Overflow: 8 Node", "unsigned decimal")]
+    [InlineData("BO_ 2565866624", "whitespace")]
+    [InlineData("BO_ 2565866624Other: 8 Node", "whitespace")]
+    [InlineData("BO_ 2565866624 Other: 8 Node extra", "Unexpected text")]
     [InlineData("BO_ 123 Standard: 8 Node", "extended")]
     [InlineData("BO_ 4294967295 Flag: 8 Node", "extended")]
     [InlineData("BO_ 2565817728 Other: 2 Node", "Ambiguous")]
@@ -63,9 +93,16 @@ public class J1939DbcTests
     [InlineData("SG_ Value : 7|3@1+ (1,0) [0|0] \"\" Node", "overlaps")]
     [InlineData("SG_ A : 0|1@1+ (1,0) [0|0] \"\" Node", "Duplicate")]
     [InlineData("SG_ B : 0|1@1+ (0,0) [0|0] \"\" Node", "Factor")]
+    [InlineData("SG_ B : 0|1@1+ (-0.0,0) [0|0] \"\" Node", "Factor")]
+    [InlineData("SG_ B : 0|0@1+ (1,0) [0|0] \"\" Node", "Bit length")]
+    [InlineData("SG_ B : 0|1@1+ (1,0) [2|1] \"\" Node", "Maximum")]
+    [InlineData("SG_ B : 0|1@1+ (1,0) [0|1] \"unit\\", "Unterminated")]
+    [InlineData("SG_ B : 0|1@1+ (1,0) [0|1] \"\" Node,", "identifier")]
+    [InlineData("SG_ B : 0|1@1+ (1E+", "finite")]
     [InlineData("SG_ B : 0|1@1+ (1e999,0) [0|0] \"\" Node", "finite")]
     [InlineData("SG_ B : 0|1@1+ (1,foo) [0|0] \"\" Node", "finite")]
     [InlineData("SG_ broken", "Expected")]
+    [InlineData("BA_ \"SPN\" BO_ 2364486529 123;", "signal assignment")]
     [InlineData("BA_ \"SPN\" SG_ 2364486529 Missing 123;", "Unknown")]
     [InlineData("BA_ \"SPN\" SG_ 2364486529 A 524288;", "SPN")]
     public void Invalid_layout_is_located_at_the_offending_declaration(string declaration, string expected)
@@ -77,16 +114,35 @@ public class J1939DbcTests
     }
 
     [Fact]
+    public void Tiny_scale_and_escaped_units_survive_multiple_receivers_and_metadata()
+    {
+        const string text = """
+            VAL_TABLE_ Mode 0 "Idle" 1 "Running";
+            BO_ 2565866624 Engine: 8 Node
+             SG_ Rate : 0|8@1+ (-1E-50,+2) [0|0] "a\"b\\c\q" Node,Other
+            BO_TX_BU_ 2565866624 : Node,Other;
+            CM_ SG_ 2565866624 Rate "Sensor reading";
+            BA_ "GenMsgCycleTime" BO_ 2565866624 100;
+            VAL_ 2565866624 Rate 0 "Stopped";
+            SIG_GROUP_ 2565866624 EngineData 1 : Rate;
+            """;
+        var signal = J1939Dbc.Parse(text)[0].Signals[0];
+        signal.Factor.Should().Be(-1e-50);
+        signal.Offset.Should().Be(2);
+        signal.Unit.Should().Be("a\"b\\c\\q");
+    }
+
+    [Fact]
     public void Motorola_diagnostic_points_to_the_byte_order()
     {
-        var error = Assert.Throws<J1939DbcException>(() => J1939Dbc.Parse(Fixture("Invalid.dbc"), "Invalid.dbc"));
+        var error = Assert.Throws<J1939DbcException>(() => J1939Dbc.Parse(DbcFixtures.Invalid, "Invalid.dbc"));
         error.Message.Should().Contain("Invalid.dbc(2,21)").And.Contain("Motorola");
     }
 
     [Fact]
     public void Exact_raw_bits_survive_double_precision_limits()
     {
-        var signal = J1939Dbc.Parse(Fixture("Other.dbc"))[1].Signals[0];
+        var signal = J1939Dbc.Parse(DbcFixtures.Other)[1].Signals[0];
         var payload = new byte[8];
         signal.WriteRaw(payload, 0xF123456789ABCDEF);
         signal.Extract(payload).Raw.Should().Be(0xF123456789ABCDEF);
@@ -114,7 +170,7 @@ public class J1939DbcTests
     [Fact]
     public void Vendor_bounds_do_not_reclassify_indicators_or_limit_raw_writes()
     {
-        var speed = J1939Dbc.Parse(Fixture("Vehicle.dbc"))[0].Signals[0];
+        var speed = J1939Dbc.Parse(DbcFixtures.Vehicle)[0].Signals[0];
         var payload = new byte[8];
         Assert.Throws<ArgumentOutOfRangeException>(() => speed.Write(payload, 8191.875));
         speed.WriteRaw(payload, 65535);
