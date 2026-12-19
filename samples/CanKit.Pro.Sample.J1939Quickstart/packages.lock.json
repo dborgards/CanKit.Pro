@@ -37,6 +37,12 @@
           "CanKit.Pro.Reliability": "[0.0.0, )"
         }
       },
+      "cankit.pro.j1939.diagnostics": {
+        "type": "Project",
+        "dependencies": {
+          "CanKit.Pro.J1939": "[0.0.0, )"
+        }
+      },
       "cankit.pro.j1939tp": {
         "type": "Project",
         "dependencies": {

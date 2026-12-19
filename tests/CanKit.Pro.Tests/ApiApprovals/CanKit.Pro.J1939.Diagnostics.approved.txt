@@ -1,0 +1,55 @@
+namespace CanKit.Pro.J1939.Diagnostics
+{
+    public enum J1939ConversionMethod : byte
+    {
+        Version4 = 0,
+        AmbiguousLegacy = 1,
+    }
+    public readonly struct J1939DiagnosticLamp
+    {
+        public CanKit.Pro.J1939.Diagnostics.J1939LampFlashStatus FlashStatus { get; }
+        public CanKit.Pro.J1939.Diagnostics.J1939LampStatus Status { get; }
+    }
+    public enum J1939DiagnosticMessageType : uint
+    {
+        Dm1 = 65226u,
+        Dm2 = 65227u,
+    }
+    public sealed class J1939DiagnosticReport
+    {
+        public CanKit.Pro.J1939.Diagnostics.J1939DiagnosticLamp AmberWarning { get; }
+        public CanKit.Pro.J1939.Diagnostics.J1939DiagnosticLamp MalfunctionIndicator { get; }
+        public CanKit.Pro.J1939.Diagnostics.J1939DiagnosticMessageType MessageType { get; }
+        public CanKit.Pro.J1939.Diagnostics.J1939DiagnosticLamp Protect { get; }
+        public System.ReadOnlyMemory<byte> RawPayload { get; }
+        public CanKit.Pro.J1939.Diagnostics.J1939DiagnosticLamp RedStop { get; }
+        public byte SourceAddress { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.J1939.Diagnostics.J1939Dtc> TroubleCodes { get; }
+    }
+    public static class J1939Diagnostics
+    {
+        public static bool TryDecode(CanKit.Pro.J1939.J1939Message message, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CanKit.Pro.J1939.Diagnostics.J1939DiagnosticReport? report) { }
+    }
+    public readonly struct J1939Dtc
+    {
+        public CanKit.Pro.J1939.Diagnostics.J1939ConversionMethod ConversionMethod { get; }
+        public byte Fmi { get; }
+        public byte? OccurrenceCount { get; }
+        public uint Raw { get; }
+        public uint? Spn { get; }
+    }
+    public enum J1939LampFlashStatus : byte
+    {
+        Slow = 0,
+        Fast = 1,
+        Reserved = 2,
+        DoNotFlashOrNotAvailable = 3,
+    }
+    public enum J1939LampStatus : byte
+    {
+        Off = 0,
+        On = 1,
+        Reserved = 2,
+        NotAvailable = 3,
+    }
+}

@@ -9,6 +9,7 @@ using CanKit.Abstractions.API.Common.Definitions;
 using CanKit.Core;
 using CanKit.Pro.Addressing;
 using CanKit.Pro.J1939;
+using CanKit.Pro.J1939.Diagnostics;
 
 // J1939 quickstart: the CAN protocol of trucks, buses and engines
 // ================================================================
@@ -39,7 +40,7 @@ using CanKit.Pro.J1939;
 var pro = ParseArgs(args, "J1939Quickstart",
     "the protocol of trucks and engines: addresses, parameter groups, signals",
     "periodic sending, requesting a parameter group, an address conflict\n" +
-    "          with fallback to an arbitrary address, and composing/decomposing 29-bit IDs");
+    "          with fallback to an arbitrary address, 29-bit IDs, and DM1/DM2 diagnostics");
 
 // ── 1. Two virtual buses and one J1939 node per bus ────────────────────────────────────────
 // A node needs a NAME. Real products get theirs from the manufacturer; for the sample only the
@@ -184,9 +185,88 @@ Step("D. Compose and decompose a 29-bit J1939 CAN ID");
                       $"SA 0x{fields.SourceAddress:X2}, peer-to-peer: {fields.IsPdu1}");
 }
 
+// ── E. Monitor DM1, then ask a specific ECU for DM2 ────────────────────────────────────────
+Step("E. A listens for active faults and requests previously active faults from B");
+{
+    var dm1 = NextMessage(nodeA, m => m.Pgn == (uint)J1939DiagnosticMessageType.Dm1, cts.Token);
+    await nodeB.SendAsync(new J1939Message(0xFECA, new byte[] { 0x40, 0xFF, 190, 0, 3, 5, 0xFF, 0xFF }), cts.Token);
+    PrintReport(await dm1);
+
+    // Simulate four possible outcomes at B. Only the second response says "no previous faults".
+    byte tester = nodeA.Address!.Value;
+    foreach (var response in new J1939Message?[]
+    {
+        new(0xFECB, new byte[] { 0, 0xFF, 100, 0, 1, 2, 110, 0, 0, 3 }, destinationAddress: tester),
+        new(0xFECB, new byte[] { 0, 0xFF, 0, 0, 0, 0, 0xFF, 0xFF }),
+        new(0xE800, new byte[] { 1, 0xFF, 0xFF, 0xFF, tester, 0xCB, 0xFE, 0 }),
+        null
+    })
+    {
+        var request = NextMessage(nodeB, m => m.Pgn == J1939Pgn.Request && m.SourceAddress == tester
+            && m.DestinationAddress == nodeB.Address && m.Payload.Span.SequenceEqual(new byte[] { 0xCB, 0xFE, 0 }), cts.Token);
+        var reply = RequestDm2(nodeA, nodeB.Address!.Value, cts.Token);
+        await request;
+        if (response is { } message) await nodeB.SendAsync(message, cts.Token);
+        try
+        {
+            var result = await reply;
+            if (result.Pgn == 0xE800)
+                Console.WriteLine($"   DM2 refused by 0x{result.SourceAddress:X2} (NACK)");
+            else
+                PrintReport(result);
+        }
+        catch (TimeoutException)
+        {
+            Console.WriteLine("   DM2 timed out, fault history unknown");
+        }
+    }
+}
+
 Console.WriteLine();
 Console.WriteLine("Pro extras done. The SPN catalogue (J1939SpnCatalog) and the node options are");
 Console.WriteLine("described in src/CanKit.Pro.J1939/README.md.");
+
+// One outstanding request with stable addresses. RequestPgnAsync confirms transmission only.
+// Listen before sending. A single-frame DM2 is broadcast, a TP reply can be addressed to us.
+static async Task<J1939Message> RequestDm2(IJ1939Node node, byte ecu, CancellationToken ct)
+{
+    byte tester = node.Address!.Value;
+    using var listening = CancellationTokenSource.CreateLinkedTokenSource(ct);
+    var reply = NextMessage(node, m => m.SourceAddress == ecu
+        && (m.DestinationAddress == tester || m.DestinationAddress == J1939Pgn.GlobalAddress)
+        && (m.Pgn == (uint)J1939DiagnosticMessageType.Dm2 || IsDm2Nack(m, tester)), listening.Token);
+    try
+    {
+        await node.RequestPgnAsync((uint)J1939DiagnosticMessageType.Dm2, destinationAddress: ecu, ct);
+        return await reply.WaitAsync(TimeSpan.FromSeconds(1), ct);
+    }
+    finally
+    {
+        listening.Cancel(); // detach the handler even after a timeout or send failure
+    }
+}
+
+static bool IsDm2Nack(J1939Message message, byte tester)
+{
+    var data = message.Payload.Span;
+    return message.Pgn == 0xE800 && data.Length == 8 && data[0] == 1 && data[4] == tester
+        && data[5] == 0xCB && data[6] == 0xFE && data[7] == 0;
+}
+
+static void PrintReport(J1939Message message)
+{
+    if (!J1939Diagnostics.TryDecode(message, out var report))
+    {
+        Console.WriteLine("   Invalid diagnostic payload, fault state unknown");
+        return;
+    }
+    Console.WriteLine($"   {report.MessageType} from 0x{report.SourceAddress:X2}, MIL {report.MalfunctionIndicator.Status}");
+    if (report.TroubleCodes.Count == 0) Console.WriteLine("   No DTCs in this report");
+    foreach (var dtc in report.TroubleCodes)
+        Console.WriteLine(dtc.Spn is { } spn
+            ? $"   SPN {spn}, FMI {dtc.Fmi}, occurrences {dtc.OccurrenceCount?.ToString() ?? "unknown"}"
+            : $"   Legacy DTC 0x{dtc.Raw:X8}, ambiguous SPN");
+}
 
 static ICanBus OpenBus(string session, int channel) =>
     CanBus.Open($"virtual://{session}/{channel}",
