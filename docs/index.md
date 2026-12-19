@@ -101,6 +101,7 @@ scheduler that guarantees an expired deadline is actually fired.
     fixed-rate periodic send, and automatic routing through TP.BAM/TP.CM for payloads over 8 bytes.
 
     [:octicons-arrow-right-24: CanKit.Pro.J1939](packages/j1939.md) ·
+    [CanKit.Pro.J1939.Diagnostics](packages/j1939-diagnostics.md) ·
     [CanKit.Pro.J1939Tp](packages/j1939tp.md)
 
 -   :material-swap-vertical-bold:{ .lg .middle } __ISO-TP__ <span class="ck-tag">L3</span>

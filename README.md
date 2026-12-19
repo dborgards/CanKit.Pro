@@ -51,6 +51,7 @@ currently available.
 | [`CanKit.Pro.CANopen.Cia410`](src/CanKit.Pro.CANopen.Cia410) | Inclinometer classes C1–C4, CANopen device/tool access, Safety, J1939 process groups, configuration and diagnostics. |
 | [`CanKit.Pro.CANopen.Cia510`](src/CanKit.Pro.CANopen.Cia510) | CiA 510 SDO client/server and EMCY services over J1939 |
 | [`CanKit.Pro.J1939`](src/CanKit.Pro.J1939) | J1939 node: address claim with arbitrary-address fallback, fixed-rate periodic send, SPN catalogue over J1939-71. |
+| [`CanKit.Pro.J1939.Diagnostics`](src/CanKit.Pro.J1939.Diagnostics) | SAE J1939-73 DM1 and DM2 decoding for active and previously active faults, lamp status and flashing. |
 | [`CanKit.Pro.Uds`](src/CanKit.Pro.Uds) | ISO 14229-1 client over ISO-TP: session control, security access, read/write by identifier, routine control, upload/download, P2/P2\* timing and 0x78 response-pending. |
 
 Everything targets `netstandard2.0` and `net10.0`.

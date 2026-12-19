@@ -5,6 +5,9 @@ FR-J1939-001..006 (Must) and FR-J1939-007 (Should).
 
 ## What it does
 
+For DM1 and DM2 fault codes and lamp states, pass received messages to the optional
+[`CanKit.Pro.J1939.Diagnostics`](https://github.com/dborgards/CanKit.Pro/tree/main/src/CanKit.Pro.J1939.Diagnostics) decoder.
+
 - **PGN send/receive** with 29-bit Priority / PF / PS / SA encoding &
   decoding via `CanKit.Pro.Addressing.J1939Id` (**FR-J1939-001**).
 - **SPN extraction** from PGN payloads with configurable resolution and

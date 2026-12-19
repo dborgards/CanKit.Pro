@@ -324,6 +324,12 @@
           "System.Threading.Channels": "[11.0.1, )"
         }
       },
+      "cankit.pro.j1939.diagnostics": {
+        "type": "Project",
+        "dependencies": {
+          "CanKit.Pro.J1939": "[0.0.0, )"
+        }
+      },
       "cankit.pro.j1939tp": {
         "type": "Project",
         "dependencies": {
@@ -684,6 +690,12 @@
           "CanKit.Pro.J1939Tp": "[0.0.0, )",
           "CanKit.Pro.RawCan": "[0.0.0, )",
           "CanKit.Pro.Reliability": "[0.0.0, )"
+        }
+      },
+      "cankit.pro.j1939.diagnostics": {
+        "type": "Project",
+        "dependencies": {
+          "CanKit.Pro.J1939": "[0.0.0, )"
         }
       },
       "cankit.pro.j1939tp": {
