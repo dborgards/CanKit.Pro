@@ -1717,9 +1717,19 @@ internal sealed partial class J1939NodeImpl : IJ1939Node
         }
     }
 
-    private async Task ForwardTransportDatagramsAsync(IJ1939TpChannel transport)
+    // Injected channels expose only the public datagram, without a host timestamp.
+    private async IAsyncEnumerable<(J1939TpDatagram Datagram, long Arrival)> ReadUnstampedAsync(IJ1939TpChannel transport)
     {
         await foreach (var datagram in transport.ReceiveAllAsync(_readerCts.Token).ConfigureAwait(false))
+            yield return (datagram, _time.GetTimestamp());
+    }
+
+    private async Task ForwardTransportDatagramsAsync(IJ1939TpChannel transport)
+    {
+        var incoming = transport is J1939TpChannel channel
+            ? channel.ReceiveWithArrivalAsync(_readerCts.Token)
+            : ReadUnstampedAsync(transport);
+        await foreach (var (datagram, arrivedAt) in incoming.ConfigureAwait(false))
         {
             // Drop datagrams from a channel that has already been replaced by rebind
             // (we no longer Wait the old reader on the actor).
@@ -1735,13 +1745,12 @@ internal sealed partial class J1939NodeImpl : IJ1939Node
                 priority: _options.DefaultPriority,
                 sourceAddress: datagram.SourceAddress,
                 destinationAddress: datagram.DestinationAddress);
-            var assembledAt = _time.GetTimestamp();
             // Throws ObjectDisposedException once the node is disposed: the reader above takes
             // that as its end and drops the datagram in hand, as RunReaderAsync stops posting.
             _actor.Post(() =>
             {
                 if (!ReferenceEquals(transport, _transport)) return;
-                EmitMessage(message, assembledAt);
+                EmitMessage(message, arrivedAt);
             });
         }
     }

@@ -195,7 +195,8 @@ The node normalizes the requested PGN
 by clearing the destination byte for PDU1. It accepts data addressed to this
 node or broadcast, from the specified remote source for a directed request.
 An acknowledgement (PGN 59392) must also name this node in byte 5 and reference
-the requested PGN in bytes 6–8. `Kind` distinguishes `Data`, `Ack`, `Nack`,
+the requested PGN in bytes 6–8. For a reassembled reply the node uses the
+arrival time of the final TP.DT packet. `Kind` distinguishes `Data`, `Ack`, `Nack`,
 `AccessDenied` and `CannotRespond`. The original message, including a complete
 BAM or RTS/CTS payload, still reaches `MessageReceived`.
 

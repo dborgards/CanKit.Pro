@@ -434,16 +434,21 @@ internal sealed class J1939TpChannel : IJ1939TpChannel
 
     /// <inheritdoc />
     public IAsyncEnumerable<J1939TpDatagram> ReceiveAllAsync(CancellationToken cancellationToken = default)
-        => ReadAllAsync(cancellationToken);
+        => ReadAllAsync(static (datagram, _) => datagram, cancellationToken);
 
-    private async IAsyncEnumerable<J1939TpDatagram> ReadAllAsync(
+    // Keep timing metadata in the inbox, outside the public datagram's value semantics.
+    internal IAsyncEnumerable<(J1939TpDatagram Datagram, long Arrival)> ReceiveWithArrivalAsync(
+        CancellationToken cancellationToken)
+        => ReadAllAsync(static (datagram, arrival) => (datagram, arrival), cancellationToken);
+
+    private async IAsyncEnumerable<T> ReadAllAsync<T>(Func<J1939TpDatagram, long, T> select,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var reader = _pduInbox.Reader;
         while (await reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
         {
             while (reader.TryRead(out var item))
-                yield return UnwrapInboxItem(item);
+                yield return select(UnwrapInboxItem(item), item.Arrival);
         }
     }
 
@@ -614,7 +619,9 @@ internal sealed class J1939TpChannel : IJ1939TpChannel
                 // destination and source-address filters above reject most of them -- every
                 // non-TP frame, every session addressed elsewhere, and every one of our own.
                 var payload = frame.Data.ToArray();
-                _actor.Post(() => HandleIncoming(pgn, sa, da, payload));
+                long arrival = frameEvent.HostArrivalTimestamp != 0
+                    ? frameEvent.HostArrivalTimestamp : _actor.TimeSource.GetTimestamp();
+                _actor.Post(() => HandleIncoming(pgn, sa, da, payload, arrival));
             }
         }
         catch (OperationCanceledException)
@@ -627,7 +634,7 @@ internal sealed class J1939TpChannel : IJ1939TpChannel
         }
     }
 
-    private void HandleIncoming(uint pgn, byte sa, byte da, byte[] payload)
+    private void HandleIncoming(uint pgn, byte sa, byte da, byte[] payload, long arrival)
     {
         // A frame the reader handed over is dropped once Dispose has begun, whenever the actor
         // gets to it: a reader that outlived its join could otherwise post one behind the
@@ -638,7 +645,7 @@ internal sealed class J1939TpChannel : IJ1939TpChannel
             if (J1939Pgn.IsTransportCm(pgn))
                 HandleRxTpCm(sa, da, payload);
             else if (J1939Pgn.IsTransportDt(pgn))
-                HandleRxTpDt(sa, da, payload);
+                HandleRxTpDt(sa, da, payload, arrival);
         }
         catch (Exception ex)
         {
@@ -815,7 +822,7 @@ internal sealed class J1939TpChannel : IJ1939TpChannel
         }
     }
 
-    private void HandleRxTpDt(byte sa, byte da, byte[] payload)
+    private void HandleRxTpDt(byte sa, byte da, byte[] payload, long arrival)
     {
         // TP.DT carries no PGN of its own, so we route strictly by the two identifiers the DT
         // frame *does* carry: source address, and destination (broadcast 0xFF => BAM; our SA
@@ -877,7 +884,7 @@ internal sealed class J1939TpChannel : IJ1939TpChannel
             match.Cancel();
             _rxSessions.Remove(matchKey);
             EmitPdu(new J1939TpDatagram(match.Pgn, sa, match.Kind == J1939TpKind.Cm ? _sourceAddress : J1939Pgn.GlobalAddress,
-                match.Kind, match.Buffer));
+                match.Kind, match.Buffer), arrival);
             return;
         }
 
@@ -1531,13 +1538,13 @@ internal sealed class J1939TpChannel : IJ1939TpChannel
     // =========================================================================================
     // Misc
     // =========================================================================================
-    private void EmitPdu(J1939TpDatagram datagram)
+    private void EmitPdu(J1939TpDatagram datagram, long arrival)
     {
         // Enqueued first, so ReceiveAsync / ReceiveAllAsync see the datagram even if a
         // DatagramReceived handler blocks; raised off the actor's loop, so a handler that
         // waits on this channel -- ReceiveAsync, a send -- cannot deadlock the mailbox. As
         // IsoTpChannel.EmitPdu (#58).
-        _pduInbox.Writer.TryWrite(RxInboxItem.FromDatagram(datagram));
+        _pduInbox.Writer.TryWrite(RxInboxItem.FromDatagram(datagram, arrival));
 
         var handler = DatagramReceived;
         if (handler is null)
@@ -1594,17 +1601,21 @@ internal sealed class J1939TpChannel : IJ1939TpChannel
     /// </summary>
     private readonly struct RxInboxItem
     {
-        private RxInboxItem(J1939TpDatagram? datagram, Exception? error)
+        private RxInboxItem(J1939TpDatagram? datagram, Exception? error, long arrival)
         {
             Datagram = datagram;
             Error = error;
+            Arrival = arrival;
         }
 
         public J1939TpDatagram? Datagram { get; }
         public Exception? Error { get; }
 
-        public static RxInboxItem FromDatagram(J1939TpDatagram datagram) => new(datagram, null);
-        public static RxInboxItem FromError(Exception error) => new(null, error);
+        // The last TP.DT completes either a BAM or an RTS/CTS transfer.
+        public long Arrival { get; }
+
+        public static RxInboxItem FromDatagram(J1939TpDatagram datagram, long arrival) => new(datagram, null, arrival);
+        public static RxInboxItem FromError(Exception error) => new(null, error, 0);
     }
 
     private readonly struct TxSessionKey : IEquatable<TxSessionKey>

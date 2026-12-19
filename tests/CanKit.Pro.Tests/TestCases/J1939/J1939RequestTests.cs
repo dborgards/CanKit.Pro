@@ -7,6 +7,7 @@ using CanKit.Abstractions.API.Can.Definitions;
 using CanKit.Pro.Actor;
 using CanKit.Pro.Addressing;
 using CanKit.Pro.J1939;
+using CanKit.Pro.J1939Tp;
 using CanKit.Pro.RawCan;
 using CanKit.Pro.Tests.Infrastructure;
 using Xunit;
@@ -24,17 +25,21 @@ public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
     {
         internal readonly VirtualClock Clock = new();
         internal readonly ControllableBus Bus;
-        internal readonly ClockedCanBusService Service;
+        private readonly ICanBusService _service;
         internal readonly ProtocolActor Actor;
         internal readonly J1939NodeImpl Node;
 
-        internal Rig(bool echo = false)
+        internal Rig(bool echo = false, bool timestamps = true, ProtocolActor? transportActor = null)
         {
             string session = VirtualAdapterFixture.NewSession("j1939-request");
             Bus = echo ? ControllableBus.EchoCapable(session) : ControllableBus.Plain(session);
-            Service = new ClockedCanBusService(Bus, Clock.NewActor());
+            _service = timestamps
+                ? new ClockedCanBusService(Bus, Clock.NewActor())
+                : new CanBusService(Bus, () => 0);
             Actor = Clock.NewActor();
-            Node = new J1939NodeImpl(Service, new J1939NodeOptions(J1939Name.Decompose(100)), false, Actor);
+            var options = new J1939NodeOptions(J1939Name.Decompose(100));
+            Node = new J1939NodeImpl(_service, options, false, Actor, openTransport: transportActor == null
+                ? null : sa => new J1939TpChannel(_service, sa, options.TransportOptions, false, transportActor));
         }
 
         internal async Task ClaimAsync()
@@ -74,7 +79,7 @@ public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
         public void Dispose()
         {
             Node.Dispose();
-            Service.Dispose();
+            _service.Dispose();
             Bus.Dispose();
             Clock.Dispose();
         }
@@ -293,6 +298,18 @@ public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
     }
 
     [Fact]
+    public async Task A_driver_returning_at_the_deadline_cannot_turn_a_timeout_into_an_empty_collection()
+    {
+        using var rig = new Rig();
+        await rig.ClaimAsync();
+        // Keep the actor inside the synchronous driver call until its own timer is due.
+        rig.Bus.OnTransmitting = _ => rig.Clock.Advance(Window);
+        var replies = rig.Node.RequestAllAsync(0xFECB, Window);
+        await Assert.ThrowsAsync<J1939RequestTimeoutException>(() => replies.WaitAsync(Guard));
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    [Fact]
     public async Task Disposal_and_expiry_end_requests_even_with_TX_confirmation_outstanding()
     {
         using var rig = new Rig(echo: true);
@@ -310,6 +327,68 @@ public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
         await Assert.ThrowsAsync<ObjectDisposedException>(() => one.WaitAsync(Guard));
         await Assert.ThrowsAsync<ObjectDisposedException>(() => rig.Node.RequestAllAsync(0xFECB, Window));
         (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_BAM_completed_before_the_request_stays_visible_but_cannot_answer_it()
+    {
+        using var transportClock = new VirtualClock();
+        var transportActor = transportClock.NewActor();
+        using var release = new ManualResetEventSlim();
+        using var rig = new Rig(transportActor: transportActor);
+        await rig.ClaimAsync();
+        var forwarded = new TaskCompletionSource<J1939Message>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Node.MessageReceived += (_, message) =>
+        {
+            if (message.WasMultiFrame) forwarded.TrySetResult(message);
+        };
+
+        // Hold the transport actor so both packets arrive before the request, while
+        // their reassembly and delivery to the application happen after it.
+        var held = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transportActor.Post(() =>
+        {
+            held.TrySetResult(true);
+            release.Wait(Guard);
+        });
+        await held.Task.WaitAsync(Guard);
+        Task<J1939Response> reply;
+        byte[] old = { 0, 255, 100, 0, 1, 2, 110, 0, 0, 3 };
+        try
+        {
+            rig.Receive(J1939Pgn.TpCm, A, 0xFF, J1939TpFrames.BuildBam(old.Length, 2, 0xFECB));
+            rig.Receive(J1939Pgn.TpDt, A, 0xFF, J1939TpFrames.BuildDt(1, old, 0));
+            rig.Receive(J1939Pgn.TpDt, A, 0xFF, J1939TpFrames.BuildDt(2, old, 7));
+            rig.Clock.Advance(TimeSpan.FromTicks(1));
+            reply = rig.Node.RequestAsync(0xFECB, A, Window);
+            await rig.ArmedAsync();
+        }
+        finally { release.Set(); }
+
+        (await forwarded.Task.WaitAsync(Guard)).Payload.ToArray().Should().Equal(old);
+        byte[] current = { 0, 255, 0, 0, 0, 0, 255, 255 };
+        rig.Receive(0xFECB, A, 0xFF, current);
+        (await reply.WaitAsync(Guard)).Message.Payload.ToArray().Should().Equal(current);
+    }
+
+    [Fact]
+    public async Task A_service_without_host_timestamps_uses_the_node_clock()
+    {
+        using var rig = new Rig(timestamps: false);
+        await rig.ClaimAsync();
+        rig.Bus.OnTransmitting = _ => rig.Receive(0xFECB, A, 0xFF, 1);
+        var reply = await rig.Node.RequestAsync(0xFECB, A, Window).WaitAsync(Guard);
+        reply.SourceAddress.Should().Be(A);
+        reply.Message.Payload.ToArray().Should().Equal(1);
+    }
+
+    [Fact]
+    public async Task The_extensions_require_a_local_node_without_changing_the_existing_interface()
+    {
+        await Assert.ThrowsAsync<ArgumentNullException>(() => J1939Requests.RequestAsync(null!, 0xFECB, A, Window));
+        using IJ1939Node other = new CANopen.Cia510.Cia510TestNode();
+        await other.RequestPgnAsync(0xFECB, A);
+        await Assert.ThrowsAsync<NotSupportedException>(() => other.RequestAsync(0xFECB, A, Window));
     }
 
     [Fact]
