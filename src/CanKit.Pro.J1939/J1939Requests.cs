@@ -20,7 +20,34 @@ namespace CanKit.Pro.J1939;
 /// </remarks>
 public static class J1939Requests
 {
-    internal const uint Acknowledgement = 0xE800;
+    private const uint Acknowledgement = 0xE800;
+
+    // Data names its PGN directly. Acknowledgements name it in bytes 6–8 and
+    // identify the recipient in byte 5 even when sent globally.
+    internal static bool TryClassify(J1939Message message, byte? address, out uint pgn, out J1939ResponseKind kind)
+    {
+        pgn = default;
+        kind = J1939ResponseKind.Data;
+        if (address is not byte local || message.SourceAddress == local || message.SourceAddress >= J1939Pgn.NullAddress
+            || (message.DestinationAddress != local && message.DestinationAddress != J1939Pgn.GlobalAddress)
+            || message.Pgn > J1939Pgn.MaxValue)
+            return false;
+
+        pgn = J1939Pgn.Normalize(message.Pgn);
+        if (pgn != Acknowledgement) return true;
+
+        var bytes = message.Payload.Span;
+        if (bytes.Length != 8 || bytes[4] != local || bytes[0] > 3 || bytes[7] > 3) return false;
+        pgn = J1939Pgn.Normalize((uint)(bytes[5] | bytes[6] << 8 | bytes[7] << 16));
+        kind = bytes[0] switch
+        {
+            0 => J1939ResponseKind.Ack,
+            1 => J1939ResponseKind.Nack,
+            2 => J1939ResponseKind.AccessDenied,
+            _ => J1939ResponseKind.CannotRespond
+        };
+        return true;
+    }
 
     /// <summary>
     /// Sends PGN 59904 to one ECU (0x00–0xFD) and returns its first matching data message

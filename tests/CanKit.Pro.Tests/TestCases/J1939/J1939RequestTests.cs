@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using AwesomeAssertions;
+using CanKit.Abstractions.API.Can;
 using CanKit.Abstractions.API.Can.Definitions;
 using CanKit.Pro.Actor;
 using CanKit.Pro.Addressing;
@@ -21,6 +23,31 @@ public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
     private static readonly TimeSpan Window = TimeSpan.FromMilliseconds(700);
     private const byte Local = 0x30, A = 0x40, B = 0x41;
 
+    // Only the request send is scripted. Claiming and all receive traffic still
+    // use the actual service so a failure cannot bypass node initialization.
+    private sealed class RequestService(ICanBusService inner, Func<CancellationToken, Task<TxConfirmation>> transmit)
+        : ICanBusService
+    {
+        public ICanBus Bus => inner.Bus;
+        public int SubscriptionCount => inner.SubscriptionCount;
+        public event EventHandler<Exception>? BackgroundExceptionOccurred
+        {
+            add => inner.BackgroundExceptionOccurred += value;
+            remove => inner.BackgroundExceptionOccurred -= value;
+        }
+        public ISubscription Subscribe(Func<CanFrameEvent, bool>? predicate = null, int? bufferCapacity = null,
+            bool includeEcho = false) => inner.Subscribe(predicate, bufferCapacity, includeEcho);
+        public ISubscription Subscribe(CanIdFilter filter, int? bufferCapacity = null, bool includeEcho = false)
+            => inner.Subscribe(filter, bufferCapacity, includeEcho);
+        public IReadOnlyList<FilterOverlap> FindOverlappingFilterSubscriptions()
+            => inner.FindOverlappingFilterSubscriptions();
+        public Task<TxConfirmation> SendConfirmedAsync(CanFrame frame, TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
+            => J1939Id.Decompose((uint)frame.ID).Pgn == J1939Pgn.Request
+                ? transmit(cancellationToken) : inner.SendConfirmedAsync(frame, timeout, cancellationToken);
+        public void Dispose() => inner.Dispose();
+    }
+
     private sealed class Rig : IDisposable
     {
         internal readonly VirtualClock Clock = new();
@@ -29,13 +56,15 @@ public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
         internal readonly ProtocolActor Actor;
         internal readonly J1939NodeImpl Node;
 
-        internal Rig(bool echo = false, Func<VirtualClock, long>? timestamp = null, ProtocolActor? transportActor = null)
+        internal Rig(bool echo = false, Func<VirtualClock, long>? timestamp = null, ProtocolActor? transportActor = null,
+            Func<CancellationToken, Task<TxConfirmation>>? transmit = null)
         {
             string session = VirtualAdapterFixture.NewSession("j1939-request");
             Bus = echo ? ControllableBus.EchoCapable(session) : ControllableBus.Plain(session);
             _service = timestamp == null
                 ? new ClockedCanBusService(Bus, Clock.NewActor())
                 : new CanBusService(Bus, () => timestamp(Clock));
+            if (transmit != null) _service = new RequestService(_service, transmit);
             Actor = Clock.NewActor();
             var options = new J1939NodeOptions(J1939Name.Decompose(100));
             Node = new J1939NodeImpl(_service, options, false, Actor, openTransport: transportActor == null
@@ -392,10 +421,12 @@ public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
         (await reply.WaitAsync(Guard)).Message.Payload.ToArray().Should().Equal(current);
     }
 
-    [Fact]
-    public async Task A_service_without_host_timestamps_uses_the_node_clock()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_service_without_host_timestamps_uses_the_node_clock(bool echo)
     {
-        using var rig = new Rig(timestamp: _ => 0);
+        using var rig = new Rig(echo, timestamp: _ => 0);
         await rig.ClaimAsync();
         rig.Bus.OnTransmitting = _ => rig.Receive(0xFECB, A, 0xFF, 1);
         var reply = await rig.Node.RequestAsync(0xFECB, A, Window).WaitAsync(Guard);
@@ -410,6 +441,96 @@ public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
         using IJ1939Node other = new CANopen.Cia510.Cia510TestNode();
         await other.RequestPgnAsync(0xFECB, A);
         await Assert.ThrowsAsync<NotSupportedException>(() => other.RequestAsync(0xFECB, A, Window));
+    }
+
+    [Fact]
+    public void The_classifier_rejects_missing_local_identity_foreign_destinations_and_out_of_range_PGNs()
+    {
+        var data = new J1939Message(0xEF00, new byte[] { 1 }, sourceAddress: A, destinationAddress: B);
+        J1939Requests.TryClassify(data, null, out _, out _).Should().BeFalse();
+        J1939Requests.TryClassify(data, Local, out _, out _).Should().BeFalse();
+        var invalid = new J1939Message(0x40000, new byte[] { 1 }, sourceAddress: A);
+        J1939Requests.TryClassify(invalid, Local, out _, out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Cancellation_during_registration_prevents_transmission_and_removes_the_timer()
+    {
+        using var rig = new Rig();
+        await rig.ClaimAsync();
+        using var cancel = new CancellationTokenSource();
+        rig.Node.BeforeRequestRegistration = cancel.Cancel;
+        var reply = rig.Node.RequestAsync(0xFECB, A, Window, cancel.Token);
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reply.WaitAsync(Guard));
+        error.CancellationToken.Should().Be(cancel.Token);
+        rig.Bus.TransmitCount.Should().Be(1);
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Actor_shutdown_during_registration_fails_before_the_driver_is_called()
+    {
+        using var rig = new Rig();
+        await rig.ClaimAsync();
+        rig.Node.BeforeRequestRegistration = rig.Actor.Dispose;
+        var reply = rig.Node.RequestAllAsync(0xFECB, Window);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => reply.WaitAsync(Guard));
+        rig.Bus.TransmitCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Disposal_inside_the_driver_wins_over_confirmation()
+    {
+        using var rig = new Rig();
+        await rig.ClaimAsync();
+        rig.Bus.OnTransmitting = _ => rig.Node.Dispose();
+        var reply = rig.Node.RequestAllAsync(0xFECB, Window);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => reply.WaitAsync(Guard));
+        await rig.Node.DisposeAsync();
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Synchronous_service_failure_and_cancelled_service_task_leave_no_waiter()
+    {
+        var failure = new InvalidOperationException("driver offline");
+        int calls = 0;
+        using var rig = new Rig(transmit: _ => ++calls == 1
+            ? throw failure : Task.FromCanceled<TxConfirmation>(new CancellationToken(true)));
+        await rig.ClaimAsync();
+        var rejected = rig.Node.RequestAsync(0xFECB, A, Window);
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() => rejected.WaitAsync(Guard));
+        actual.Should().BeSameAs(failure);
+        var cancelled = rig.Node.RequestAsync(0xFECB, A, Window);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Guard));
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_throwing_cancellation_callback_cannot_hide_timeout_or_reopen_a_disposed_node()
+    {
+        var send = new TaskCompletionSource<TxConfirmation>();
+        var failure = new InvalidOperationException("driver cancellation failed");
+        var background = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var rig = new Rig(transmit: token =>
+        {
+            token.Register(() => throw failure);
+            return send.Task;
+        });
+        await rig.ClaimAsync();
+        rig.Node.BackgroundExceptionOccurred += (_, error) => background.TrySetResult(error);
+        var reply = rig.Node.RequestAsync(0xFECB, A, Window);
+        await rig.ArmedAsync();
+        await rig.Clock.AdvanceAsync(Window);
+        await Assert.ThrowsAsync<J1939RequestTimeoutException>(() => reply.WaitAsync(Guard));
+        (await background.Task.WaitAsync(Guard)).GetBaseException().Should().BeSameAs(failure);
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+
+        rig.Node.Dispose();
+        rig.Actor.Dispose();
+        // Synchronous continuations force the late notification through the closed actor.
+        send.SetResult(new TxConfirmation { Confirmed = true });
+        await Assert.ThrowsAsync<J1939RequestTimeoutException>(() => reply);
     }
 
     [Fact]

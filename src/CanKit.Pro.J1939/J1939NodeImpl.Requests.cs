@@ -15,6 +15,10 @@ internal sealed partial class J1939NodeImpl
     // excludes all directed ones for its PGN, so a message has at most one owner.
     private readonly Dictionary<(uint Pgn, byte Destination), PendingRequest> _requests = new();
 
+    // A test can withdraw the request or stop a borrowed actor between admission
+    // and arming the timer, without depending on the thread scheduler.
+    internal Action? BeforeRequestRegistration;
+
     private sealed class PendingRequest(uint pgn, byte destination, long start, long end, CancellationToken token)
     {
         internal readonly uint Pgn = pgn;
@@ -80,12 +84,15 @@ internal sealed partial class J1939NodeImpl
             _requests.Add((pgn, destinationAddress), pending);
             try
             {
+                BeforeRequestRegistration?.Invoke();
                 pending.Deadline = _deadlines.Arm(window, () => CheckRequestOnLoop(pending, expired: true));
                 pending.Registration = pending.StopSend.Token.Register(() => PostRequestCheck(pending));
                 if (!cancellationToken.IsCancellationRequested)
                 {
                     pending.Send = SendPgnRequest(pgn, destinationAddress, pending.StopSend.Token, pending);
-                    if (!pending.Send.IsCompleted)
+                    if (pending.Send.IsCompleted)
+                        _ = pending.Send.Exception; // The service outcome below can precede this send's cleanup.
+                    else
                     {
                         _ = pending.Send.ContinueWith(completed =>
                         {
@@ -115,28 +122,7 @@ internal sealed partial class J1939NodeImpl
 
     private void MatchResponseOnLoop(J1939Message message, long arrivedAt)
     {
-        if (Address is not byte local || message.SourceAddress == local || message.SourceAddress >= J1939Pgn.NullAddress
-            || (message.DestinationAddress != local && message.DestinationAddress != J1939Pgn.GlobalAddress)
-            || message.Pgn > J1939Pgn.MaxValue)
-            return;
-
-        uint pgn = J1939Pgn.Normalize(message.Pgn);
-        var kind = J1939ResponseKind.Data;
-        if (pgn == J1939Requests.Acknowledgement)
-        {
-            // PGN 59392 is commonly broadcast. Byte 5 names the address acknowledged.
-            var bytes = message.Payload.Span;
-            if (bytes.Length != 8 || bytes[4] != local || bytes[0] > 3 || bytes[7] > 3) return;
-            pgn = J1939Pgn.Normalize((uint)(bytes[5] | bytes[6] << 8 | bytes[7] << 16));
-            kind = bytes[0] switch
-            {
-                0 => J1939ResponseKind.Ack,
-                1 => J1939ResponseKind.Nack,
-                2 => J1939ResponseKind.AccessDenied,
-                _ => J1939ResponseKind.CannotRespond
-            };
-        }
-
+        if (!J1939Requests.TryClassify(message, Address, out uint pgn, out var kind)) return;
         if (!_requests.TryGetValue((pgn, message.SourceAddress), out var request)
             && !_requests.TryGetValue((pgn, J1939Pgn.GlobalAddress), out request))
             return;
@@ -152,13 +138,6 @@ internal sealed partial class J1939NodeImpl
         if (request.Completion.Task.IsCompleted) return;
         if (!request.Confirmed && request.Send is { } send)
         {
-            var outcome = send.IsCompleted ? send : request.Transmission;
-            if (outcome is { IsCompleted: true } && outcome.Status != TaskStatus.RanToCompletion)
-            {
-                FinishRequestOnLoop(request, outcome.Exception?.InnerException ?? new TaskCanceledException(outcome));
-                return;
-            }
-
             // The service may already have confirmed while SendCoreAsync is still
             // queued to resume. Use the actual confirmation, including the echo
             // where required, before deciding whether the deadline won.
@@ -174,6 +153,22 @@ internal sealed partial class J1939NodeImpl
                 if (at == 0) at = _time.GetTimestamp();
                 if (at < request.End) request.Confirm(confirmation.HostHandoffTimestamp);
                 else expired = true;
+            }
+            else
+            {
+                // A synchronous driver exception can precede the service returning
+                // a task. In that case the outer send holds the original exception.
+                var outcome = request.Transmission ?? send;
+                if (outcome.IsFaulted)
+                {
+                    FinishRequestOnLoop(request, outcome.Exception!.InnerExceptions[0]);
+                    return;
+                }
+                if (outcome.IsCanceled)
+                {
+                    FinishRequestOnLoop(request, new TaskCanceledException(outcome));
+                    return;
+                }
             }
         }
         if (request.Token.IsCancellationRequested || Volatile.Read(ref _disposed) != 0
