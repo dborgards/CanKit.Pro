@@ -108,7 +108,11 @@ public sealed class Cia404Peer : ICanOpenProfilePeer
 
     /// <summary>Reads the requested alarm flag at 65nDh.</summary>
     public async Task<bool> ReadAlarmAsync(byte channel, int alarm, CancellationToken cancellationToken = default)
-        => await ReadAsync(Cia404Objects.Alarm(0x650D, alarm), Channel(channel), cancellationToken).ConfigureAwait(false) != 0;
+    {
+        var index = Cia404Objects.Alarm(0x650D, alarm);
+        byte flag = (byte)await ReadAsync(index, Channel(channel), cancellationToken).ConfigureAwait(false);
+        return flag != 0;
+    }
 
     /// <summary>Reads and validates an EUROMAP 75 identity.</summary>
     public async Task<Cia404EuromapIdentity> ReadEuromapIdentityAsync(CancellationToken cancellationToken = default)

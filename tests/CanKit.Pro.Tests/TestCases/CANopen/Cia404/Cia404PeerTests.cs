@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using AwesomeAssertions;
@@ -126,16 +127,12 @@ public class Cia404PeerTests
         var peer = new Cia404Profile().CreatePeer(tool, DeviceId, new CanOpenLogicalDevice(0, config.DeviceType));
         rig.Od.AddU8(0x61E4, 0, 1, OdAccess.ReadOnly, false);
         rig.Od.AddDomain(0x61E4, 1, new byte[] { 1, 3, 0, 0, 0, 1, 255, 255, 255, 255, 4, 0, 0, 0 }, OdAccess.ReadOnly, false);
-        var eds = "[FileInfo]\nEDSVersion=4.0\n[DeviceInfo]\nVendorNumber=1\n[OptionalObjects]\nSupportedObjects=5\n"
+        var eds = new StringBuilder("[FileInfo]\nEDSVersion=4.0\n[DeviceInfo]\nVendorNumber=1\n[OptionalObjects]\nSupportedObjects=5\n"
             + "1=0x6E00\n2=0x9402\n3=0x6410\n4=0x650D\n5=0x61E4\n"
-            + "[6E00]\nParameterName=Profile\nObjectType=7\nDataType=7\nAccessType=ro\nDefaultValue=0x0100024B\n";
+            + "[6E00]\nParameterName=Profile\nObjectType=7\nDataType=7\nAccessType=ro\nDefaultValue=0x0100024B\n");
         foreach (var (index, type, access) in new[] { (0x9402, 4, "rw"), (0x6410, 6, "ro"), (0x650D, 1, "ro"), (0x61E4, 15, "ro") })
-        {
-            eds += $"[{index:X4}]\nParameterName=Array\nObjectType=8\nSubNumber=2\n"
-                + $"[{index:X4}sub0]\nParameterName=Count\nDataType=5\nAccessType=ro\nDefaultValue=1\n"
-                + $"[{index:X4}sub1]\nParameterName=Channel\nDataType={type}\nAccessType={access}\n";
-        }
-        tool.BindPeerDeviceDescription(DeviceId, CanOpenDeviceDescription.ParseEds(eds));
+            AppendArray(eds, index, type, access);
+        tool.BindPeerDeviceDescription(DeviceId, CanOpenDeviceDescription.ParseEds(eds.ToString()));
         (await peer.ReadEuromapIdentityAsync().WithTimeoutAsync(Guard)).Should().Be(new Cia404EuromapIdentity(2, 0, 1));
         var ranges = await peer.ReadRangesAsync(1).WithTimeoutAsync(Guard);
         ranges.Single().Ranges.Single().Should().Be(new Cia404MeasuringRange(-1, 4));
@@ -168,5 +165,48 @@ public class Cia404PeerTests
         var description = CanOpenDeviceDescription.ParseEds(inverted);
         var exception = Assert.Throws<ArgumentException>(() => new Cia404Rig(new Cia404Configuration(), description));
         exception.Message.Should().Contain("Inconsistent settings at 9148h");
+    }
+
+    private static void AppendArray(StringBuilder eds, int index, int type, string access)
+    {
+        eds.Append($"[{index:X4}]\nParameterName=Array\nObjectType=8\nSubNumber=2\n"
+            + $"[{index:X4}sub0]\nParameterName=Count\nDataType=5\nAccessType=ro\nDefaultValue=1\n"
+            + $"[{index:X4}sub1]\nParameterName=Channel\nDataType={type}\nAccessType={access}\n");
+    }
+
+    [Fact]
+    public void Euromap_description_validates_channel_count_and_preserves_independent_alarm_source()
+    {
+        var config = new Cia404Configuration
+        {
+            Blocks = Cia404Blocks.AnalogInput | Cia404Blocks.Alarm,
+            Function = Cia404Function.Euromap75,
+        };
+        CanOpenDeviceDescription Description(int channelCount)
+        {
+            var eds = new StringBuilder(CanOpenFixtures.Text(Fixture)
+                .Replace("0x80020194", "0x81220194")
+                .Replace("SupportedObjects=12", "SupportedObjects=19")
+                .Replace("12=0x9140", "12=0x9140\n13=0x61E0\n14=0x9500\n15=0x6503\n16=0x6508\n17=0x6509\n18=0x950A\n19=0x6600"));
+            eds.Append($"\n[61E0]\nParameterName=Channels\nObjectType=7\nDataType=5\nAccessType=ro\nDefaultValue={channelCount}\n");
+            AppendArray(eds, 0x9500, 4, "rw");
+            AppendArray(eds, 0x6503, 7, "rw");
+            AppendArray(eds, 0x6508, 5, "rw");
+            AppendArray(eds, 0x6509, 5, "rw");
+            AppendArray(eds, 0x950A, 4, "rw");
+            AppendArray(eds, 0x6600, 5, "ro");
+            return CanOpenDeviceDescription.ParseEds(eds.ToString());
+        }
+
+        Assert.Throws<ArgumentException>(() => new Cia404Rig(config, Description(2))).Message.Should().Contain("61E0h");
+        using var rig = new Cia404Rig(config, Description(1));
+        rig.Write(0x950A, 10);
+        rig.Write(0x6508, (byte)Cia404AlarmType.AboveOrEqual);
+        rig.Sample(20);
+        rig.Read(0x6600).Should().Be(0);
+        rig.Write(0x9500, 12);
+        rig.Read(0x6600).Should().Be(1);
+        rig.Sample(0, fault: true);
+        rig.Read(0x6600).Should().Be(0);
     }
 }

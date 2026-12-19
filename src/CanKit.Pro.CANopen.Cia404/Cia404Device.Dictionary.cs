@@ -25,11 +25,10 @@ public sealed partial class Cia404Device
                 if (index == 0x61E0) access = OdAccess.ReadOnly;
                 if (_fromDescription)
                 {
-                    if (!od.TryGet(index, sub, out var item) || item.DataType != type || item.Access != access
-                        || (header && item.GetRawValue()[0] != count)
-                        || (index == 0x61E0 && item.GetRawValue()[0] != _config.Channels)
-                        || (!header && !ValidInitial(index, item)))
+                    if (!od.TryGet(index, sub, out var item) || item.DataType != type || item.Access != access)
                         throw new ArgumentException($"Missing or incompatible entry at {index:X4}h:{sub:X2}.", "options");
+                    if (!ValidInitial(index, item, header))
+                        throw new ArgumentException($"Invalid initial value at {index:X4}h:{sub:X2}.", "options");
                 }
                 else
                 {
@@ -228,21 +227,23 @@ public sealed partial class Cia404Device
             });
     }
 
-    private static bool ValidInitial(ushort index, OdEntry entry)
+    private bool ValidInitial(ushort index, OdEntry entry, bool header)
     {
-        double value = Cia404Codec.Decode(entry.DataType, entry.GetRawValue());
-        return !double.IsInfinity(value) && !double.IsNaN(value)
-            && (entry.Access != OdAccess.ReadWrite || ValidValue(index, value));
+        var raw = entry.GetRawValue();
+        if (header || index == 0x61E0) return raw[0] == _config.Channels;
+        return ValidValue(index, entry.DataType, Cia404Codec.Decode(entry.DataType, raw));
     }
 
-    private static bool ValidValue(ushort index, double v)
+    private static bool ValidValue(ushort index, OdDataType type, double v)
     {
+        if (double.IsNaN(v) || double.IsInfinity(v)) return false;
+        if (type == OdDataType.Boolean) return v is 0 or 1;
         int offset = index & 0xFFF;
         if (offset is >= 0x500 and < 0x600)
         {
             return (offset & 15) switch
             {
-                6 or 7 => v is 0 or 1,
+                6 => v is 0 or 1,
                 8 => v is >= 0 and <= 7 or >= 0x12 and <= 0x17,
                 9 => v <= 15,
                 11 => v >= 0,
@@ -253,10 +254,10 @@ public sealed partial class Cia404Device
         {
             0x102 or 0x132 or 0x302 or 0x332 or 0x407 => v <= 9,
             0x103 or 0x133 or 0x136 or 0x143 or 0x146 or 0x452 or 0x454 => v >= 0,
-            0x112 or 0x312 or 0x340 or 0x420 or 0x421 or 0x422 => v is 0 or 1,
+            0x112 or 0x312 or 0x340 => v is 0 or 1,
             0x160 or 0x161 => ((int)v & ~0x0E) == 0,
             0x412 or 0x413 or 0x414 => Signed(v) is >= -1000 and <= 1000,
-            0x423 => v == 3,
+            0x423 => (byte)v == 3,
             0x425 or 0x426 => ((int)v & ~0x0D) == 0,
             0x450 => v > 0,
             >= 0x60C and <= 0x67C when (offset & 15) == 12 => v <= 8,
@@ -275,14 +276,10 @@ public sealed partial class Cia404Device
         if (value.Length != OdEntryLayout.FixedSize(obj.DataType))
             return OdWriteDecision.Reject(SdoAbortCode.DataTypeLengthMismatch);
         var v = Cia404Codec.Decode(obj.DataType, value);
-        if (index is 0x6125 or 0x6325 or 0x6139)
-        {
-            if (v != (index == 0x6139 ? Cia404Signatures.Tare : Cia404Signatures.Zero))
-                return OdWriteDecision.Reject(SdoAbortCode.DataCannotBeTransferred);
-        }
-        if (double.IsNaN(v) || double.IsInfinity(v) || !ValidValue(index, v)
-            || (obj.DataType == OdDataType.Boolean && v is not (0 or 1))
-            || !Compatible(host.ObjectDictionary, index, subindex, v))
+        if (index is 0x6125 or 0x6325 or 0x6139
+            && (uint)v != (index == 0x6139 ? Cia404Signatures.Tare : Cia404Signatures.Zero))
+            return OdWriteDecision.Reject(SdoAbortCode.DataCannotBeTransferred);
+        if (!ValidValue(index, obj.DataType, v) || !Compatible(host.ObjectDictionary, index, subindex, v))
             return OdWriteDecision.Reject(SdoAbortCode.ValueRangeExceeded);
         return OdWriteDecision.Accept;
     }
@@ -290,11 +287,16 @@ public sealed partial class Cia404Device
     private bool Compatible(ObjectDictionary od, ushort index, byte c, double v)
     {
         if (index is >= 0x6500 and <= 0x65FF && (index & 15) is 3 or 5)
-            return ValidLink((uint)v, c) && (v == 0 || od.TryGet((ushort)((uint)v >> 16), c, out _));
+        {
+            uint link = (uint)v;
+            return ValidLink(link, c) && (link == 0 || od.TryGet((ushort)(link >> 16), c, out _));
+        }
+        // The calibration points are exact wire values. Adjacent REAL32 values are
+        // distinct, while +0 and -0 would produce a zero denominator.
         return (index & 0xFFF) switch
         {
-            0x120 or 0x320 => v != Read(od, (ushort)(index + 2), c, 2),
-            0x122 or 0x322 => v != Read(od, (ushort)(index - 2), c, 1),
+            0x120 or 0x320 => !v.Equals(Read(od, (ushort)(index + 2), c, 2)),
+            0x122 or 0x322 => !v.Equals(Read(od, (ushort)(index - 2), c, 1)),
             0x148 => v <= Read(od, X(0x149), c, _maximum),
             0x149 => v >= Read(od, X(0x148), c, _minimum),
             0x402 or 0x403 => v >= Read(od, X(0x404), c, _minimum) && v <= Read(od, X(0x405), c, _maximum),

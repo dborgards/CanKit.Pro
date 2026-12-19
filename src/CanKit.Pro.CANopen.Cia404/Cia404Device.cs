@@ -168,6 +168,9 @@ public sealed partial class Cia404Device : ICanOpenApplication
         => od.TryGet(index, sub, out var entry)
             ? Cia404Codec.Decode(entry.DataType, entry.GetRawValue()) : fallback;
 
+    private bool ReadFlag(ushort index, byte sub, bool fallback = false)
+        => Host.ObjectDictionary.TryGet(index, sub, out var entry) ? entry.GetRawValue()[0] != 0 : fallback;
+
     private void Put(ushort index, byte sub, double value, bool trigger = true)
     {
         if (!Host.ObjectDictionary.TryGet(index, sub, out var entry)) return;
@@ -206,11 +209,10 @@ public sealed partial class Cia404Device : ICanOpenApplication
         {
             byte c = group.Key;
             if (c == 0 || c > _config.Channels) continue;
-            bool input = false, output = false, controller = false, alarm = false;
-            foreach (var entry in group)
+            bool input = false, controller = false, alarm = false;
+            var outputs = None;
+            foreach (int offset in group.Select(e => e.Address.Index & 0xFFF))
             {
-                ushort index = entry.Address.Index;
-                int offset = index & 0xFFF;
                 switch (offset >> 8)
                 {
                     case 0:
@@ -221,8 +223,8 @@ public sealed partial class Cia404Device : ICanOpenApplication
                         if (offset is >= 0x110 and <= 0x127 or 0x138 or >= 0x1A0 and <= 0x1A2 or 0x1B0 or 0x1B1)
                             _channels[c].Changed = true;
                         break;
-                    case 2:
-                    case 3: output = true; break;
+                    case 2: outputs |= DigitalOutput; break;
+                    case 3: outputs |= AnalogOutput; break;
                     case 4: controller = true; break;
                     case 5:
                         if ((offset & 15) == 8 && ((offset >> 4) & 15) < _channels[c].Alarms.Length)
@@ -236,7 +238,7 @@ public sealed partial class Cia404Device : ICanOpenApplication
             if (input && _config.Has(AnalogInput)) Measure(c);
             if (controller && _config.Has(Controller)) Regulate(c);
             if ((input || alarm || controller) && _config.Has(Alarm)) Evaluate(c);
-            if (output) ApplyOutputs(c);
+            if (outputs != None) ApplyOutputs(c, outputs);
         }
         Flush();
     }
@@ -250,7 +252,7 @@ public sealed partial class Cia404Device : ICanOpenApplication
         else if (index == 0x6325) ZeroOutput(c);
         else if (index == X(0x330))
         {
-            if (_fault || Read(0x6312, c, 1) == 0) Put(index, c, _channels[c].AnalogOutput);
+            if (_fault || !ReadFlag(0x6312, c, fallback: true)) Put(index, c, _channels[c].AnalogOutput);
             else SetOutput(c, Cia404Codec.Decode(_config.ValueType, value));
         }
         else if (index is 0x6420 or 0x6421 or 0x6422 or 0x6425) ControllerCommand(c, index, value[0]);

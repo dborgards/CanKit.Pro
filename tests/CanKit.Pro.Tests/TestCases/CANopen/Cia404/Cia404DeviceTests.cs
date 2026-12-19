@@ -329,6 +329,8 @@ public class Cia404DeviceTests
         Check(0x6126, 0, 0, 192, 127).Should().Be(SdoAbortCode.ValueRangeExceeded);
         rig.Od.AddRaw(0x61B0, 1, OdDataType.VisibleString, new byte[] { 65 }, OdAccess.ReadWrite, false);
         Check(0x61B0, 66, 67).Should().BeNull();
+        rig.Od.AddU8(0x6199, 1, 0, OdAccess.ReadWrite, false);
+        Check(0x6199, 42).Should().BeNull();
     }
 
     [Fact]
@@ -365,5 +367,62 @@ public class Cia404DeviceTests
         rig.Write(0x6125, Cia404Signatures.Zero);
         rig.Read(0x6127).Should().Be(-20);
         rig.Od.ReadUnsigned(0x1001, 0).Should().Be(0);
+    }
+
+    [Fact]
+    public void Digital_writes_preserve_the_direct_analog_field_until_a_new_process_value_arrives()
+    {
+        using var rig = new Cia404Rig(new Cia404Configuration
+        {
+            Blocks = DigitalOutput | AnalogOutput,
+            EnableOnBoot = true,
+        });
+        rig.Write(0x9330, 33);
+        rig.Write(0x6200, 1);
+        rig.Device.ReadDigitalOutputs(1).Should().Be(1);
+        rig.Device.ReadAnalogOutput(1).Should().Be(33);
+        rig.Write(0x6202, 0x80);
+        rig.Device.ReadDigitalOutputs(1).Should().Be(0x81);
+        rig.Read(0x9330).Should().Be(33);
+        rig.Read(0x9300).Should().Be(0);
+        rig.Write(0x9300, 12);
+        rig.Device.ReadAnalogOutput(1).Should().Be(12);
+        rig.Device.ReadDigitalOutputs(1).Should().Be(0x81);
+    }
+
+    [Fact]
+    public void Filter_and_signal_edits_latch_dictionary_changed_until_acknowledged()
+    {
+        using var rig = new Cia404Rig(new Cia404Configuration { EnableOnBoot = true });
+        rig.Od.AddU8(0x61A0, 1, 0, OdAccess.ReadWrite, false);
+        rig.Od.AddRaw(0x61B0, 1, OdDataType.VisibleString, new byte[] { 65 }, OdAccess.ReadWrite, false);
+        rig.Write(0x6161, 8);
+        rig.Write(0x61A0, 1);
+        rig.Read(0x6150).Should().Be((byte)Cia404InputStatus.DictionaryChanged);
+        rig.Write(0x6160, 8);
+        rig.Read(0x6150).Should().Be(0);
+        rig.Od.WriteRaw(0x61B0, 1, new byte[] { 66 });
+        rig.Settle();
+        rig.Read(0x6150).Should().Be((byte)Cia404InputStatus.DictionaryChanged);
+    }
+
+    [Fact]
+    public void Reset_flags_accept_only_boolean_bytes()
+    {
+        using var rig = new Cia404Rig(new Cia404Configuration { Blocks = Alarm });
+        SdoAbortCode? Check(byte value) => rig.Device.ValidateWrite(0x6610, 0, new[] { value }, false).Abort;
+        Check(0).Should().BeNull();
+        Check(1).Should().BeNull();
+        Check(2).Should().Be(SdoAbortCode.ValueRangeExceeded);
+    }
+
+    [Fact]
+    public async Task Real32_calibration_distinguishes_adjacent_points_but_rejects_signed_zero_pairs()
+    {
+        using var rig = new Cia404Rig(new Cia404Configuration { ValueType = OdDataType.Real32, TwoPointScaling = true });
+        rig.Write(0x6120, 0);
+        AbortCode(await rig.DownloadU32Async(0x6122, 1, 0x80000000)).Should().Be((uint)SdoAbortCode.ValueRangeExceeded);
+        rig.Write(0x6122, float.Epsilon);
+        rig.Read(0x6122).Should().Be(float.Epsilon);
     }
 }

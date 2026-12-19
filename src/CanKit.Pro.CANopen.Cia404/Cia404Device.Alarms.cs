@@ -76,7 +76,7 @@ public sealed partial class Cia404Device
             if (!next) alarm.Armed = true;
             if (type >= 0x12 && !alarm.Armed) next = false;
             if (state.SensorFault && type > 1)
-                next = Read(A(6), c, 1) == 0 ? alarm.Active : Read(A(7), c) != 0;
+                next = ReadFlag(A(6), c, fallback: true) ? ReadFlag(A(7), c) : alarm.Active;
 
             if (next != alarm.Active)
             {

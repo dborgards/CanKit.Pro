@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using static CanKit.Pro.CANopen.OdDataType;
 using static CanKit.Pro.CANopen.OdAccess;
+using static CanKit.Pro.CANopen.OdDataType;
 
 namespace CanKit.Pro.CANopen.Cia404;
 

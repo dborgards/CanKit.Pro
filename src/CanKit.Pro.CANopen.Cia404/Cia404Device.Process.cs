@@ -67,7 +67,7 @@ public sealed partial class Cia404Device
     private void Measure(byte c)
     {
         var state = _channels[c];
-        bool enabled = Read(0x6112, c, 1) != 0;
+        bool enabled = ReadFlag(0x6112, c, fallback: true);
         var status = state.Changed ? Cia404InputStatus.DictionaryChanged : Cia404InputStatus.Valid;
         bool invalid = !enabled || state.SensorFault;
         double scaled = BaseValue(c) + Read(Offset, c);
@@ -130,7 +130,7 @@ public sealed partial class Cia404Device
             double offset = _config.TwoPointScaling ? Quantize(-baseline) : (float)-baseline;
             // A rounded offset must still give a representable zero, including at the
             // asymmetric endpoints of signed integer banks.
-            bool failed = double.IsInfinity(offset) || Quantize(baseline + offset) != 0;
+            bool failed = double.IsInfinity(offset) || !Quantize(baseline + offset).Equals(0d);
             Error(0x6311, c, failed, 3);
             if (!failed)
             {
@@ -148,10 +148,12 @@ public sealed partial class Cia404Device
         if (_config.Has(Alarm)) Evaluate(c);
     }
 
-    private void ApplyOutputs(byte c)
+    private void ApplyOutputs(byte c, Cia404Blocks changed = DigitalOutput | AnalogOutput)
     {
+        // A direct field write can differ from the scaled PV until the next analog command.
+        var outputs = _config.Blocks & changed;
         var state = _channels[c];
-        if (_config.Has(DigitalOutput))
+        if ((outputs & DigitalOutput) != 0)
         {
             int polarity = (int)Read(0x6202, c);
             int mask = (int)Read(0x6206, c, 255);
@@ -159,14 +161,14 @@ public sealed partial class Cia404Device
                 ? (byte)((state.Output & ~mask) | (((int)Read(0x6207, c) ^ polarity) & mask))
                 : (byte)((int)Read(0x6200, c) ^ polarity);
         }
-        if (!_config.Has(AnalogOutput)) return;
+        if ((outputs & AnalogOutput) == 0) return;
         double output;
         if (_fault)
         {
-            if (Read(0x6340, c, 1) == 0) return;
+            if (!ReadFlag(0x6340, c, fallback: true)) return;
             output = Read(X(0x341), c);
         }
-        else if (Read(0x6312, c, 1) == 0) output = 0;
+        else if (!ReadFlag(0x6312, c, fallback: true)) output = 0;
         else output = Scale(c, 0x320, Read(X(0x300), c)) + Read(X(0x324), c);
         SetOutput(c, output);
     }
@@ -184,6 +186,6 @@ public sealed partial class Cia404Device
         double reference = Math.Min(Read(X(0x321), c, 1), Read(X(0x323), c, 2));
         double offset = reference - Scale(c, 0x320, Read(X(0x300), c));
         Put(X(0x324), c, Quantize(offset));
-        ApplyOutputs(c);
+        ApplyOutputs(c, AnalogOutput);
     }
 }

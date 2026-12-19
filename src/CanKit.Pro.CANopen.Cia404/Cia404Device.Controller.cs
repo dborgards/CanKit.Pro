@@ -61,8 +61,9 @@ public sealed partial class Cia404Device
             double gain = 1000 / Read(X(0x450), c, 100);
             double tn = Read(X(0x452), c);
             double tv = Read(X(0x454), c);
-            if (tn == 0) state.Integral = 0;
-            else state.Integral = Math.Max(-1000, Math.Min(1000, state.Integral + gain * error * seconds / tn));
+            state.Integral = tn > 0
+                ? Math.Max(-1000, Math.Min(1000, state.Integral + gain * error * seconds / tn))
+                : 0;
             double derivative = seconds > 0 && state.PreviousError is double previous ? tv * (error - previous) / seconds : 0;
             if (seconds > 0) state.PreviousError = error;
             output = gain * (error + derivative) + state.Integral;
