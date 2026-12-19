@@ -124,6 +124,15 @@ public class J1939NetworkTests : IClassFixture<VirtualAdapterFixture>
     }
 
     [Fact]
+    public void Process_fatal_exceptions_are_not_classified_as_background_failures()
+    {
+        J1939Network.IsFatal(new OutOfMemoryException()).Should().BeTrue();
+        J1939Network.IsFatal(new StackOverflowException()).Should().BeTrue();
+        J1939Network.IsFatal(new AccessViolationException()).Should().BeTrue();
+        J1939Network.IsFatal(new InvalidOperationException()).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task A_throwing_handler_cannot_hide_a_claim_from_other_handlers()
     {
         using var bus = ControllableBus.Plain(Session());

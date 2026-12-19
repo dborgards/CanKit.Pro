@@ -224,7 +224,8 @@ public sealed class J1939Network : IDisposable
         if (!frame.IsExtendedFrame || frame.FrameKind != CanFrameType.Can20 || frame.IsRemoteFrame ||
             frame.IsErrorFrame || frame.Data.Length != 8) return false;
         var id = J1939Id.Decompose((uint)frame.ID);
-        return J1939Pgn.IsAddressClaim(id.Pgn) && id.DestinationAddress == J1939Pgn.GlobalAddress
+        // Address Claimed is PDU1, so PDU Specific is its destination.
+        return J1939Pgn.IsAddressClaim(id.Pgn) && id.PduSpecific == J1939Pgn.GlobalAddress
             && id.SourceAddress != J1939Pgn.GlobalAddress;
     }
 
@@ -246,7 +247,7 @@ public sealed class J1939Network : IDisposable
         finally { Dispose(); }
     }
 
-    private static bool IsFatal(Exception error)
+    internal static bool IsFatal(Exception error)
         => error is OutOfMemoryException or StackOverflowException or AccessViolationException;
 
     // All reads, including a final drain at the deadline, share the same lock. Drain up
@@ -278,9 +279,10 @@ public sealed class J1939Network : IDisposable
         if (handlers is null) return;
         // Derive conflicts from the same snapshot. Moving or losing an address replaces
         // the NAME's only entry, so the former address cannot retain a stale reference.
-        var conflicts = device.Address is null ? Array.Empty<J1939Name>() :
-            _devices.Values.Where(d => d.Address == device.Address && d.Name != device.Name)
-                .Select(d => d.Name).ToArray();
+        var conflicts = device.Address is byte address
+            ? _devices.Values.Where(d => d.Address is byte claimed && claimed == address && d.Name != device.Name)
+                .Select(d => d.Name).ToArray()
+            : Array.Empty<J1939Name>();
         var args = new J1939DeviceChangedEventArgs(device, previous, conflicts);
         _events.Post(() =>
         {
