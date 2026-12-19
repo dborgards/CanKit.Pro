@@ -79,8 +79,10 @@ public sealed class J1939Network : IDisposable
         _claims = service.Subscribe(IsClaim, CanBusService.DefaultBufferCapacity, includeEcho: true);
         var stop = _stop.Token;
         _nodeDisposal = lifetime.Register(Dispose);
-        _ = ReadClaimsAsync(stop);
+        ReaderCompletion = ReadClaimsAsync(stop);
     }
+
+    internal Task ReaderCompletion { get; }
 
     /// <summary>Listens without opening a node, claiming an address or answering requests.
     /// The caller retains ownership of <paramref name="service"/>.</summary>

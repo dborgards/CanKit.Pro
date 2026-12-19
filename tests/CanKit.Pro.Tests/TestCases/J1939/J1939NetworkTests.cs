@@ -124,6 +124,26 @@ public class J1939NetworkTests : IClassFixture<VirtualAdapterFixture>
     }
 
     [Fact]
+    public async Task A_reader_that_wakes_after_disposal_does_not_drain_claims()
+    {
+        int disposed = 0;
+        using var service = new StarvedReaderBusService
+        {
+            AllowWakeAfterCancellation = true,
+            OnSubscriptionDisposed = () => Interlocked.Increment(ref disposed),
+        };
+        using var network = J1939Network.Listen(service);
+        network.ReaderCompletion.IsCompleted.Should().BeFalse();
+        network.Dispose();
+        service.WakeReader();
+        await network.ReaderCompletion.WithTimeout(Timeout);
+
+        service.PumpDrained.IsCompleted.Should().BeFalse("the disposed observer must not read the subscription");
+        disposed.Should().Be(1);
+        service.IsDisposed.Should().BeFalse();
+    }
+
+    [Fact]
     public void Process_fatal_exceptions_are_not_classified_as_background_failures()
     {
         J1939Network.IsFatal(new OutOfMemoryException()).Should().BeTrue();
