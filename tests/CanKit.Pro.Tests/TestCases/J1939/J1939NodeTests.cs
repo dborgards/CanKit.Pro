@@ -5983,6 +5983,186 @@ public class J1939NodeTests : IClassFixture<VirtualAdapterFixture>
         }
     }
 
+    [Fact]
+    public void Updatable_Periodic_Send_Requires_A_Local_Claimed_Node_And_Valid_Payload()
+    {
+        var period = TimeSpan.FromMilliseconds(20);
+        var message = new J1939Message(0xF004, new byte[8]);
+        Assert.Throws<ArgumentNullException>(() => J1939Node.StartUpdatablePeriodicSend(null!, message, period));
+        using var external = new CANopen.Cia510.Cia510TestNode();
+        Assert.Throws<NotSupportedException>(() => external.StartUpdatablePeriodicSend(message, period));
+        using var bus = ControllableBus.Plain(NewSession());
+        using var node = J1939Node.Open(bus, new J1939NodeOptions(Name(1)));
+        Assert.Throws<J1939NoAddressException>(() => node.StartUpdatablePeriodicSend(message, period));
+        Assert.Throws<ArgumentOutOfRangeException>(() => node.StartUpdatablePeriodicSend(message, TimeSpan.Zero));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            node.StartUpdatablePeriodicSend(new J1939Message(message.Pgn, new byte[1786]), period));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Periodic_Send_Uses_Only_Explicitly_Published_Payloads(bool updatable)
+    {
+        using var clock = new VirtualClock();
+        using var bus = ControllableBus.EchoCapable(NewSession());
+        using var service = new CanBusService(bus);
+        var actor = clock.NewActor();
+        using var node = new J1939NodeImpl(service, new J1939NodeOptions(Name(1)), ownsService: false, actor);
+        await ClaimOnClockAsync(node, clock, actor, 0x31, node.Options.ClaimAnnounceTimeout);
+
+        var frames = new List<(uint Id, byte[] Payload)>();
+        bus.OnTransmitting = frame => frames.Add(((uint)frame.ID, frame.Data.ToArray()));
+        var period = TimeSpan.FromMilliseconds(20);
+        var bytes = new byte[] { 1, 2 };
+        var message = new J1939Message(0xEF00, bytes, priority: 3, destinationAddress: 0x42);
+        using IDisposable schedule = updatable
+            ? node.StartUpdatablePeriodicSend(message, period)
+            : node.StartPeriodicSend(message, period);
+        if (schedule is J1939PeriodicSend live)
+        {
+            // The first worker has its message but SendAsync has not yet copied its
+            // bytes. Updating in place here would change the first emission too.
+            node.AfterSendGate = () =>
+            {
+                node.AfterSendGate = null;
+                live.UpdatePayload(new byte[] { 9, 9 });
+            };
+        }
+        bytes[0] = 3;
+        await clock.AdvanceAsync(period);
+        await WaitForAnnouncesAsync(() => node.PeriodicEmissionsCompleted, 1);
+        await clock.AdvanceAsync(TimeSpan.FromMilliseconds(7));
+        if (updatable)
+        {
+            var handle = (J1939PeriodicSend)schedule;
+            handle.UpdatePayload(bytes);
+            bytes[1] = 4;
+            handle.UpdatePayload(bytes);
+            Assert.Throws<ArgumentOutOfRangeException>(() => handle.UpdatePayload(new byte[1786]));
+        }
+        bytes[0] = bytes[1] = 0;
+        var remaining = TimeSpan.FromMilliseconds(13);
+        await clock.WaitUntilTimerArmedAsync(actor, remaining, ShortTimeout);
+        await clock.AdvanceAsync(remaining);
+        await WaitForAnnouncesAsync(() => node.PeriodicEmissionsCompleted, 2);
+
+        Assert.Equal(2, frames.Count);
+        Assert.All(frames, frame => Assert.Equal(J1939Id.ComposePgn(3, message.Pgn, 0x31, 0x42), frame.Id));
+        Assert.Equal(new byte[] { 1, 2 }, frames[0].Payload);
+        Assert.Equal(updatable ? new byte[] { 3, 4 } : new byte[] { 1, 2 }, frames[1].Payload);
+        schedule.Dispose();
+        if (updatable)
+            Assert.Throws<ObjectDisposedException>(() => ((J1939PeriodicSend)schedule).UpdatePayload(bytes));
+        Assert.Null(await actor.NextTimerDelayAsync());
+        await clock.AdvanceAsync(period);
+        Assert.Equal(2, node.PeriodicEmissionsStarted);
+    }
+
+    [Fact]
+    public async Task Updatable_Periodic_Bam_Pins_Both_Packets_And_Skips_Busy_Ticks()
+    {
+        using var clock = new VirtualClock();
+        using var bus = ControllableBus.EchoCapable(NewSession());
+        using var service = new CanBusService(bus);
+        var actor = clock.NewActor();
+        var transportActor = clock.NewActor();
+        var spacing = TimeSpan.FromMilliseconds(60);
+        var options = new J1939NodeOptions(Name(1))
+        {
+            TransportOptions = new J1939TpOptions().With(bamPacketSpacing: spacing),
+        };
+        using var node = new J1939NodeImpl(service, options, ownsService: false, actor,
+            sa => new J1939TpChannel(service, sa, options.TransportOptions, ownsService: false, transportActor));
+        await ClaimOnClockAsync(node, clock, actor, 0x31, options.ClaimAnnounceTimeout);
+
+        var packets = new List<byte[]>();
+        bus.OnTransmitting = frame =>
+        {
+            if (J1939Pgn.IsTransportDt(J1939Id.Decompose((uint)frame.ID).Pgn))
+                packets.Add(frame.Data.ToArray());
+        };
+        var first = Enumerable.Range(1, 14).Select(n => (byte)n).ToArray();
+        var next = Enumerable.Range(51, 14).Select(n => (byte)n).ToArray();
+        var period = TimeSpan.FromMilliseconds(100);
+        using var schedule = node.StartUpdatablePeriodicSend(new J1939Message(0xFEE6, first), period);
+        await clock.AdvanceAsync(period);
+        for (int emission = 1; emission <= 2; emission++)
+        {
+            // BAM at 100/300 ms, DT #1 at 160/360, busy tick at 200/400, DT #2 at 220/420.
+            await clock.WaitUntilTimerArmedAsync(transportActor, spacing, ShortTimeout);
+            await clock.AdvanceAsync(spacing);
+            await clock.WaitUntilTimerArmedAsync(transportActor, spacing, ShortTimeout);
+            if (emission == 1)
+            {
+                var scratch = next.ToArray();
+                schedule.UpdatePayload(scratch);
+                Array.Clear(scratch, 0, scratch.Length);
+            }
+            await clock.AdvanceAsync(period - spacing);
+            Assert.Equal(emission, node.PeriodicEmissionsStarted);
+            await clock.AdvanceAsync(spacing + spacing - period);
+            await WaitForAnnouncesAsync(() => node.PeriodicEmissionsCompleted, emission);
+            var untilNext = TimeSpan.FromMilliseconds(80);
+            await clock.WaitUntilTimerArmedAsync(actor, untilNext, ShortTimeout);
+            if (emission == 1) await clock.AdvanceAsync(untilNext);
+        }
+        Assert.Equal(4, packets.Count);
+        Assert.Equal(first.Concat(next), packets.SelectMany(packet => packet.Skip(1)));
+
+        // The next BAM is announced but its first data packet is still waiting
+        // on the frozen transport clock. Cancellation must end that wait.
+        schedule.UpdatePayload(new byte[J1939TpFrames.MaxTpPayloadLength]);
+        await clock.AdvanceAsync(TimeSpan.FromMilliseconds(80));
+        await clock.WaitUntilTimerArmedAsync(transportActor, spacing, ShortTimeout);
+        await actor.PostAsync(schedule.Dispose).WithTimeout(ShortTimeout);
+        await WaitForAnnouncesAsync(() => node.PeriodicEmissionsCompleted, 3);
+        Assert.Null(await actor.NextTimerDelayAsync());
+        Assert.Null(await transportActor.NextTimerDelayAsync());
+        await clock.AdvanceAsync(period);
+        Assert.Equal(4, packets.Count);
+    }
+
+    [Fact]
+    public async Task Updatable_Periodic_Send_Resumes_With_The_Latest_Payload_And_New_Address()
+    {
+        using var clock = new VirtualClock();
+        using var bus = ControllableBus.EchoCapable(NewSession());
+        using var service = new CanBusService(bus);
+        var actor = clock.NewActor();
+        var announce = TimeSpan.FromMilliseconds(80);
+        using var node = new J1939NodeImpl(service, new J1939NodeOptions(Name(2)) { ClaimAnnounceTimeout = announce },
+            ownsService: false, actor);
+        await ClaimOnClockAsync(node, clock, actor, 0x31, announce);
+        var frames = new List<(byte Address, byte Value)>();
+        bus.OnTransmitting = frame =>
+        {
+            var fields = J1939Id.Decompose((uint)frame.ID);
+            if (fields.Pgn == 0xFEE6) frames.Add((fields.SourceAddress, frame.Data.Span[0]));
+        };
+        var failed = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        node.BackgroundExceptionOccurred += (_, error) => failed.TrySetResult(error);
+        var period = TimeSpan.FromMilliseconds(200);
+        using var schedule = node.StartUpdatablePeriodicSend(new J1939Message(0xFEE6, new byte[] { 1 }), period);
+        await clock.AdvanceAsync(period);
+        await WaitForAnnouncesAsync(() => node.PeriodicEmissionsCompleted, 1);
+        await DrainObservedAsync(node, bus, AddressClaim(0x31, Name(1).ToBytes()));
+        Assert.Null(node.Address);
+        schedule.UpdatePayload(new byte[] { 2 });
+        await clock.AdvanceAsync(period);
+        await WaitForAnnouncesAsync(() => node.PeriodicEmissionsCompleted, 2);
+        Assert.IsType<J1939NoAddressException>(await failed.Task.WaitAsync(ShortTimeout));
+        Assert.Single(frames);
+
+        await ClaimOnClockAsync(node, clock, actor, 0x32, announce);
+        await clock.AdvanceAsync(period - announce);
+        await WaitForAnnouncesAsync(() => node.PeriodicEmissionsCompleted, 3);
+        Assert.Equal(new (byte, byte)[] { (0x31, 1), (0x32, 2) }, frames);
+        node.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => schedule.UpdatePayload(new byte[] { 3 }));
+        Assert.Null(await actor.NextTimerDelayAsync());
+    }
+
     // #355: a periodic handle the application never disposed, on a node it did. With the node's
     // own actor the tick goes with that actor; with an injected one (the test seam) it outlived
     // the node, and the schedule ticked for ever -- each emission throwing on the disposed node,
@@ -6009,6 +6189,26 @@ public class J1939NodeTests : IClassFixture<VirtualAdapterFixture>
         (await actor.NextTimerDelayAsync()).Should().BeNull("the node's teardown cancelled the schedule's armed tick");
         await clock.AdvanceAsync(period);
         node.PeriodicEmissionsCompleted.Should().Be(0, "no tick fired on the disposed node");
+    }
+
+    [Fact]
+    public async Task Disposing_A_Periodic_Send_During_Its_Tick_Prevents_Rearming()
+    {
+        using var clock = new VirtualClock();
+        using var bus = ControllableBus.EchoCapable(NewSession());
+        using var service = new CanBusService(bus);
+        var actor = clock.NewActor();
+        using var node = new J1939NodeImpl(service, new J1939NodeOptions(Name(1)), ownsService: false, actor);
+        await ClaimOnClockAsync(node, clock, actor, 0x31, node.Options.ClaimAnnounceTimeout);
+
+        var period = TimeSpan.FromMilliseconds(20);
+        using var handle = node.StartUpdatablePeriodicSend(new J1939Message(0xF004, new byte[8]), period);
+        node.BeforePeriodicRearm = handle.Dispose;
+        await clock.AdvanceAsync(period);
+        await WaitForAnnouncesAsync(() => node.PeriodicEmissionsCompleted, 1);
+        Assert.Null(await actor.NextTimerDelayAsync());
+        await clock.AdvanceAsync(period);
+        Assert.Equal(1, node.PeriodicEmissionsStarted);
     }
 
     [Fact]
