@@ -33,6 +33,7 @@ Attach a local device before opening the node using the profile's `AddTo` helper
 
 - [CiA 401 digital and analog I/O](https://github.com/dborgards/CanKit.Pro/tree/main/src/CanKit.Pro.CANopen.Cia401)
 - [CiA 402 drives and motion control](https://github.com/dborgards/CanKit.Pro/tree/main/src/CanKit.Pro.CANopen.Cia402)
+- [CiA 406 encoders](https://github.com/dborgards/CanKit.Pro/tree/main/src/CanKit.Pro.CANopen.Cia406)
 - [CiA 408 valves and hydrostatic drives](https://github.com/dborgards/CanKit.Pro/tree/main/src/CanKit.Pro.CANopen.Cia408)
 - [CiA 410 inclinometers](https://github.com/dborgards/CanKit.Pro/tree/main/src/CanKit.Pro.CANopen.Cia410)
 - [CiA 510 CANopen services over J1939](https://github.com/dborgards/CanKit.Pro/tree/main/src/CanKit.Pro.CANopen.Cia510)

@@ -1,0 +1,185 @@
+namespace CanKit.Pro.CANopen.Cia406
+{
+    public enum Cia406Class
+    {
+        C1 = 1,
+        C2 = 2,
+        C3 = 3,
+    }
+    public sealed class Cia406Configuration
+    {
+        public Cia406Configuration() { }
+        public byte AccuracyBits { get; init; }
+        public bool Cams { get; init; }
+        public byte Channels { get; init; }
+        public CanKit.Pro.CANopen.Cia406.Cia406Class Class { get; init; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia406.Cia406DefaultPdo> DefaultPdos { get; }
+        public CanKit.Pro.CANopen.CanOpenDeviceType DeviceType { get; }
+        public CanKit.Pro.CANopen.Cia406.Cia406EncoderType EncoderType { get; init; }
+        public bool HighResolution { get; }
+        public bool HighResolutionLinear { get; init; }
+        public bool IsLinear { get; }
+        public int LogicalDevice { get; init; }
+        public uint Resolution { get; init; }
+        public long Revolutions { get; init; }
+        public bool UseNodeErrorBehavior { get; init; }
+        public void Validate() { }
+    }
+    public readonly struct Cia406DefaultPdo : System.IEquatable<CanKit.Pro.CANopen.Cia406.Cia406DefaultPdo>
+    {
+        public Cia406DefaultPdo(int Number, ushort Index, byte Subindex, byte Bits, byte TransmissionType) { }
+        public byte Bits { get; init; }
+        public ushort Index { get; init; }
+        public int Number { get; init; }
+        public byte Subindex { get; init; }
+        public byte TransmissionType { get; init; }
+    }
+    public sealed class Cia406Device : CanKit.Pro.CANopen.Application.ICanOpenApplication
+    {
+        public Cia406Device(CanKit.Pro.CANopen.Cia406.Cia406Configuration configuration) { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenIndexRange> ClaimedRanges { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress> CommandEntries { get; }
+        public string Name { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress>? OperationalTransmissionEntries { get; }
+        public CanKit.Pro.CANopen.Application.CanOpenApplicationRequirements Requirements { get; }
+        public System.IDisposable? Attach(CanKit.Pro.CANopen.Application.ICanOpenApplicationHost host) { }
+        public void OnCommandWritten(CanKit.Pro.CANopen.Application.CanOpenObjectAddress entry, byte[] value, CanKit.Pro.CANopen.CanOpenWriteSource source) { }
+        public void OnCommunicationFailureChanged(bool active) { }
+        public void OnEntriesWritten(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenWrittenEntry> entries) { }
+        public void OnNmtStateChanged(CanKit.Pro.CANopen.Nmt.NmtState previous, CanKit.Pro.CANopen.Nmt.NmtState current) { }
+        public void OnReset(CanKit.Pro.CANopen.Nmt.NmtCommand command) { }
+        public void OnRpdoReceived(int pdoNumber) { }
+        public void SetMeasurement(int raw, byte channel = 1, long? highResolution = default) { }
+        public void SetSensorDefect(bool active, bool commissioning = false) { }
+        public CanKit.Pro.CANopen.OdWriteDecision ValidateWrite(ushort index, byte subindex, byte[] value, bool isOwnWrite) { }
+        public static CanKit.Pro.CANopen.CanOpenNodeOptions AddTo(CanKit.Pro.CANopen.CanOpenNodeOptions options, CanKit.Pro.CANopen.Cia406.Cia406Device device) { }
+        public static CanKit.Pro.CANopen.Cia406.Cia406Device FromDescription(CanKit.Pro.CANopen.Cia406.Cia406Configuration configuration) { }
+    }
+    public enum Cia406EncoderType : byte
+    {
+        SingleTurnAbsolute = 1,
+        MultiTurnAbsolute = 2,
+        SingleTurnElectronic = 3,
+        IncrementalRotary = 4,
+        IncrementalRotaryElectronic = 5,
+        IncrementalLinear = 6,
+        IncrementalLinearElectronic = 7,
+        AbsoluteLinear = 8,
+        AbsoluteLinearCyclic = 9,
+        MultiSensor = 10,
+        MultiTurnHighResolution = 11,
+    }
+    public static class Cia406J1939
+    {
+        public static CanKit.Pro.CANopen.Cia406.Cia406J1939Value Decode(CanKit.Pro.J1939.J1939Message message, bool linear = false) { }
+        public static CanKit.Pro.J1939.J1939Message Encode(CanKit.Pro.CANopen.Cia406.Cia406J1939Value value, bool linear = false) { }
+    }
+    public sealed class Cia406J1939Device : CanKit.Pro.CANopen.Cia510.ICia510DataDictionary, CanKit.Pro.CANopen.Cia510.ICia510DownloadValidator, System.IDisposable
+    {
+        public Cia406J1939Device(CanKit.Pro.CANopen.Cia406.Cia406Configuration configuration, uint vendorId = 0, uint productCode = 0, uint revision = 0, uint serialNumber = 0) { }
+        public event System.EventHandler<System.Exception>? BackgroundExceptionOccurred;
+        public void Attach(CanKit.Pro.J1939.IJ1939Node node) { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.J1939.J1939Message> CreateMessages() { }
+        public void Dispose() { }
+        public byte[] ReadParameter(ushort index, byte subindex = 0) { }
+        public void SetMeasurement(int raw, long? highResolution = default) { }
+        public void SetSensorDefect(bool active, bool commissioning = false) { }
+        public System.Threading.Tasks.Task StartAsync(CanKit.Pro.J1939.IJ1939Node node, System.TimeSpan period, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class Cia406J1939Peer : CanKit.Pro.CANopen.Cia406.Cia406Parameters, System.IDisposable
+    {
+        public Cia406J1939Peer(CanKit.Pro.J1939.IJ1939Node node, byte sourceAddress, CanKit.Pro.CANopen.Cia406.Cia406EncoderType type) { }
+        public byte SourceAddress { get; }
+        public event System.EventHandler<CanKit.Pro.CANopen.Emcy.EmcyMessage>? EmergencyReceived;
+        public event System.EventHandler<CanKit.Pro.CANopen.Cia406.Cia406J1939Value>? ValueReceived;
+        public void Dispose() { }
+        public System.Threading.Tasks.Task<byte[]> ReadParameterAsync(ushort index, byte subindex = 0, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public readonly struct Cia406J1939Value : System.IEquatable<CanKit.Pro.CANopen.Cia406.Cia406J1939Value>
+    {
+        public Cia406J1939Value(CanKit.Pro.CANopen.Cia406.Cia406Pgn Group, long? Position = default, short? Speed = default, short? Acceleration = default) { }
+        public short? Acceleration { get; init; }
+        public CanKit.Pro.CANopen.Cia406.Cia406Pgn Group { get; init; }
+        public long? Position { get; init; }
+        public short? Speed { get; init; }
+    }
+    public sealed class Cia406ObjectDefinition
+    {
+        public CanKit.Pro.CANopen.OdAccess Access { get; }
+        public CanKit.Pro.CANopen.OdDataType DataType { get; }
+        public ushort Index { get; }
+        public string Name { get; }
+        public bool PdoMappable { get; }
+        public bool SrdoMappable { get; }
+        public byte Subindex { get; }
+    }
+    public static class Cia406Objects
+    {
+        public static CanKit.Pro.CANopen.Cia406.Cia406ObjectDefinition? Find(ushort index, byte subindex = 0, bool linear = false) { }
+        public static CanKit.Pro.CANopen.Cia406.Cia406ObjectDefinition Get(ushort index, byte subindex = 0, bool linear = false) { }
+    }
+    public readonly struct Cia406Observation : System.IEquatable<CanKit.Pro.CANopen.Cia406.Cia406Observation>
+    {
+        public Cia406Observation(CanKit.Pro.CANopen.ForeignPdoObserveResult Result, System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia406.Cia406PdoValue> Values) { }
+        public CanKit.Pro.CANopen.ForeignPdoObserveResult Result { get; init; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia406.Cia406PdoValue> Values { get; init; }
+    }
+    [System.Flags]
+    public enum Cia406OperatingParameters : ushort
+    {
+        None = 0,
+        CounterClockwise = 1,
+        CommissioningDiagnostics = 2,
+        Scaling = 4,
+        Backward = 8,
+        HighResolutionScaling = 16,
+    }
+    public abstract class Cia406Parameters
+    {
+        public CanKit.Pro.CANopen.Cia406.Cia406EncoderType EncoderType { get; }
+        public bool IsLinear { get; }
+        public System.Threading.Tasks.Task PresetAsync(long value, byte channel = 1, bool highResolution = false, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<long> ReadAsync(ushort index, byte subindex = 0, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<long> ReadPositionAsync(byte channel = 1, bool highResolution = false, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task SetOperatingParametersAsync(CanKit.Pro.CANopen.Cia406.Cia406OperatingParameters parameters, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteAsync(ushort index, long value, byte subindex = 0, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public readonly struct Cia406PdoValue : System.IEquatable<CanKit.Pro.CANopen.Cia406.Cia406PdoValue>
+    {
+        public Cia406PdoValue(ushort Index, byte Subindex, CanKit.Pro.CANopen.Cia406.Cia406ObjectDefinition? Definition, long Value) { }
+        public CanKit.Pro.CANopen.Cia406.Cia406ObjectDefinition? Definition { get; init; }
+        public ushort Index { get; init; }
+        public byte Subindex { get; init; }
+        public long Value { get; init; }
+    }
+    public sealed class Cia406Peer : CanKit.Pro.CANopen.Cia406.Cia406Parameters, CanKit.Pro.CANopen.Application.ICanOpenProfilePeer
+    {
+        public CanKit.Pro.CANopen.CanOpenLogicalDevice LogicalDevice { get; }
+        public byte PeerNodeId { get; }
+        public CanKit.Pro.CANopen.Application.ICanOpenProfile Profile { get; }
+        public bool SupportsSafety { get; }
+        public CanKit.Pro.CANopen.Cia406.Cia406PdoValue[] Interpret(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.ForeignPdoSignal> signals) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia406.Cia406Observation> ObserveAsync(uint cobId, System.ReadOnlyMemory<byte> payload, CanKit.Pro.CANopen.CanOpenDeviceDescription description, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public enum Cia406Pgn : uint
+    {
+        Position = 64607u,
+        HighResolutionPosition = 64608u,
+        Speed = 64609u,
+        Acceleration = 64610u,
+        PositionSpeedAcceleration = 64611u,
+    }
+    public sealed class Cia406Profile : CanKit.Pro.CANopen.Application.ICanOpenProfile
+    {
+        public Cia406Profile() { }
+        public string Name { get; }
+        public ushort ProfileNumber { get; }
+        public CanKit.Pro.CANopen.Cia406.Cia406Peer CreatePeer(CanKit.Pro.CANopen.ICanOpenNode node, byte peerNodeId, CanKit.Pro.CANopen.CanOpenLogicalDevice logicalDevice) { }
+    }
+    public static class Cia406Safety
+    {
+        public static long? Decode(CanKit.Pro.CANopen.Safety.ForeignSrdoObservation observation, CanKit.Pro.CANopen.Safety.ForeignSrdoConfiguration expected, bool linear = false) { }
+        public static CanKit.Pro.CANopen.Safety.SrdoMapping PositionMapping(int logicalDevice = 0, bool highResolution = false, byte? sensor = default) { }
+        public static CanKit.Pro.CANopen.Safety.SrdoMapping SpeedMapping(int logicalDevice = 0, byte? sensor = default) { }
+    }
+}

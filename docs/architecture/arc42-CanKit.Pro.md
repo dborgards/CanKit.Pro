@@ -1362,6 +1362,11 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   Resets und beginnende Kommunikationsausfälle zwischen Schreiben und Zustellung. CiA 402
   akzeptiert das Steuerwort nur, wenn alle zwischenzeitlichen Ereignisse ohne Reaktion blieben.
   Bestehende Anwendungen behalten ihre Vorgaben.
+- **Nachtrag 19.12.2026** – `CanKit.Pro.CANopen.Cia406` nutzt dasselbe Gebermodell für
+  CANopen CC und J1939 (FR-CO-085). Der Knoten verarbeitet Konfiguration und Presets in
+  Schreibreihenfolge. Der J1939-Adapter synchronisiert Messwerte und CiA-510-Parameterzugriffe
+  am Objektverzeichnis. Die Safety-Auswertung verwendet den vorhandenen passiven SRDO-Monitor.
+  Die PDO-Beschreibungen bilden auch die Standardbelegung aus 406-F ab. Der Transport bleibt CC.
 
 ---
 

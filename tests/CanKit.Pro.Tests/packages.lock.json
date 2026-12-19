@@ -265,6 +265,13 @@
           "CanKit.Pro.CANopen": "[0.0.0, )"
         }
       },
+      "cankit.pro.canopen.cia406": {
+        "type": "Project",
+        "dependencies": {
+          "CanKit.Pro.CANopen": "[0.0.0, )",
+          "CanKit.Pro.CANopen.Cia510": "[0.0.0, )"
+        }
+      },
       "cankit.pro.canopen.cia408": {
         "type": "Project",
         "dependencies": {
@@ -618,6 +625,13 @@
         "type": "Project",
         "dependencies": {
           "CanKit.Pro.CANopen": "[0.0.0, )"
+        }
+      },
+      "cankit.pro.canopen.cia406": {
+        "type": "Project",
+        "dependencies": {
+          "CanKit.Pro.CANopen": "[0.0.0, )",
+          "CanKit.Pro.CANopen.Cia510": "[0.0.0, )"
         }
       },
       "cankit.pro.canopen.cia408": {

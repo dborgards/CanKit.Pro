@@ -20,7 +20,7 @@ import xml.etree.ElementTree as ElementTree
 import zipfile
 from pathlib import Path
 
-EXPECTED_PACKAGE_COUNT = 14
+EXPECTED_PACKAGE_COUNT = 15
 
 
 def local_name(node) -> str:
