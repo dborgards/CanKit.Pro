@@ -43,11 +43,13 @@ public static class Cia406Safety
         if (observation is null) throw new ArgumentNullException(nameof(observation));
         if (expected is null) throw new ArgumentNullException(nameof(expected));
         var configuration = observation.Configuration;
-        if (observation.Status != ForeignSrdoStatus.Valid || configuration == null ||
-            configuration.ConfigurationId != expected.ConfigurationId || configuration.Number != expected.Number ||
-            configuration.PeerNodeId != expected.PeerNodeId || configuration.ValidationTime != expected.ValidationTime ||
-            configuration.SafeguardCycleTime != expected.SafeguardCycleTime ||
-            observation.Signals.Count != configuration.Mapping.Count || configuration.Mapping.Count == 0) return null;
+        if (observation.Status != ForeignSrdoStatus.Valid || configuration == null) return null;
+        if (configuration.PeerNodeId != expected.PeerNodeId || configuration.Number != expected.Number) return null;
+        // A single snapshot can supply several SRDOs and different observer deadlines.
+        if (configuration.ConfigurationId != expected.ConfigurationId ||
+            configuration.ValidationTime != expected.ValidationTime ||
+            configuration.SafeguardCycleTime != expected.SafeguardCycleTime) return null;
+        if (observation.Signals.Count != configuration.Mapping.Count || configuration.Mapping.Count == 0) return null;
         var first = configuration.Mapping[0];
         if (first.Index is < 0x6000 or > 0x9FFF || first.Subindex is 0 or 255) return null;
         int device = (first.Index - 0x6000) / 0x800;

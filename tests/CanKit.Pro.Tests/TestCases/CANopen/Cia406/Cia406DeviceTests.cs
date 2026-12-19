@@ -348,4 +348,24 @@ public sealed class Cia406DeviceTests
         rig.Settle();
         Assert.Equal(0, rig.Value(0x6503));
     }
+
+    [Fact]
+    public async Task Linear_offset_underflow_does_not_replace_either_calibration()
+    {
+        using var rig = new Cia406Rig(new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = Cia406EncoderType.AbsoluteLinear,
+            HighResolutionLinear = true,
+        });
+        rig.Measure(1, high: 1);
+        Assert.Equal((uint)SdoAbortCode.ValueRangeExceeded, AbortCode(await rig.DownloadU32Async(0x6003, 0, 0x80000000)));
+        Assert.Throws<ArgumentException>(() => rig.Od.WriteRaw(0x6009, 0, CanOpenValueCodec.Encode(OdDataType.Integer64, long.MinValue)));
+        rig.Measure(-1, high: -1);
+        Assert.Throws<ArgumentException>(() => rig.Od.WriteRaw(0x6009, 0, CanOpenValueCodec.Encode(OdDataType.Integer64, long.MaxValue)));
+        Assert.Equal(0, rig.Value(0x6509));
+        Assert.Equal(0, rig.Value(0x650F, 1));
+        Assert.Equal(-1, rig.Value(0x6008));
+        Assert.Equal((uint)SdoAbortCode.ValueRangeExceeded, AbortCode(await rig.DownloadU8Async(0x6031, 1, 5)));
+    }
 }

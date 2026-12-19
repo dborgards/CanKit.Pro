@@ -26,9 +26,11 @@ public static class Cia406J1939
         var bytes = new byte[] { 255, 255, 255, 255, 255, 255, 255, 255 };
         void Put(long? number, OdDataType type, int offset)
         {
-            if (number == null || !CanOpenValueCodec.IsInRange(type, number.Value) || (type == OdDataType.Unsigned32 && number > int.MaxValue))
+            if (number is not { } raw || !CanOpenValueCodec.IsInRange(type, raw))
                 throw new ArgumentOutOfRangeException(nameof(value), "Missing or out-of-range process value.");
-            CanOpenValueCodec.Encode(type, number.Value).CopyTo(bytes, offset);
+            if (type == OdDataType.Unsigned32 && raw > int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(value), "The rotary position sign bit is reserved.");
+            CanOpenValueCodec.Encode(type, raw).CopyTo(bytes, offset);
         }
         switch (value.Group)
         {

@@ -118,7 +118,10 @@ public sealed class Cia406BoundaryTests
         Assert.Null(Cia406Safety.Decode(Observe(ForeignSrdoStatus.Mismatch), config, linear: true));
         var other = ForeignSrdoConfiguration.Create(3, 1, 0x103, 0x104, map, TimeSpan.FromMilliseconds(5),
             TimeSpan.FromMilliseconds(25), "another encoder");
-        Assert.Null(Cia406Safety.Decode(Observe(ForeignSrdoStatus.Valid), other));
+        Assert.Null(Cia406Safety.Decode(Observe(ForeignSrdoStatus.Valid), other, linear: true));
+        var replacement = ForeignSrdoConfiguration.Create(DeviceId, 1, 0x101, 0x102, map, TimeSpan.FromMilliseconds(5),
+            TimeSpan.FromMilliseconds(25), "new acquisition");
+        Assert.Null(Cia406Safety.Decode(Observe(ForeignSrdoStatus.Valid), replacement, linear: true));
         if (!multi) Assert.Null(Cia406Safety.Decode(Observe(ForeignSrdoStatus.Valid), config));
     }
 
@@ -184,7 +187,9 @@ public sealed class Cia406BoundaryTests
         Assert.Equal(OdDataType.Integer32, Cia406Objects.Get(0x6102, 254).DataType);
         Assert.Equal(OdDataType.Unsigned16, Cia406Objects.Get(0x61FF, 2).DataType);
         Assert.Null(Cia406Objects.Find(0x61FF, 3));
-        Assert.Equal(OdDataType.Unsigned16, Cia406Objects.Get(0x6200).DataType);
+        var timer = Cia406Objects.Get(0x6200);
+        Assert.Equal("DS406 cyclic timer", timer.Name);
+        Assert.Equal(OdDataType.Unsigned16, timer.DataType);
         Assert.Equal(OdAccess.ReadOnly, Cia406Objects.Get(0x67FF).Access);
         Assert.Null(Cia406Objects.Find(0x6051, 5));
     }
@@ -275,5 +280,40 @@ public sealed class Cia406BoundaryTests
             Assert.Equal(bits >= 0x30, peer.SupportsSafety);
             Assert.Throws<ArgumentNullException>(() => peer.Interpret(null!));
         }
+    }
+
+    [Fact]
+    public void Rotary_width_limits_apply_to_turn_count_and_total_travel_independently()
+    {
+        static void Validate(Cia406EncoderType type, uint counts, long turns) => new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = type,
+            Resolution = counts,
+            Revolutions = turns,
+        }.Validate();
+
+        Validate(Cia406EncoderType.MultiTurnAbsolute, 1u << 30, 2);
+        Assert.Throws<ArgumentOutOfRangeException>(() => Validate(Cia406EncoderType.MultiTurnAbsolute, 1u << 30, 3));
+        Validate(Cia406EncoderType.MultiTurnHighResolution, 1, (1L << 40) - 1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => Validate(Cia406EncoderType.MultiTurnHighResolution, 1, 1L << 40));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Cia406Configuration { Class = (Cia406Class)4 }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Cia406Configuration { EncoderType = (Cia406EncoderType)12 }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Cia406Configuration { LogicalDevice = -1 }.Validate());
+    }
+
+    [Fact]
+    public void Remapped_rotary_signals_keep_unsigned_bits_and_do_not_claim_adjacent_profiles()
+    {
+        using var rig = new Cia406Rig(new Cia406Configuration());
+        var logical = new CanOpenLogicalDevice(0, new CanOpenDeviceType(0x00010196));
+        var peer = new Cia406Profile().CreatePeer(rig.Node, DeviceId, logical);
+        static ForeignPdoSignal Signal(ushort index) => new(DeviceId, ForeignPdoKind.Tpdo, 1, Tpdo1,
+            index, 0, new byte[] { 0xFF, 0xFF }, ForeignPdoMappingOrigin.LiveMapping, 16);
+        var values = peer.Interpret(new[] { Signal(0x6004), Signal(0x6060), Signal(0x6804) });
+        Assert.Equal("Position", values[0].Definition?.Name);
+        Assert.Null(values[1].Definition);
+        Assert.Null(values[2].Definition);
+        Assert.All(values, value => Assert.Equal(65535, value.Value));
     }
 }

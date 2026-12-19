@@ -248,4 +248,66 @@ public sealed class Cia406J1939Tests
         Assert.Equal(-81, dictionary.ReadSigned(0x6010, 254));
         Assert.Throws<ArgumentException>(() => { _ = peer.ReadPositionAsync(1, highResolution: true); });
     }
+
+    [Fact]
+    public void Parameter_preflight_and_fault_register_work_before_a_node_is_attached()
+    {
+        using var device = new Cia406J1939Device(Linear);
+        ICia510DownloadValidator validator = device;
+        validator.ValidateDownload(0x6009, 0, 8);
+        var error = Assert.Throws<SdoAbortException>(() => validator.ValidateDownload(0x6009, 0, 4));
+        Assert.Equal((uint)SdoAbortCode.LengthTooLow, error.AbortCode);
+        device.SetSensorDefect(true);
+        Assert.Equal(new byte[] { 0x21 }, device.ReadParameter(0x1001));
+        device.SetSensorDefect(false);
+        Assert.Equal(new byte[] { 0 }, device.ReadParameter(0x1001));
+        device.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => validator.ValidateDownload(0x6009, 0, 8));
+    }
+
+    [Fact]
+    public void Missing_observers_do_not_interrupt_incoming_values_or_fault_recovery()
+    {
+        using var tool = new Cia510TestNode { Address = 200 };
+        using var node = new Cia510TestNode { Other = tool };
+        using var device = new Cia406J1939Device(new Cia406Configuration());
+        using var peer = new Cia406J1939Peer(tool, 42, Cia406EncoderType.SingleTurnAbsolute);
+        device.Attach(node);
+        tool.Receive(new J1939Message(0xFC5E, new byte[8], sourceAddress: 42));
+        tool.Receive(new J1939Message(0xFC5F, new byte[8], sourceAddress: 42));
+        node.SendHandler = (_, _) => Task.FromException(new InvalidOperationException("offline"));
+        device.SetSensorDefect(true);
+        node.SendHandler = null;
+        var errors = new List<EmcyMessage>();
+        peer.EmergencyReceived += (_, error) => errors.Add(error);
+        device.SetSensorDefect(false);
+        Assert.Equal(0, Assert.Single(errors).ErrorRegister);
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_is_preserved_when_disposal_occurs_in_the_same_send()
+    {
+        using var node = new Cia510TestNode();
+        using var device = new Cia406J1939Device(Linear);
+        using var caller = new CancellationTokenSource();
+        node.SendHandler = (_, token) =>
+        {
+            caller.Cancel();
+            device.Dispose();
+            return Task.FromCanceled(token);
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => device.StartAsync(node, TimeSpan.FromSeconds(1), caller.Token));
+        Assert.Single(node.Sent);
+    }
+
+    [Fact]
+    public void Combined_rotary_group_preserves_both_signed_motion_extremes()
+    {
+        var value = new Cia406J1939Value(Cia406Pgn.PositionSpeedAcceleration, int.MaxValue, short.MinValue, short.MaxValue);
+        Assert.Equal(value, Cia406J1939.Decode(Cia406J1939.Encode(value)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(value with { Speed = null }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(value with { Position = null }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Cia406J1939.Encode(value with { Group = 0 }));
+        Assert.Throws<ArgumentException>(() => Cia406J1939.Decode(new J1939Message(0xFC5E, new byte[8])));
+    }
 }

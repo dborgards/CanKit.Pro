@@ -128,4 +128,31 @@ public sealed class Cia406IntegrationTests
         Assert.Equal(0, rig.Value(0x6300, 1));
         Assert.Throws<ArgumentOutOfRangeException>(() => rig.Measure(0, 255));
     }
+
+    [Fact]
+    public void One_safety_snapshot_can_contain_distinct_channels_and_observer_deadlines()
+    {
+        var mapping = Cia406Safety.SpeedMapping();
+        PeerSafetySrdoSnapshot Record(int number, uint id)
+        {
+            var parameter = new SrdoCommunicationParameter(SrdoDirection.Transmit, TimeSpan.FromMilliseconds(20),
+                TimeSpan.FromMilliseconds(3), id, id + 1);
+            return new PeerSafetySrdoSnapshot(number, parameter, mapping.Entries.ToArray(),
+                mapping.InvertedEntries.ToArray(), 1, 1, SafetyComparison.Match, true);
+        }
+        var snapshot = new PeerSafetySnapshot(DeviceId, DateTimeOffset.MinValue, TimeSpan.Zero,
+            Array.Empty<PeerSafetyEntry>(), Array.Empty<PeerSafetyEntry>(), new[] { Record(1, 0x101), Record(2, 0x103) },
+            Array.Empty<PeerSafetyFinding>(), true, true, SafetyComparison.Match, PeerSafetySnapshotConsistency.Unconfirmed);
+        ForeignSrdoConfiguration Config(int number, int validation, int cycle) =>
+            ForeignSrdoConfiguration.FromSnapshot(snapshot, number, TimeSpan.FromMilliseconds(validation), TimeSpan.FromMilliseconds(cycle));
+
+        var observed = Config(1, 4, 25);
+        var signals = mapping.Entries.Select(e => new ForeignSrdoSignal(e.Index, e.Subindex, new byte[] { 1 })).ToArray();
+        var sample = new ForeignSrdoObservation("CAN", ForeignSrdoStatus.Valid, 1, null, null, observed,
+            Guid.Empty, ForeignSrdoCaptureQuality.Contiguous, true, signals);
+        Assert.Equal(257, Cia406Safety.Decode(sample, Config(1, 4, 25)));
+        Assert.Null(Cia406Safety.Decode(sample, Config(2, 4, 25)));
+        Assert.Null(Cia406Safety.Decode(sample, Config(1, 3, 25)));
+        Assert.Null(Cia406Safety.Decode(sample, Config(1, 4, 24)));
+    }
 }

@@ -70,6 +70,7 @@ public sealed class Cia406DescriptionTests
         foreach (ushort index in new ushort[] { 0x6004, 0x6009, 0x6060 })
             Assert.Equal(SdoAbortCode.AttemptWriteReadOnly, encoder.ValidateWrite(index, 0, new byte[4], false).Abort);
         encoder.SetMeasurement(17);
+        encoder.OnEntriesWritten(Array.Empty<CanOpenWrittenEntry>());
         encoder.OnRpdoReceived(1);
         encoder.OnCommunicationFailureChanged(true);
         encoder.OnCommunicationFailureChanged(false);
@@ -147,5 +148,91 @@ public sealed class Cia406DescriptionTests
         Assert.Equal(4u, od.ReadUnsigned(0x6400, 1));
         encoder.SetMeasurement(0);
         Assert.Equal(0u, od.ReadUnsigned(0x6400, 1));
+    }
+
+    [Fact]
+    public void Rotary_C3_adoption_leaves_optional_motion_groups_absent()
+    {
+        var config = new Cia406Configuration { Class = Cia406Class.C3 };
+        var host = Generated(new Cia406Configuration());
+        var od = host.ObjectDictionary;
+        od.AddU16(0x650E, 0, 3, OdAccess.ReadOnly);
+        od.AddU32(0x67FF, 0, 0xFFFF0196, OdAccess.ReadOnly);
+        var encoder = Cia406Device.FromDescription(config);
+        var options = new CanOpenNodeOptions();
+        Assert.Same(options.Lss, Cia406Device.AddTo(options, encoder).Lss);
+        encoder.Attach(host);
+        encoder.SetMeasurement(39);
+        Assert.Equal(config.DeviceType.Value, od.ReadUnsigned(0x67FF, 0));
+        Assert.Equal(39u, od.ReadUnsigned(0x6004, 0));
+        Assert.False(od.ContainsIndex(0x6030));
+        Assert.False(od.ContainsIndex(0x6040));
+        Assert.False(od.ContainsIndex(0x6050));
+    }
+
+    [Fact]
+    public void Wide_linear_entries_keep_twos_complement_inside_unsigned_carriers()
+    {
+        var config = new Cia406Configuration
+        {
+            Class = Cia406Class.C3,
+            EncoderType = Cia406EncoderType.AbsoluteLinear,
+            HighResolutionLinear = true,
+        };
+        var host = Generated(config);
+        var od = host.ObjectDictionary;
+        od.AddRaw(0x6008, 0, OdDataType.Unsigned64, new byte[8], OdAccess.ReadOnly);
+        od.AddRaw(0x6009, 0, OdDataType.Unsigned64, new byte[8], OdAccess.ReadWrite);
+        var encoder = Cia406Device.FromDescription(config);
+        encoder.Attach(host);
+        encoder.SetMeasurement(-42, highResolution: -4294967297L);
+        Assert.Equal(-4294967297L, CanOpenValueCodec.Decode(OdDataType.Integer64, od.ReadRaw(0x6008, 0)));
+        Assert.True(encoder.ValidateWrite(0x6009, 0, CanOpenValueCodec.Encode(OdDataType.Integer64, -1), false).Store);
+    }
+
+    [Fact]
+    public void Composite_devices_allow_a_reserved_type_slot_but_need_their_own_objects()
+    {
+        var config = new Cia406Configuration { LogicalDevice = 1 };
+        var host = new Host();
+        host.ObjectDictionary.AddU32(0x6FFF, 0, 0, OdAccess.ReadOnly);
+        new Cia406Device(config).Attach(host);
+        Assert.Equal(config.DeviceType.Value, host.ObjectDictionary.ReadUnsigned(0x6FFF, 0));
+        Assert.Throws<ArgumentException>(() => Cia406Device.FromDescription(config).Attach(new Host()));
+    }
+
+    [Fact]
+    public void Single_turn_scaling_rejects_reserved_values_before_they_can_affect_the_position()
+    {
+        var encoder = new Cia406Device(new Cia406Configuration());
+        var host = new Host();
+        encoder.Attach(host);
+        OdWriteDecision Validate(ushort index, uint value)
+            => encoder.ValidateWrite(index, 0, CanOpenValueCodec.Encode(OdDataType.Unsigned32, value), false);
+        Assert.Equal(SdoAbortCode.ValueRangeExceeded, Validate(0x6001, 0).Abort);
+        Assert.Equal(SdoAbortCode.ValueRangeExceeded, Validate(0x6001, 0x80000000).Abort);
+        Assert.True(Validate(0x6001, int.MaxValue).Store);
+        Assert.True(Validate(0x6002, 0x80000000).Store);
+        Assert.Equal(SdoAbortCode.ValueRangeExceeded, Validate(0x6002, 0x80000001).Abort);
+        Assert.Equal(4096u, host.ObjectDictionary.ReadUnsigned(0x6002, 0));
+    }
+
+    [Fact]
+    public void A_C1_sensor_array_has_motion_but_no_preset_or_offset_arrays()
+    {
+        var encoder = new Cia406Device(new Cia406Configuration
+        {
+            Class = Cia406Class.C1,
+            EncoderType = Cia406EncoderType.MultiSensor,
+            Channels = 2,
+        });
+        var host = new Host();
+        encoder.Attach(host);
+        encoder.SetMeasurement(-2, 2);
+        Assert.False(host.ObjectDictionary.ContainsIndex(0x6010));
+        Assert.False(host.ObjectDictionary.ContainsIndex(0x650C));
+        Assert.Equal(-2, host.ObjectDictionary.ReadSigned(0x6020, 2));
+        Assert.Equal(-20, host.ObjectDictionary.ReadSigned(0x6030, 2));
+        Assert.Equal(SdoAbortCode.ValueRangeExceeded, encoder.ValidateWrite(0x6031, 1, new byte[] { 1 }, false).Abort);
     }
 }
