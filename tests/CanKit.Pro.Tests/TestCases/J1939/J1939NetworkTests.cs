@@ -92,6 +92,25 @@ public class J1939NetworkTests : IClassFixture<VirtualAdapterFixture>
     }
 
     [Fact]
+    public async Task Address_zero_conflicts_only_with_another_claim_for_zero()
+    {
+        using var bus = ControllableBus.Plain(Session());
+        using var service = new CanBusService(bus);
+        using var network = J1939Network.Listen(service);
+        var claim = new TaskCompletionSource<J1939DeviceChangedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+        network.DeviceChanged += (_, e) =>
+        {
+            if (e.Device.Name == C) claim.TrySetResult(e);
+        };
+
+        bus.RaiseObserved(Claim(A, 0xFE), false); // Cannot Claim
+        bus.RaiseObserved(Claim(B, 0x00), false);
+        bus.RaiseObserved(Claim(C, 0x00), false);
+
+        (await claim.Task.AsTaskWithTimeout(Timeout)).ConflictingNames.Should().Equal(B);
+    }
+
+    [Fact]
     public void Opening_requires_a_service_or_a_node_with_access_to_its_bus()
     {
         Assert.Throws<ArgumentNullException>(() => J1939Network.Listen(null!));
@@ -167,6 +186,29 @@ public class J1939NetworkTests : IClassFixture<VirtualAdapterFixture>
         bus.RaiseObserved(Claim(A, 0x80), false);
         (await heard.Task.AsTaskWithTimeout(Timeout)).Should().Be(A);
         (await report.Task.AsTaskWithTimeout(Timeout)).Should().BeSameAs(error);
+    }
+
+    [Theory]
+    [InlineData(typeof(OutOfMemoryException))]
+    [InlineData(typeof(StackOverflowException))]
+    [InlineData(typeof(AccessViolationException))]
+    public async Task A_fatal_handler_failure_stops_only_the_current_notification(Type exceptionType)
+    {
+        using var bus = ControllableBus.Plain(Session());
+        using var service = new CanBusService(bus);
+        using var network = J1939Network.Listen(service);
+        var failure = (Exception)Activator.CreateInstance(exceptionType)!;
+        var heard = new TaskCompletionSource<J1939Name>(TaskCreationOptions.RunContinuationsAsynchronously);
+        network.DeviceChanged += (_, e) =>
+        {
+            if (e.Device.Name == A) throw failure;
+        };
+        network.DeviceChanged += (_, e) => heard.TrySetResult(e.Device.Name);
+
+        bus.RaiseObserved(Claim(A, 0x80), false);
+        bus.RaiseObserved(Claim(B, 0x81), false);
+
+        (await heard.Task.AsTaskWithTimeout(Timeout)).Should().Be(B);
     }
 
     [Fact]
