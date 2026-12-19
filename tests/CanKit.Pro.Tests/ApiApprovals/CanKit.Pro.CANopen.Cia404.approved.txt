@@ -1,0 +1,195 @@
+namespace CanKit.Pro.CANopen.Cia404
+{
+    [System.Flags]
+    public enum Cia404AlarmAction : byte
+    {
+        None = 0,
+        Emergency = 1,
+        InternalAlarm = 2,
+        RisingInterrupt = 4,
+        FallingInterrupt = 8,
+    }
+    public enum Cia404AlarmType : byte
+    {
+        Disabled = 0,
+        SensorFault = 1,
+        AboveOrEqual = 2,
+        Below = 3,
+        DifferenceAbove = 4,
+        DifferenceBelow = 5,
+        InWindow = 6,
+        OutOfWindow = 7,
+        AboveAfterClear = 18,
+        BelowAfterClear = 19,
+        DifferenceAboveAfterClear = 20,
+        DifferenceBelowAfterClear = 21,
+        InWindowAfterClear = 22,
+        OutOfWindowAfterClear = 23,
+    }
+    [System.Flags]
+    public enum Cia404Blocks : byte
+    {
+        None = 0,
+        DigitalInput = 1,
+        AnalogInput = 2,
+        DigitalOutput = 4,
+        AnalogOutput = 8,
+        Controller = 16,
+        Alarm = 32,
+        Device = 64,
+    }
+    public static class Cia404Codec
+    {
+        public static double Decode(CanKit.Pro.CANopen.OdDataType type, byte[] raw) { }
+        public static byte[] Encode(CanKit.Pro.CANopen.OdDataType type, double value) { }
+    }
+    public sealed class Cia404Configuration
+    {
+        public Cia404Configuration() { }
+        public int AlarmsPerChannel { get; init; }
+        public CanKit.Pro.CANopen.Cia404.Cia404Blocks Blocks { get; init; }
+        public int Channels { get; init; }
+        public CanKit.Pro.CANopen.CanOpenDeviceType DeviceType { get; }
+        public bool EnableOnBoot { get; init; }
+        public CanKit.Pro.CANopen.Cia404.Cia404Function Function { get; init; }
+        public bool TwoPointScaling { get; init; }
+        public CanKit.Pro.CANopen.OdDataType ValueType { get; init; }
+    }
+    public sealed class Cia404Device : CanKit.Pro.CANopen.Application.ICanOpenApplication
+    {
+        public Cia404Device(CanKit.Pro.CANopen.Cia404.Cia404Configuration configuration) { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenIndexRange> ClaimedRanges { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress> CommandEntries { get; }
+        public string Name { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenObjectAddress>? OperationalTransmissionEntries { get; }
+        public CanKit.Pro.CANopen.Application.CanOpenApplicationRequirements Requirements { get; }
+        public System.IDisposable? Attach(CanKit.Pro.CANopen.Application.ICanOpenApplicationHost host) { }
+        public void OnCommandWritten(CanKit.Pro.CANopen.Application.CanOpenObjectAddress entry, byte[] value, CanKit.Pro.CANopen.CanOpenWriteSource source) { }
+        public void OnCommunicationFailureChanged(bool active) { }
+        public void OnEntriesWritten(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Application.CanOpenWrittenEntry> entries) { }
+        public void OnNmtStateChanged(CanKit.Pro.CANopen.Nmt.NmtState previous, CanKit.Pro.CANopen.Nmt.NmtState current) { }
+        public void OnReset(CanKit.Pro.CANopen.Nmt.NmtCommand command) { }
+        public void OnRpdoReceived(int pdoNumber) { }
+        public double ReadAnalogOutput(byte channel) { }
+        public byte ReadDigitalOutputs(byte channel) { }
+        public void SetDigitalInputs(byte channel, byte lines) { }
+        public void SetMeasurement(byte channel, double fieldValue, bool sensorFault = false) { }
+        public void StepController(byte channel, double current, System.TimeSpan elapsed) { }
+        public CanKit.Pro.CANopen.OdWriteDecision ValidateWrite(ushort index, byte subindex, byte[] value, bool isOwnWrite) { }
+        public static CanKit.Pro.CANopen.CanOpenNodeOptions AddTo(CanKit.Pro.CANopen.CanOpenNodeOptions options, CanKit.Pro.CANopen.Cia404.Cia404Device device) { }
+        public static CanKit.Pro.CANopen.Cia404.Cia404Device FromDescription(CanKit.Pro.CANopen.Cia404.Cia404Configuration configuration) { }
+    }
+    public static class Cia404Euromap
+    {
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia404.Cia404RangeGroup> DecodeRanges(byte[] domain) { }
+    }
+    public readonly struct Cia404EuromapIdentity : System.IEquatable<CanKit.Pro.CANopen.Cia404.Cia404EuromapIdentity>
+    {
+        public Cia404EuromapIdentity(byte Profile, byte Index, byte Version) { }
+        public byte Index { get; init; }
+        public byte Profile { get; init; }
+        public byte Version { get; init; }
+        public static CanKit.Pro.CANopen.Cia404.Cia404EuromapIdentity Parse(uint value) { }
+    }
+    public enum Cia404Function : byte
+    {
+        Generic = 0,
+        Euromap66 = 1,
+        Euromap75 = 2,
+    }
+    [System.Flags]
+    public enum Cia404InputStatus : byte
+    {
+        Valid = 0,
+        Invalid = 1,
+        PositiveOverload = 2,
+        NegativeOverload = 4,
+        SynchronizationLost = 8,
+        TedsWarning = 16,
+        TedsPresent = 32,
+        DictionaryChanged = 64,
+    }
+    public readonly struct Cia404MeasuringRange : System.IEquatable<CanKit.Pro.CANopen.Cia404.Cia404MeasuringRange>
+    {
+        public Cia404MeasuringRange(int Start, int End) { }
+        public int End { get; init; }
+        public int Start { get; init; }
+    }
+    public sealed record Cia404ObjectDefinition : System.IEquatable<CanKit.Pro.CANopen.Cia404.Cia404ObjectDefinition>
+    {
+        public Cia404ObjectDefinition(ushort Index, string Name, CanKit.Pro.CANopen.OdDataType DataType, CanKit.Pro.CANopen.OdAccess Access, bool PdoMappable, bool IsArray) { }
+        public CanKit.Pro.CANopen.OdAccess Access { get; init; }
+        public CanKit.Pro.CANopen.OdDataType DataType { get; init; }
+        public ushort Index { get; init; }
+        public bool IsArray { get; init; }
+        public string Name { get; init; }
+        public bool PdoMappable { get; init; }
+        public CanKit.Pro.CANopen.OdDataType EntryType(byte subindex) { }
+    }
+    public static class Cia404Objects
+    {
+        public const int MaxChannels = 199;
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia404.Cia404ObjectDefinition> All { get; }
+        public static ushort Alarm(ushort firstIndex, int number) { }
+        public static CanKit.Pro.CANopen.Cia404.Cia404ObjectDefinition Get(ushort index) { }
+        public static ushort Numeric(int offset, CanKit.Pro.CANopen.OdDataType type) { }
+        public static bool TryGet(ushort index, out CanKit.Pro.CANopen.Cia404.Cia404ObjectDefinition definition) { }
+    }
+    public readonly struct Cia404Observation : System.IEquatable<CanKit.Pro.CANopen.Cia404.Cia404Observation>
+    {
+        public Cia404Observation(CanKit.Pro.CANopen.ForeignPdoObserveResult Result, System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia404.Cia404PdoValue> Values) { }
+        public CanKit.Pro.CANopen.ForeignPdoObserveResult Result { get; init; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia404.Cia404PdoValue> Values { get; init; }
+    }
+    public readonly struct Cia404PdoValue : System.IEquatable<CanKit.Pro.CANopen.Cia404.Cia404PdoValue>
+    {
+        public Cia404PdoValue(CanKit.Pro.CANopen.ForeignPdoSignal Signal, CanKit.Pro.CANopen.Cia404.Cia404ObjectDefinition? Definition, double? Value) { }
+        public CanKit.Pro.CANopen.Cia404.Cia404ObjectDefinition? Definition { get; init; }
+        public CanKit.Pro.CANopen.ForeignPdoSignal Signal { get; init; }
+        public double? Value { get; init; }
+    }
+    public sealed class Cia404Peer : CanKit.Pro.CANopen.Application.ICanOpenProfilePeer
+    {
+        public CanKit.Pro.CANopen.Cia404.Cia404Blocks Blocks { get; }
+        public CanKit.Pro.CANopen.Cia404.Cia404Function Function { get; }
+        public CanKit.Pro.CANopen.CanOpenLogicalDevice LogicalDevice { get; }
+        public bool ManufacturerSpecificMapping { get; }
+        public byte PeerNodeId { get; }
+        public CanKit.Pro.CANopen.Application.ICanOpenProfile Profile { get; }
+        public CanKit.Pro.CANopen.Cia404.Cia404PdoValue[] Interpret(System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.ForeignPdoSignal> signals) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia404.Cia404Observation> ObserveAsync(uint cobId, System.ReadOnlyMemory<byte> payload, CanKit.Pro.CANopen.CanOpenDeviceDescription description, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<bool> ReadAlarmAsync(byte channel, int alarm, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<double> ReadAsync(ushort index, byte subindex, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<double> ReadControllerOutputAsync(byte channel, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia404.Cia404EuromapIdentity> ReadEuromapIdentityAsync(System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<double> ReadNetValueAsync(byte channel, CanKit.Pro.CANopen.OdDataType type, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<double> ReadProcessValueAsync(byte channel, CanKit.Pro.CANopen.OdDataType type, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia404.Cia404RangeGroup>> ReadRangesAsync(byte channel, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<byte[]> ReadRawAsync(ushort index, byte subindex, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<CanKit.Pro.CANopen.Cia404.Cia404InputStatus> ReadStatusAsync(byte channel, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task TareAsync(byte channel, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteAsync(ushort index, byte subindex, double value, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteRawAsync(ushort index, byte subindex, byte[] raw, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task WriteSetPointAsync(byte channel, CanKit.Pro.CANopen.OdDataType type, double value, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task ZeroAsync(byte channel, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class Cia404Profile : CanKit.Pro.CANopen.Application.ICanOpenProfile
+    {
+        public Cia404Profile() { }
+        public string Name { get; }
+        public ushort ProfileNumber { get; }
+        public CanKit.Pro.CANopen.Cia404.Cia404Peer CreatePeer(CanKit.Pro.CANopen.ICanOpenNode node, byte peerNodeId, CanKit.Pro.CANopen.CanOpenLogicalDevice logicalDevice) { }
+    }
+    public readonly struct Cia404RangeGroup : System.IEquatable<CanKit.Pro.CANopen.Cia404.Cia404RangeGroup>
+    {
+        public Cia404RangeGroup(uint SensorTypes, System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia404.Cia404MeasuringRange> Ranges) { }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.CANopen.Cia404.Cia404MeasuringRange> Ranges { get; init; }
+        public uint SensorTypes { get; init; }
+    }
+    public static class Cia404Signatures
+    {
+        public const uint Calibrate = 1768710499u;
+        public const uint Tare = 1634886004u;
+        public const uint Zero = 1869768058u;
+    }
+}

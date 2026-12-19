@@ -93,6 +93,7 @@ The shipping projects live under `src/`. Each has a tracked public API and is in
 | `CanKit.Pro.CANopen` | L4 — CiA 301 | yes |
 | `CanKit.Pro.CANopen.Cia401` | L4 — Generic digital and analog I/O | yes |
 | `CanKit.Pro.CANopen.Cia402` | L4 — Drives and motion control | yes |
+| `CanKit.Pro.CANopen.Cia404` | L4 — Measuring devices and closed-loop controllers | yes |
 | `CanKit.Pro.CANopen.Cia406` | L4 — Encoders | yes |
 | `CanKit.Pro.CANopen.Cia408` | L4 — Proportional valves and hydrostatic transmissions | yes |
 | `CanKit.Pro.J1939` | L4 — J1939 node and address claim | yes |
