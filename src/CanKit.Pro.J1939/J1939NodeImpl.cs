@@ -1357,7 +1357,7 @@ internal sealed partial class J1939NodeImpl : IJ1939Node
     // Discovery accepts replies from the start of the driver call and measures the
     // response deadline from driver acceptance. TP has no single handoff.
     private async Task<(long Handoff, long Transmit)> SendCoreAsync(J1939Message message,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, PendingRequest? request = null)
     {
         if (message.Priority > 7)
             throw new ArgumentOutOfRangeException(nameof(message.Priority), message.Priority,
@@ -1395,7 +1395,9 @@ internal sealed partial class J1939NodeImpl : IJ1939Node
                 var mayStillEcho = true;
                 try
                 {
-                    confirmation = await _service.SendConfirmedAsync(frame, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    var transmission = _service.SendConfirmedAsync(frame, cancellationToken: cancellationToken);
+                    if (request != null) request.Transmission = transmission;
+                    confirmation = await transmission.ConfigureAwait(false);
                     stamps = (confirmation.HostHandoffTimestamp, confirmation.HostTransmitTimestamp);
                     mayStillEcho = ClaimEchoMayFollow(confirmation.FailureReason);
                 }
@@ -1404,8 +1406,7 @@ internal sealed partial class J1939NodeImpl : IJ1939Node
                     SettleOwnFrame(entry, mayStillEcho);
                 }
                 if (!confirmation.Confirmed)
-                    throw new J1939NodeException(
-                        $"J1939 send failed for PGN 0x{message.Pgn:X}: {confirmation.FailureReason}.");
+                    throw SendFailure(message.Pgn, confirmation);
             }
             else
             {
@@ -1468,6 +1469,9 @@ internal sealed partial class J1939NodeImpl : IJ1939Node
         return stamps;
     }
 
+    private static J1939NodeException SendFailure(uint pgn, TxConfirmation confirmation)
+        => new($"J1939 send failed for PGN 0x{pgn:X}: {confirmation.FailureReason}.");
+
     private bool HasReclaimCrossed(byte capturedSa)
         => (J1939ClaimState)Volatile.Read(ref _claimStateStore) != J1939ClaimState.Claimed
            || Volatile.Read(ref _addressStore) != capturedSa;
@@ -1479,6 +1483,10 @@ internal sealed partial class J1939NodeImpl : IJ1939Node
 
     internal Task<(long Handoff, long Transmit)> RequestPgnWithTimestampsAsync(uint requestedPgn, byte destinationAddress,
         CancellationToken cancellationToken)
+        => SendPgnRequest(requestedPgn, destinationAddress, cancellationToken, null);
+
+    private Task<(long Handoff, long Transmit)> SendPgnRequest(uint requestedPgn, byte destinationAddress,
+        CancellationToken cancellationToken, PendingRequest? request)
     {
         ThrowIfDisposed();
         if (requestedPgn > J1939Pgn.MaxValue)
@@ -1494,7 +1502,7 @@ internal sealed partial class J1939NodeImpl : IJ1939Node
         // (SAE J1939-21 §5.3.2 for Request PGN).
         var message = new J1939Message(J1939Pgn.Request, payload, _options.ClaimPriority,
             sourceAddress: 0, destinationAddress: destinationAddress);
-        return SendCoreAsync(message, cancellationToken);
+        return SendCoreAsync(message, cancellationToken, request);
     }
 
     internal J1939Network ObserveNetwork()

@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CanKit.Pro.Actor;
 using CanKit.Pro.Addressing;
+using CanKit.Pro.RawCan;
 using CanKit.Pro.Reliability;
 
 namespace CanKit.Pro.J1939;
@@ -27,7 +28,8 @@ internal sealed partial class J1939NodeImpl
         internal readonly List<J1939Response> Responses = new();
         private readonly HashSet<byte> _sources = new();
         private List<(long Arrival, J1939Response Reply)>? _early;
-        internal Task<long>? Send;
+        internal Task? Send;
+        internal Task<TxConfirmation>? Transmission;
         internal bool Confirmed { get; private set; }
         internal IDeadline? Deadline;
         internal CancellationTokenRegistration Registration;
@@ -80,41 +82,29 @@ internal sealed partial class J1939NodeImpl
             {
                 pending.Deadline = _deadlines.Arm(window, () => CheckRequestOnLoop(pending, expired: true));
                 pending.Registration = pending.StopSend.Token.Register(() => PostRequestCheck(pending));
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    pending.Send = SendPgnRequest(pgn, destinationAddress, pending.StopSend.Token, pending);
+                    if (!pending.Send.IsCompleted)
+                    {
+                        _ = pending.Send.ContinueWith(completed =>
+                        {
+                            // Observe even a late fault after cancellation or disposal.
+                            _ = completed.Exception;
+                            PostRequestCheck(pending);
+                        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    }
+                }
             }
             catch (ObjectDisposedException ex)
             {
                 FinishRequestOnLoop(pending, ex);
                 return pending;
             }
-
-            if (!cancellationToken.IsCancellationRequested)
-            {
-                pending.Send = SendRequestAsync(pending);
-                if (!pending.Send.IsCompleted)
-                {
-                    _ = pending.Send.ContinueWith(completed =>
-                    {
-                        // Observe even a late fault after cancellation or disposal.
-                        _ = completed.Exception;
-                        PostRequestCheck(pending);
-                    }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                }
-            }
             CheckRequestOnLoop(pending);
             return pending;
         }, cancellationToken).ConfigureAwait(false);
         return await request.Completion.Task.ConfigureAwait(false);
-    }
-
-    private async Task<long> SendRequestAsync(PendingRequest request)
-    {
-        var stamps = await RequestPgnWithTimestampsAsync(request.Pgn, request.Destination,
-            request.StopSend.Token).ConfigureAwait(false);
-        // Measure confirmation here. Driver acceptance may precede the echo, and
-        // a busy actor can process both the confirmation and the timer much later.
-        if (_time.GetTimestamp() >= request.End)
-            throw new J1939RequestTimeoutException(request.Pgn, request.Destination);
-        return stamps.Handoff;
     }
 
     private void PostRequestCheck(PendingRequest request)
@@ -160,14 +150,31 @@ internal sealed partial class J1939NodeImpl
     private void CheckRequestOnLoop(PendingRequest request, bool expired = false)
     {
         if (request.Completion.Task.IsCompleted) return;
-        if (!request.Confirmed && request.Send is { IsCompleted: true } send)
+        if (!request.Confirmed && request.Send is { } send)
         {
-            if (send.Status != TaskStatus.RanToCompletion)
+            var outcome = send.IsCompleted ? send : request.Transmission;
+            if (outcome is { IsCompleted: true } && outcome.Status != TaskStatus.RanToCompletion)
             {
-                FinishRequestOnLoop(request, send.Exception?.InnerException ?? new TaskCanceledException(send));
+                FinishRequestOnLoop(request, outcome.Exception?.InnerException ?? new TaskCanceledException(outcome));
                 return;
             }
-            request.Confirm(send.GetAwaiter().GetResult());
+
+            // The service may already have confirmed while SendCoreAsync is still
+            // queued to resume. Use the actual confirmation, including the echo
+            // where required, before deciding whether the deadline won.
+            if (request.Transmission is { Status: TaskStatus.RanToCompletion } transmission)
+            {
+                var confirmation = transmission.GetAwaiter().GetResult();
+                if (!confirmation.Confirmed)
+                {
+                    FinishRequestOnLoop(request, SendFailure(J1939Pgn.Request, confirmation));
+                    return;
+                }
+                long at = confirmation.HostConfirmationTimestamp;
+                if (at == 0) at = _time.GetTimestamp();
+                if (at < request.End) request.Confirm(confirmation.HostHandoffTimestamp);
+                else expired = true;
+            }
         }
         if (request.Token.IsCancellationRequested || Volatile.Read(ref _disposed) != 0
             || (request.Confirmed && (request.Global ? expired : request.Responses.Count != 0)))
@@ -188,7 +195,7 @@ internal sealed partial class J1939NodeImpl
         _requests.Remove((request.Pgn, request.Destination));
         request.Deadline?.Dispose();
         request.Registration.Dispose();
-        if (request.Send is { IsCompleted: false })
+        if (request.Transmission is { IsCompleted: false })
         {
             try { request.StopSend.Cancel(); }
             catch (AggregateException ex) { RaiseBackgroundException(ex); }

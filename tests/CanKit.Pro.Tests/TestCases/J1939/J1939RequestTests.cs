@@ -29,13 +29,13 @@ public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
         internal readonly ProtocolActor Actor;
         internal readonly J1939NodeImpl Node;
 
-        internal Rig(bool echo = false, bool timestamps = true, ProtocolActor? transportActor = null)
+        internal Rig(bool echo = false, Func<VirtualClock, long>? timestamp = null, ProtocolActor? transportActor = null)
         {
             string session = VirtualAdapterFixture.NewSession("j1939-request");
             Bus = echo ? ControllableBus.EchoCapable(session) : ControllableBus.Plain(session);
-            _service = timestamps
+            _service = timestamp == null
                 ? new ClockedCanBusService(Bus, Clock.NewActor())
-                : new CanBusService(Bus, () => 0);
+                : new CanBusService(Bus, () => timestamp(Clock));
             Actor = Clock.NewActor();
             var options = new J1939NodeOptions(J1939Name.Decompose(100));
             Node = new J1939NodeImpl(_service, options, false, Actor, openTransport: transportActor == null
@@ -309,6 +309,27 @@ public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
         (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Confirmation_before_the_deadline_survives_a_delayed_continuation(bool echo)
+    {
+        int stampsLeft = 0;
+        using var rig = new Rig(echo, clock =>
+        {
+            long stamp = clock.Elapsed.Ticks;
+            // Keep the actual driver acceptance timestamp, but delay the return
+            // to the sender until its timer is due. An inline echo precedes acceptance.
+            if (stampsLeft > 0 && --stampsLeft == 0) clock.Advance(Window);
+            return stamp;
+        });
+        await rig.ClaimAsync();
+        rig.Bus.OnTransmitting = _ => stampsLeft = echo ? 2 : 1;
+        var replies = await rig.Node.RequestAllAsync(0xFECB, Window).WaitAsync(Guard);
+        replies.Should().BeEmpty();
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
     [Fact]
     public async Task Disposal_and_expiry_end_requests_even_with_TX_confirmation_outstanding()
     {
@@ -374,7 +395,7 @@ public class J1939RequestTests : IClassFixture<VirtualAdapterFixture>
     [Fact]
     public async Task A_service_without_host_timestamps_uses_the_node_clock()
     {
-        using var rig = new Rig(timestamps: false);
+        using var rig = new Rig(timestamp: _ => 0);
         await rig.ClaimAsync();
         rig.Bus.OnTransmitting = _ => rig.Receive(0xFECB, A, 0xFF, 1);
         var reply = await rig.Node.RequestAsync(0xFECB, A, Window).WaitAsync(Guard);

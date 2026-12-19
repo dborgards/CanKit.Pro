@@ -125,5 +125,11 @@ namespace CanKit.Pro.RawCan
         /// handoff.
         /// </remarks>
         public long HostHandoffTimestamp { get; init; }
+
+        // Driver acceptance and the matching echo can occur in either order. The
+        // confirmation is available only once both have happened on an echo bus.
+        internal long HostEchoTimestamp { get; init; }
+        internal long HostConfirmationTimestamp => IsApproximated ? HostTransmitTimestamp
+            : HostEchoTimestamp == 0 ? 0 : Math.Max(HostTransmitTimestamp, HostEchoTimestamp);
     }
 }

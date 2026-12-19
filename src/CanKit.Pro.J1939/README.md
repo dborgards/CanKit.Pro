@@ -207,6 +207,9 @@ sources. An overlapping request for the same normalized PGN and source, or
 one involving a global request for that PGN, fails with `InvalidOperationException`.
 
 The window starts when the node issues the request and includes transmission.
+The built-in bus service timestamps driver acceptance and any required echo.
+Both must precede the deadline. For a service without confirmation timestamps,
+the node uses its own clock when it observes confirmation.
 An unconfirmed send at expiry raises `J1939RequestTimeoutException` for either
 method. A send failure propagates even if a reply arrived first. Cancellation
 raises `OperationCanceledException`, loss of the claim raises
