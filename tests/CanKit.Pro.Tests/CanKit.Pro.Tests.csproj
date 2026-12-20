@@ -15,7 +15,8 @@
   -->
   <ItemGroup>
     <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
-    <!-- Device descriptions the CANopen loader tests read from disk, as an application would. -->
+    <!-- Device descriptions the loader tests read from disk, as an application would. -->
+    <None Update="TestCases/J1939/Fixtures/*.dbc" CopyToOutputDirectory="PreserveNewest" />
     <None Update="TestCases/CANopen/Fixtures/*.eds;TestCases/CANopen/Fixtures/*.dcf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
@@ -33,6 +34,8 @@
     <ProjectReference Include="../../src/CanKit.Pro.IsoTp/CanKit.Pro.IsoTp.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.J1939/CanKit.Pro.J1939.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.J1939.Diagnostics/CanKit.Pro.J1939.Diagnostics.csproj" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+    <ProjectReference Include="../../src/CanKit.Pro.J1939.Generator/CanKit.Pro.J1939.Generator.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.J1939Tp/CanKit.Pro.J1939Tp.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.RawCan/CanKit.Pro.RawCan.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.Reliability/CanKit.Pro.Reliability.csproj" />

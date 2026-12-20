@@ -15,7 +15,7 @@ an ISO-TP application pulls in five of them, a plain demultiplexer one.
     whose API is stable**; use it or later. See
     [Versioning](../decisions/0001-versioning-and-api-stability.md).
 
-Everything targets `netstandard2.0` and `net10.0`, so .NET Framework 4.6.2+, .NET 8 and .NET 10
+Runtime libraries target `netstandard2.0` and `net10.0`, so .NET Framework 4.6.2+, .NET 8 and .NET 10
 all work. Every package depends on `CanKit.Abstractions` where it touches a bus and on nothing
 vendor-specific anywhere.
 
@@ -63,6 +63,7 @@ thread state changes, how a timeout is guaranteed to fire, how an ID is composed
 | [CanKit.Pro.CANopen.Cia510](cia510.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.CANopen.Cia510) | CANopen SDO client/server (expedited, segmented, block) and EMCY over J1939 parameter groups. | CiA 510 v1.1.1 |
 | [CanKit.Pro.J1939](j1939.md) | [![NuGet](https://img.shields.io/nuget/v/CanKit.Pro.J1939?style=flat-square&label=&color=10233f)](https://www.nuget.org/packages/CanKit.Pro.J1939) | Node: address claim with arbitrary-address fallback, PGN send/receive with automatic TP routing, SPN extraction, fixed-rate periodic send. | SAE J1939 |
 | [CanKit.Pro.J1939.Diagnostics](j1939-diagnostics.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.J1939.Diagnostics) | DM1 and DM2 trouble codes, lamp states and flash states. | SAE J1939-73 |
+| [CanKit.Pro.J1939.Generator](j1939-generator.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.J1939.Generator) | Optional Roslyn analyzer for typed DBC messages and signals. | SAE J1939 |
 
 </div>
 
@@ -86,6 +87,7 @@ flowchart BT
     CO["CanKit.Pro.CANopen"]:::l4
     J["CanKit.Pro.J1939"]:::l4
     DM["CanKit.Pro.J1939.Diagnostics"]:::l4
+    DBC["CanKit.Pro.J1939.Generator"]:::l4
 
     RAW --> ABS
     REL --> ABS
@@ -96,6 +98,7 @@ flowchart BT
     CO --> RAW & ACT & REL
     J --> JTP & ADR
     DM --> J
+    DBC --> J
 
     classDef upstream stroke:#8a97ab,stroke-width:1.5px,stroke-dasharray:4 3
     classDef l2 stroke:#7f9fd0,stroke-width:2.5px

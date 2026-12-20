@@ -1,0 +1,13 @@
+VERSION "Synthetic CanKit.Pro test data (MIT)"
+NS_ :
+    SG_MUL_VAL_
+    SIG_VALTYPE_
+BS_:
+BU_: Node
+BO_ 2565866624 Eec1: 8 Node
+ SG_ EngineSpeed : 24|16@1+ (0.125,0) [0|8191.875] "rpm" Node
+BO_ 2364486529 Vendor: 2 Node
+ SG_ EngineSpeed : 5|9@1- (0.25,-2) [-66|61.75] "°/s" Node
+ SG_ class : 0|2@1+ (1,0) [0|3] "" Node
+BA_DEF_ SG_ "SPN" INT 0 524287;
+BA_ "SPN" SG_ 2565866624 EngineSpeed 190;

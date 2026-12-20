@@ -272,6 +272,58 @@ exact bit pattern, including 64-bit values beyond the precision of a
 `double`. Invalid fields, out-of-range values and unavailable indicator
 kinds throw `ArgumentOutOfRangeException` before any bytes change.
 
+## DBC import
+
+Use `J1939Dbc.Parse` to read vendor layouts from text. The optional
+[CanKit.Pro.J1939.Generator](https://github.com/dborgards/CanKit.Pro/tree/main/src/CanKit.Pro.J1939.Generator)
+NuGet uses this same importer at build time for typed C# access.
+
+```csharp
+using System.Linq;
+using CanKit.Pro.J1939;
+
+var layouts = J1939Dbc.Parse(System.IO.File.ReadAllText("Vehicle.dbc"), "Vehicle.dbc");
+var eec = layouts.Single(m => m.Pgn == 0xF004);
+var speed = eec.Signals.Single(s => s.Spn == 190);
+var payload = new byte[eec.Length];
+speed.Write(payload, 1500);
+J1939SpnValue reading = speed.Extract(payload);
+```
+
+### Supported subset
+
+- One declaration per line, ASCII identifiers beginning with a letter or underscore,
+  invariant decimal numbers (exponents allowed), quoted units. The importer reports
+  the first layout error as `J1939DbcException` with the supplied path and one-based
+  line and column. It returns no partial document.
+- `BO_ 2565866624 Eec1: 8 Node` declares a 0–1785 byte payload. The decimal ID has
+  the DBC extended flag (bit 31) and a 29-bit CAN ID. `Fields` retains priority and
+  source. For PF below 240 the destination is separate and the PGN ends in 00.
+  Otherwise the group extension belongs to the PGN. Repeated PGNs are ambiguous
+  even if their routing differs.
+- `SG_ EngineSpeed : 24|16@1+ (0.125,0) [0|8191.875] "rpm" Node` starts at absolute bit
+  24 (zero-based LSB first), spans 16 bits and has factor 0.125 and offset 0.
+  Fixed Intel fields may cross bytes and span 1–64 bits. Use `@1-` for two's complement.
+  The factor must be finite and nonzero. The offset and bounds must be finite.
+  Duplicate names in a message, overlap, fields past the payload, multiplexing,
+  Motorola order and `SIG_VALTYPE_` overrides are errors.
+- `BA_ "SPN" SG_ 2565866624 EngineSpeed 190;` explicitly assigns a positive 19-bit SPN
+  after the signal declaration, using the full DBC ID and signal name. Missing
+  assignments stay null. Defaults, names and the built-in catalogue never supply numbers.
+- Version, symbol list, bus and node headers, comments, attribute definitions, other
+  attributes, value tables, transmitter lists and signal groups are metadata only.
+  Their contents are not validated. Multiline declarations and other keywords are outside
+  the subset.
+
+### Encoding and special values
+
+All signals follow `J1939Spn.Classify`, including unnumbered signals. The DBC bounds
+are descriptive. They neither clip measurements nor turn an indicator into a measurement.
+For a vendor-specific code table use `Extract(payload).Raw` and `WriteRaw`, which also
+preserve exact 64-bit patterns beyond double precision.
+
+Both DBC signals and `J1939SpnDefinition` support the same [physical and indicator writes](#changing-engine-speed).
+
 ## Network discovery
 
 For a silent listener, use `J1939Network.Listen(service)` with an existing

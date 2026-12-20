@@ -242,6 +242,9 @@ jobs:
       - name: Verify package contents
         run: python3 eng/verify-packages.py artifacts/nuget
 
+      - name: Exercise packed J1939 DBC generator in a clean consumer
+        run: python3 eng/verify-dbc-generator.py artifacts/nuget
+
       # The release's SBOM step, run on every pull request for the same reason the pack is: a
       # change that breaks it -- a dependency whose licence the tool cannot map to SPDX, a tool
       # bump that changes the output -- should fail here, not on the release that was supposed to

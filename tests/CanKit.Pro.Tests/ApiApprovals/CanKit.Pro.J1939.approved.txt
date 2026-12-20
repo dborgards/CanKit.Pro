@@ -34,6 +34,43 @@ namespace CanKit.Pro.J1939
         Claimed = 2,
         CannotClaim = 3,
     }
+    public static class J1939Dbc
+    {
+        public static System.Collections.Generic.IReadOnlyList<CanKit.Pro.J1939.J1939DbcMessage> Parse(string text, string path = "<input>") { }
+    }
+    public sealed class J1939DbcException : System.FormatException
+    {
+        public int Column { get; }
+        public int Line { get; }
+        public string Path { get; }
+        public string Reason { get; }
+    }
+    public sealed class J1939DbcMessage
+    {
+        public int Column { get; }
+        public CanKit.Pro.Addressing.J1939Fields Fields { get; }
+        public int Length { get; }
+        public int Line { get; }
+        public string Name { get; }
+        public uint Pgn { get; }
+        public System.Collections.Generic.IReadOnlyList<CanKit.Pro.J1939.J1939DbcSignal> Signals { get; }
+    }
+    public sealed class J1939DbcSignal
+    {
+        public J1939DbcSignal(string name, int startBit, int bitLength, bool isSigned, double factor, double offset, string unit, int? spn = default) { }
+        public int BitLength { get; }
+        public double Factor { get; }
+        public bool IsSigned { get; }
+        public string Name { get; }
+        public double Offset { get; }
+        public int? Spn { get; }
+        public int StartBit { get; }
+        public string Unit { get; }
+        public CanKit.Pro.J1939.J1939SpnValue Extract(System.ReadOnlySpan<byte> payload) { }
+        public void Write(System.Span<byte> payload, double value) { }
+        public void WriteIndicator(System.Span<byte> payload, CanKit.Pro.J1939.J1939SpnValueKind kind) { }
+        public void WriteRaw(System.Span<byte> payload, ulong raw) { }
+    }
     public sealed class J1939Device
     {
         public byte? Address { get; }

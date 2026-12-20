@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0</TargetFrameworks>
+    <Description>Incremental C# generator for J1939 messages and signals from explicitly selected DBC files.</Description>
+    <PackageTags>$(PackageTags);J1939;DBC;Roslyn;SourceGenerator</PackageTags>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackDbcAnalyzer</TargetsForTfmSpecificContentInPackage>
+    <!-- Analyzer assemblies have no lib surface for ApiCompat or a matching lib TFM for NU5128. -->
+    <EnablePackageValidation>false</EnablePackageValidation>
+    <PackageValidationBaselineVersion />
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../CanKit.Pro.J1939/Utils/IsExternalInit.cs" Link="Utils/IsExternalInit.cs" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+    <ProjectReference Include="../CanKit.Pro.J1939/CanKit.Pro.J1939.csproj" />
+    <None Include="build/CanKit.Pro.J1939.Generator.props" Pack="true" PackagePath="build" />
+  </ItemGroup>
+
+  <!-- Roslyn loads the importer in its own load context, separate from the application's references. -->
+  <Target Name="PackDbcAnalyzer">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(TargetPath);$(TargetDir)$(TargetName).pdb;
+                                       $(TargetDir)CanKit.Pro.J1939.dll;$(TargetDir)CanKit.Pro.Addressing.dll"
+                              PackagePath="analyzers/dotnet/cs" />
+    </ItemGroup>
+  </Target>
+</Project>

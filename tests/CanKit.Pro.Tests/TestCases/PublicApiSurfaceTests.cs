@@ -55,6 +55,7 @@ public class PublicApiSurfaceTests
         ("CanKit.Pro.CANopen.Cia510", "CanKit.Pro.CANopen.Cia510"),
         ("CanKit.Pro.J1939", "CanKit.Pro.J1939"),
         ("CanKit.Pro.J1939.Diagnostics", "CanKit.Pro.J1939.Diagnostics"),
+        ("CanKit.Pro.J1939.Generator", "CanKit.Pro.J1939.Generator"),
         ("CanKit.Pro.Uds", "CanKit.Pro.Uds"),
     };
 

@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="CanKitGenerate" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="CanKitNamespace" />
+  </ItemGroup>
+</Project>

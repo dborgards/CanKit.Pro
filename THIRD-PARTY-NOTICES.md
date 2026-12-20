@@ -51,6 +51,7 @@ local dotnet tools, or part of the website and release tooling.
 
 | Package | License |
 | --- | --- |
+| [Microsoft.CodeAnalysis.CSharp](https://github.com/dotnet/roslyn) (compiler API) | MIT |
 | [GitVersion](https://github.com/GitTools/GitVersion) (`gitversion.tool`, a local dotnet tool) | MIT |
 | [xunit.v3.mtp-off](https://github.com/xunit/xunit), xunit.runner.visualstudio | Apache-2.0 |
 | [Microsoft.NET.Test.Sdk](https://github.com/microsoft/vstest) | MIT |
