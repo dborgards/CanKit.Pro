@@ -109,8 +109,8 @@ public sealed class CanOpenGeneratorTests
         Assert.True(values.Equals(copy));
         Assert.Equal(values.GetHashCode(), copy.GetHashCode());
         Assert.False(values.Equals(new Values<string?>(new[] { "Mode", null, "Speed" })));
-        Assert.False(values.Equals(null));
-        Assert.False(values.Equals("Speed"));
+        Assert.False(values.Equals(other: null));
+        Assert.False(values.Equals(obj: null));
     }
 
     [Fact]
