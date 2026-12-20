@@ -219,7 +219,7 @@ namespace CanKit.Pro.RawCan
             // outstanding SendConfirmedAsync calls regardless of whether anyone also has a
             // subscription open. Guarded by the same lock-free fast path as subscriptions.
             if (e.IsEcho && Volatile.Read(ref _pendingCount) > 0)
-                TryMatchEcho(e.CanFrame);
+                TryMatchEcho(e.CanFrame, hostArrival);
 
             var subscriptions = _snapshot; // volatile read; no lock, no per-frame allocation
             if (subscriptions.Length == 0) return;
@@ -814,7 +814,7 @@ namespace CanKit.Pro.RawCan
             }
         }
 
-        private void TryMatchEcho(in CanFrameView echoView)
+        private void TryMatchEcho(in CanFrameView echoView, long hostArrival)
         {
             // Aliases the echo frame's payload rather than copying it: this runs for every echo
             // frame the adapter reports, and the key is dropped again before the lock is released.
@@ -828,6 +828,7 @@ namespace CanKit.Pro.RawCan
                     {
                         Confirmed = true,
                         IsApproximated = false,
+                        HostEchoTimestamp = hostArrival,
                         Timestamp = DateTime.UtcNow,
                         FailureReason = TxConfirmFailureReason.None,
                     };

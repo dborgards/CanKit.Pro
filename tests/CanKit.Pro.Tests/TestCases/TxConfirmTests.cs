@@ -1624,6 +1624,16 @@ public class TxConfirmTests : IClassFixture<VirtualAdapterFixture>
         confirmed.Confirmed.Should().BeTrue();
         ShouldBracketTheDriverCall(confirmed);
 
+        confirmed.HostConfirmationTimestamp.Should().Be(confirmed.HostTransmitTimestamp,
+            "an inline echo still requires driver acceptance");
+
+        sender.EchoMode = EchoDelivery.Deferred;
+        var delayed = service.SendConfirmedAsync(CanFrame.Classic(0x644, new byte[] { 4 }), ShortTimeout);
+        sender.DeferredEchoes.ReleaseNext().Should().BeTrue();
+        var echoed = await delayed.WaitAsync(ShortTimeout);
+        echoed.HostConfirmationTimestamp.Should().BeGreaterThan(echoed.HostTransmitTimestamp,
+            "a deferred echo confirms after driver acceptance");
+
         sender.EchoAcceptedFrames = false;
         service.ArmConfirmTimeout = static (source, _) => source.Cancel();
         var timedOut = await service.SendConfirmedAsync(CanFrame.Classic(0x641, new byte[] { 2 }), ShortTimeout)
@@ -1666,6 +1676,8 @@ public class TxConfirmTests : IClassFixture<VirtualAdapterFixture>
         confirmed.Confirmed.Should().BeTrue();
         confirmed.IsApproximated.Should().BeTrue();
         ShouldBracketTheDriverCall(confirmed);
+
+        confirmed.HostConfirmationTimestamp.Should().Be(confirmed.HostTransmitTimestamp);
 
         bus.StallTransmitAsync = true;
         service.ArmConfirmTimeout = static (source, _) => source.Cancel();

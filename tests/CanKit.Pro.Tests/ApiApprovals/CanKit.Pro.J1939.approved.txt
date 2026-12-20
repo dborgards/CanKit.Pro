@@ -103,6 +103,29 @@ namespace CanKit.Pro.J1939
         public void Dispose() { }
         public void UpdatePayload(System.ReadOnlySpan<byte> payload) { }
     }
+    public sealed class J1939RequestTimeoutException : CanKit.Pro.J1939.J1939NodeException
+    {
+        public J1939RequestTimeoutException(uint pgn, byte destinationAddress) { }
+    }
+    public static class J1939Requests
+    {
+        public static System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CanKit.Pro.J1939.J1939Response>> RequestAllAsync(this CanKit.Pro.J1939.IJ1939Node node, uint pgn, System.TimeSpan responseWindow, System.Threading.CancellationToken cancellationToken = default) { }
+        public static System.Threading.Tasks.Task<CanKit.Pro.J1939.J1939Response> RequestAsync(this CanKit.Pro.J1939.IJ1939Node node, uint pgn, byte destinationAddress, System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class J1939Response
+    {
+        public CanKit.Pro.J1939.J1939ResponseKind Kind { get; }
+        public CanKit.Pro.J1939.J1939Message Message { get; }
+        public byte SourceAddress { get; }
+    }
+    public enum J1939ResponseKind
+    {
+        Data = 0,
+        Ack = 1,
+        Nack = 2,
+        AccessDenied = 3,
+        CannotRespond = 4,
+    }
     public static class J1939Spn
     {
         public static CanKit.Pro.J1939.J1939SpnValueKind Classify(ulong raw, int bitLength, bool isSigned = false) { }

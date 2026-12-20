@@ -59,12 +59,18 @@ public class J1939DiagnosticsIntegrationTests : IClassFixture<VirtualAdapterFixt
         {
             if (message.Pgn == 0xEA00) request.TrySetResult(message);
         };
-        await monitor.RequestPgnAsync(0xFECB, destinationAddress: 0, ct);
+        var response = monitor.RequestAsync(0xFECB, destinationAddress: 0, TimeSpan.FromSeconds(3), ct);
         var received = await request.Task.WaitAsync(ct);
         received.Payload.ToArray().Should().Equal(0xCB, 0xFE, 0);
         received.DestinationAddress.Should().Be(0);
         byte[] history = { 0, 0xFF, 0x64, 0, 1, 2, 0x6E, 0, 0, 3 };
         await engine.SendAsync(new J1939Message(0xFECB, history, destinationAddress: received.SourceAddress), ct);
+
+        var reply = await response;
+        reply.Kind.Should().Be(J1939ResponseKind.Data);
+        reply.SourceAddress.Should().Be(0);
+        reply.Message.DestinationAddress.Should().Be(0xF9);
+        reply.Message.Payload.ToArray().Should().Equal(history);
 
         var previous = await reports.Reader.ReadAsync(ct);
         previous.SourceAddress.Should().Be(0);
@@ -72,5 +78,16 @@ public class J1939DiagnosticsIntegrationTests : IClassFixture<VirtualAdapterFixt
         previous.RawPayload.ToArray().Should().Equal(history);
         previous.TroubleCodes[0].Spn.Should().Be(100u);
         previous.TroubleCodes[1].Spn.Should().Be(110u);
+
+        // A broadcast BAM from the requested ECU also answers a directed request.
+        request = new TaskCompletionSource<J1939Message>(TaskCreationOptions.RunContinuationsAsynchronously);
+        response = monitor.RequestAsync(0xFECB, destinationAddress: 0, TimeSpan.FromSeconds(3), ct);
+        await request.Task.WaitAsync(ct);
+        await engine.SendAsync(new J1939Message(0xFECB, history), ct);
+        var broadcast = await response;
+        broadcast.Kind.Should().Be(J1939ResponseKind.Data);
+        broadcast.Message.DestinationAddress.Should().Be(0xFF);
+        broadcast.Message.Payload.ToArray().Should().Equal(history);
+        (await reports.Reader.ReadAsync(ct)).RawPayload.ToArray().Should().Equal(history);
     }
 }
