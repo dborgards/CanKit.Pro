@@ -240,8 +240,13 @@ public class Cia404DeviceTests
         rig.Write(0x9136, 3);
         await rig.WriteU32Async(0x1800, 1, Tpdo1);
         await rig.StartAsync();
-        foreach (int value in new[] { 9, 10, 9, 8, 7, -9, -10, -9, -8, -7 }) rig.Sample(value);
-        await rig.DrainAsync();
+        foreach (int value in new[] { 9, 10, 9, 8, 7, -9, -10, -9, -8, -7 })
+        {
+            rig.Sample(value);
+            // Each TPDO is sent on a separate task, so a later edge can overtake an earlier one.
+            await rig.DrainAsync();
+        }
+
         rig.Payloads(Tpdo1).Select(frame => (sbyte)frame[0]).Should().Equal(10, 7, -10, -7);
     }
 
