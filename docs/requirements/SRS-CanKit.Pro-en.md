@@ -387,6 +387,9 @@ As-is state (2026-10-09): shipped as `CanKit.Pro.CANopen`. The scope of the devi
 | FR-CO-084 | The CiA 402 package MUST provide an object catalogue, a local drive axis with a state machine, fault handling, generic and type-specific PDOs and a typed peer with EDS/DCF-bound SDO access. | Must | `Cia402StateMachineTests`, `Cia402DeviceTests`, `Cia402EndToEndTests` | ADR-14, CiA 402-1/-2/-3 v5.0.0 |
 | FR-CO-085 | The CiA 406 package MUST provide a rotary and linear encoder model, a typed CANopen peer with EDS/DCF-bound SDO access, position PDOs, passive SRDO interpretation and the five fixed J1939 encoder groups. | Must | `Cia406DeviceTests`, `Cia406BoundaryTests`, `Cia406IntegrationTests`, `Cia406J1939Tests` | ADR-14, CiA 406-B/-C v1.1.0, 406-J v1.3.0 |
 | FR-CO-086 | The CiA 404 package MUST provide an object catalogue, simulated measuring channels, continuous PID control, alarms and typed EDS/DCF-bound peer access in all four numeric formats. | Must | `Cia404DeviceTests`, `Cia404AlarmTests`, `Cia404PeerTests` | ADR-14, CiA 404-1 v2.1.0, CiA 404-2 v2.0.0 |
+| FR-CO-087 | The optional CANopen generator MUST produce a deterministic catalogue and typed scalar SDO methods for explicitly selected CiA 306 files, respect access rights and preserve the peer gate. | Must | `CanOpenGeneratorTests`, `GeneratedDeviceTests`, packed consumer | #673, #675 |
+| FR-CO-088 | Generated descriptions MUST open through the standard loader with the same effective OD values, mapping permissions and findings as file input, including DCF overrides and node-ID expressions. | Must | `GeneratedDeviceTests` | #676 |
+| FR-CO-089 | For supported fixed PDO layouts the generator MUST encode and decode in mapping order, reject short buffers and diagnose invalid mappings without generating a partial codec. | Must | `CanOpenGeneratorTests`, `GeneratedDeviceTests` | #677 |
 
 
 #### 4.3.3 J1939 (application)

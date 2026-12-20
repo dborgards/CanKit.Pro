@@ -212,7 +212,9 @@ namespace CanKit.Pro.CANopen
         public System.Collections.Generic.IReadOnlyList<EdsDcfNet.Diagnostics.ParseDiagnostic> ParseDiagnostics { get; }
         public bool Contains(ushort index, byte subindex) { }
         public static CanKit.Pro.CANopen.CanOpenDeviceDescription FromDcf(EdsDcfNet.Models.DeviceConfigurationFile dcf) { }
+        public static CanKit.Pro.CANopen.CanOpenDeviceDescription FromDcf(EdsDcfNet.Models.DeviceConfigurationFile dcf, System.Collections.Generic.IReadOnlyList<EdsDcfNet.Diagnostics.ParseDiagnostic> diagnostics) { }
         public static CanKit.Pro.CANopen.CanOpenDeviceDescription FromEds(EdsDcfNet.Models.ElectronicDataSheet eds) { }
+        public static CanKit.Pro.CANopen.CanOpenDeviceDescription FromEds(EdsDcfNet.Models.ElectronicDataSheet eds, System.Collections.Generic.IReadOnlyList<EdsDcfNet.Diagnostics.ParseDiagnostic> diagnostics) { }
         public static CanKit.Pro.CANopen.CanOpenDeviceDescription Load(string path) { }
         public static CanKit.Pro.CANopen.CanOpenDeviceDescription ParseDcf(string content) { }
         public static CanKit.Pro.CANopen.CanOpenDeviceDescription ParseEds(string content) { }

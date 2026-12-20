@@ -28,7 +28,9 @@ MIT license.
 
 `CanKit.Pro.CANopen` reads CiA 306 device descriptions (EDS, DCF) with
 [EdsDcfNet](https://github.com/dborgards/eds-dcf-net), the maintainer's own library, consumed as
-an ordinary NuGet package. It has no runtime dependencies of its own.
+an ordinary NuGet package. It has no runtime dependencies of its own. The optional
+`CanKit.Pro.CANopen.Generator` also ships the netstandard2.0 EdsDcfNet assembly for the
+compiler with its license in `EdsDcfNet.LICENSE.txt`.
 
     Copyright (c) 2025 Dietmar Borgards
     Licensed under the MIT License

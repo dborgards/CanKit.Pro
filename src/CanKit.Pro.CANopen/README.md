@@ -27,6 +27,10 @@ or master** (SDO client, NMT master, heartbeat and node-guarding consumers, SYNC
 or more nodes may share one `ICanBusService`, so a master and simulated slaves can coexist on a
 virtual bus in one process.
 
+The optional [EDS/DCF generator](https://github.com/dborgards/CanKit.Pro/tree/main/src/CanKit.Pro.CANopen.Generator)
+builds a typed SDO peer, a local device description and fixed PDO codecs from selected files.
+The application still binds the peer description explicitly with `BindPeerDeviceDescription`.
+
 ## Device profiles
 
 Attach a local device before opening the node using the profile's `AddTo` helper. For application-defined devices, `CanOpenNodeOptions.WithApplicationFactory` constructs a fresh application for each node. A `CanOpenProfileCatalog` connects logical devices discovered on a remote node to their typed peers. Bind the remote device's EDS/DCF to the tool node before reading profile objects.

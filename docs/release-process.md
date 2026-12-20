@@ -91,6 +91,7 @@ The shipping projects live under `src/`. Each has a tracked public API and is in
 | `CanKit.Pro.IsoTp` | L3 — ISO 15765-2 | yes |
 | `CanKit.Pro.J1939Tp` | L3 — SAE J1939-21 transport | yes |
 | `CanKit.Pro.CANopen` | L4 — CiA 301 | yes |
+| `CanKit.Pro.CANopen.Generator` | Compiler — CANopen EDS/DCF source generator | yes |
 | `CanKit.Pro.CANopen.Cia401` | L4 — Generic digital and analog I/O | yes |
 | `CanKit.Pro.CANopen.Cia402` | L4 — Drives and motion control | yes |
 | `CanKit.Pro.CANopen.Cia404` | L4 — Measuring devices and closed-loop controllers | yes |

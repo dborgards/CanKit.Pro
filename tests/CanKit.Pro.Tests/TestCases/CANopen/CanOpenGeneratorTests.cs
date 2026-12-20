@@ -1,0 +1,204 @@
+using System.IO;
+using System.Linq;
+using System.Threading;
+using CanKit.Pro.CANopen.Generator;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
+using Xunit;
+
+namespace CanKit.Pro.Tests.TestCases.CANopen;
+
+public sealed class CanOpenGeneratorTests
+{
+    private static string Eds => File.ReadAllText(CanOpenDeviceDescriptionTests.Fixture("Vendor.eds"));
+    private static string Dcf => File.ReadAllText(CanOpenDeviceDescriptionTests.Fixture("Commissioned.dcf"));
+
+    [Fact]
+    public void OnlySelectedDescriptionsProduceCodeAndMethodsRespectAccess()
+    {
+        var result = Run(new Input("Ignored.eds", null, enabled: null), new Input("Ignored.dcf", null, enabled: "false"),
+            new Input("Ignored.xdd", null), new Input("My device.EDS", Eds, ns: "Vendor.Drives", name: "Motor")).GetRunResult();
+        Assert.Empty(result.Diagnostics);
+        var code = Assert.Single(result.GeneratedTrees).ToString();
+        Assert.Contains("namespace Vendor.Drives", code);
+        Assert.Contains("class Motor", code);
+        Assert.Contains("Task<short> ReadTemperatureAsync", code);
+        Assert.DoesNotContain("WriteTemperatureAsync", code);
+        Assert.Contains("WriteCommandAsync(byte", code);
+        Assert.DoesNotContain("ReadCommandAsync", code);
+        Assert.DoesNotContain("BindPeerDeviceDescription", code);
+        Assert.DoesNotContain("ParseEds", code);
+    }
+
+    [Fact]
+    public void NamesAndCollisionsDependOnlyOnTheFileAndObjectAddresses()
+    {
+        var text = Eds.Replace("Temperature", "class").Replace("Command", "class")
+            .Replace("Offset", "_class_2001_00").Replace("Counter", "2-word value");
+        var first = new Input("my device.eds", text);
+        var second = new Input("other.eds", Eds);
+        var result = Run(first, second).GetRunResult();
+        Assert.Empty(result.Diagnostics);
+        var code = result.GeneratedTrees.First().ToString();
+        Assert.Contains("class myDevice", code);
+        Assert.Contains("Read_classAsync", code);
+        Assert.Contains("Write_class_2001_00Async", code);
+        Assert.Contains("Read_class_2001_00_2002_00Async", code);
+        Assert.Contains("Read_2WordValueAsync", code);
+        Assert.Equal(code, Run(second, first).GetRunResult().GeneratedTrees.Last().ToString());
+    }
+
+    [Fact]
+    public void AnEditCachesTheOtherFileAndAnEquivalentReparseStopsAtTheValueModel()
+    {
+        var eds = new Input("sensor.eds", Eds);
+        var dcf = new Input("device.dcf", Dcf);
+        var driver = Run(eds, dcf);
+        var changed = new Input(eds.Path, Eds.Replace("-250", "-5"));
+        driver = driver.ReplaceAdditionalText(eds, changed).RunGenerators(CSharpCompilation.Create("example"));
+        var result = Assert.Single(driver.GetRunResult().Results);
+        foreach (var name in new[] { "ParseCanOpen", "EmitCanOpen" })
+        {
+            var reasons = result.TrackedSteps[name].SelectMany(s => s.Outputs).Select(o => o.Reason);
+            Assert.Contains(IncrementalStepRunReason.Cached, reasons);
+            Assert.Contains(IncrementalStepRunReason.Modified, reasons);
+        }
+
+        driver = driver.ReplaceAdditionalText(dcf, new Input(dcf.Path, Dcf + "\n; comment\n"))
+            .RunGenerators(CSharpCompilation.Create("example"));
+        result = Assert.Single(driver.GetRunResult().Results);
+        Assert.Contains(result.TrackedSteps["ParseCanOpen"].SelectMany(s => s.Outputs),
+            o => o.Reason == IncrementalStepRunReason.Unchanged);
+        Assert.All(result.TrackedSteps["EmitCanOpen"].SelectMany(s => s.Outputs),
+            o => Assert.Equal(IncrementalStepRunReason.Cached, o.Reason));
+    }
+
+    [Fact]
+    public void ConflictingHintNamesAreReportedAtBothFiles()
+    {
+        var result = Run(new Input("sensor.eds", Eds), new Input("Sensor.dcf", Dcf)).GetRunResult();
+        Assert.Equal(new[] { "sensor.eds", "Sensor.dcf" }, result.Diagnostics.Select(d => d.Location.GetLineSpan().Path));
+        Assert.All(result.Diagnostics, d => Assert.Equal("CKCO001", d.Id));
+        Assert.Empty(result.GeneratedTrees);
+    }
+
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData("invalid-namespace", null, "")]
+    [InlineData(null, "Peer", "")]
+    [InlineData(null, "class", "")]
+    [InlineData(null, null, "[DeviceInfo]")]
+    public void UnusableInputsFailWithFileContext(string? ns, string? name, string? content)
+    {
+        var result = Run(new Input("bad.eds", content, ns: ns, name: name)).GetRunResult();
+        Assert.Empty(result.GeneratedTrees);
+        Assert.Contains(result.Diagnostics, d => d.Id == "CKCO001" && d.Location.GetLineSpan().Path == "bad.eds");
+    }
+
+    [Fact]
+    public void MalformedInputAndParserRepairsAreLocatedAndNeverGuessAccess()
+    {
+        var result = Run(new Input("bad.eds", "; line 1\nkey=outside-section")).GetRunResult();
+        var error = Assert.Single(result.Diagnostics);
+        Assert.Equal("CKCO001", error.Id);
+        Assert.Equal(new LinePosition(1, 0), error.Location.GetLineSpan().StartLinePosition);
+        Assert.Empty(result.GeneratedTrees);
+
+        var text = Eds.Replace("AccessType=ro", "AccessType=invalid");
+        result = Run(new Input("repair.eds", text)).GetRunResult();
+        var warning = Assert.Single(result.Diagnostics);
+        Assert.Equal("CKCO003", warning.Id);
+        Assert.Equal("repair.eds", warning.Location.GetLineSpan().Path);
+        Assert.Equal("AccessType=invalid", SourceText.From(text).ToString(warning.Location.SourceSpan));
+        var code = Assert.Single(result.GeneratedTrees).ToString();
+        Assert.DoesNotContain("ReadTemperatureAsync", code);
+        Assert.Contains("UNKNOWN_ACCESS_TYPE_TOKEN", code);
+    }
+
+    [Fact]
+    public void UnsupportedTypesAndUnexpandedFeaturesAreDiagnosedButTheLocalModelRetainsItsEntries()
+    {
+        var text = Eds.Replace("VendorNumber=42", "CompactPDO=1\nDynamicChannelsSupported=1")
+            .Replace("DataType=0x1B", "DataType=9");
+        var result = Run(new Input("limited.eds", text)).GetRunResult();
+        Assert.Contains(result.Diagnostics, d => d.Id == "CKCO002" && d.GetMessage().Contains("CompactPDO"));
+        Assert.Contains(result.Diagnostics, d => d.Id == "CKCO002" && d.GetMessage().Contains("Dynamic"));
+        Assert.Contains(result.Diagnostics, d => d.Id == "CKCO002" && d.GetMessage().Contains("2003:00"));
+        var code = Assert.Single(result.GeneratedTrees).ToString();
+        Assert.DoesNotContain("ReadCounterAsync", code);
+        Assert.Contains("od.Objects.Add(0x2003", code);
+    }
+
+    [Theory]
+    [InlineData("0x20020108", "0x21110108")]
+    [InlineData("0x20020108", "0x20020109")]
+    [InlineData("0x20020108", "0x20020100")]
+    [InlineData("0x20020108", "0x20000010")]
+    [InlineData("0x20020108", "$NODEID+0x20020108")]
+    [InlineData("ParameterValue=3", "ParameterValue=254")]
+    [InlineData("ParameterValue=3", "ParameterValue=4")]
+    [InlineData("ParameterValue=$NODEID+0x180", "ParameterValue=broken")]
+    [InlineData("AccessType=ro", "AccessType=wo")]
+    [InlineData("PDOMapping=1", "PDOMapping=0")]
+    [InlineData("DataType=3", "DataType=9")]
+    public void InvalidMappingNeverProducesAPartialCodec(string oldValue, string newValue)
+    {
+        var result = Run(new Input("bad.dcf", Dcf.Replace(oldValue, newValue))).GetRunResult();
+        Assert.Contains(result.Diagnostics, d => d.Id == "CKCO004" && d.GetMessage().Contains("Tpdo1"));
+        var code = Assert.Single(result.GeneratedTrees).ToString();
+        Assert.DoesNotContain("class Tpdo1", code);
+        Assert.Contains("CreateDescription()", code);
+    }
+
+    [Fact]
+    public void OverlongTpdoAndReadOnlyRpdoTargetsAreRejectedSeparately()
+    {
+        var text = Dcf.Replace("DataType=3", "DataType=0x1B")
+            .Replace("ParameterValue=0x20000010", "ParameterValue=0x20000040")
+            .Replace("DefaultValue=0x20000010", "DefaultValue=0x20010001");
+        var result = Run(new Input("wide.dcf", text)).GetRunResult();
+        Assert.Contains(result.Diagnostics, d => d.Id == "CKCO004" && d.GetMessage().Contains("exceeds 64 bits"));
+        Assert.Contains(result.Diagnostics, d => d.Id == "CKCO004" && d.GetMessage().Contains("incompatible access"));
+        var code = Assert.Single(result.GeneratedTrees).ToString();
+        Assert.DoesNotContain("class Tpdo1", code);
+        Assert.DoesNotContain("class Rpdo1", code);
+    }
+
+    private static GeneratorDriver Run(params AdditionalText[] files)
+        => CSharpGeneratorDriver.Create(new[] { new CanOpenGenerator().AsSourceGenerator() },
+                additionalTexts: files, optionsProvider: new OptionsProvider(),
+                driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true))
+            .RunGenerators(CSharpCompilation.Create("example"));
+
+    private sealed class Input(string path, string? text, string? enabled = "true", string? ns = null, string? name = null) : AdditionalText
+    {
+        public override string Path => path;
+        public AnalyzerConfigOptions Options { get; } = new Options(enabled, ns, name);
+        public override SourceText? GetText(CancellationToken cancellationToken = default)
+            => text == null ? null : SourceText.From(text);
+    }
+
+    private sealed class OptionsProvider : AnalyzerConfigOptionsProvider
+    {
+        public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(null, null, null);
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => GlobalOptions;
+        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => ((Input)textFile).Options;
+    }
+
+    private sealed class Options(string? enabled, string? ns, string? name) : AnalyzerConfigOptions
+    {
+        public override bool TryGetValue(string key, out string value)
+        {
+            value = key switch
+            {
+                "build_metadata.AdditionalFiles.CanKitGenerate" => enabled ?? "",
+                "build_metadata.AdditionalFiles.CanKitNamespace" => ns ?? "",
+                "build_metadata.AdditionalFiles.CanKitClass" => name ?? "",
+                _ => "",
+            };
+            return value.Length > 0;
+        }
+    }
+}

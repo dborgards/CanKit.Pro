@@ -426,13 +426,13 @@ internal sealed partial class CanOpenNode
         if (obj.SubObjects.Count == 0)
         {
             entries.Add(new DescribedEntry(0, obj.DataType, obj.AccessType,
-                string.IsNullOrEmpty(obj.ParameterValue) ? obj.DefaultValue : obj.ParameterValue, obj.PdoMapping, description.SrdoMappingOf(obj)));
+                DescriptionValues.Effective(obj.ParameterValue, obj.DefaultValue), obj.PdoMapping, description.SrdoMappingOf(obj)));
             return entries;
         }
         foreach (var sub in obj.SubObjects.Values.OrderBy(s => s.SubIndex))
         {
             entries.Add(new DescribedEntry(sub.SubIndex, sub.DataType == 0 ? null : sub.DataType, sub.AccessType,
-                string.IsNullOrEmpty(sub.ParameterValue) ? sub.DefaultValue : sub.ParameterValue, sub.PdoMapping, description.SrdoMappingOf(sub)));
+                DescriptionValues.Effective(sub.ParameterValue, sub.DefaultValue), sub.PdoMapping, description.SrdoMappingOf(sub)));
         }
         return entries;
     }
@@ -1194,15 +1194,7 @@ internal sealed partial class CanOpenNode
     private static uint? ParseUnsigned(byte nodeId, DescribedEntry entry, out string? raw)
     {
         raw = entry.Value;
-        if (string.IsNullOrEmpty(entry.Value)) return null;
-        try
-        {
-            return Convert.ToUInt32(CanOpenValueConverter.Parse(entry.Value!, CanOpenDataType.Unsigned32, nodeId), System.Globalization.CultureInfo.InvariantCulture);
-        }
-        catch (Exception ex) when (ex is FormatException or OverflowException or NotSupportedException or ArgumentException or InvalidCastException)
-        {
-            return null;
-        }
+        return DescriptionValues.Unsigned(raw, nodeId);
     }
 
     private static OdAccess MapAccess(AccessType access) => access switch

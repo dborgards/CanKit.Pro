@@ -20,6 +20,15 @@
     <None Update="TestCases/CANopen/Fixtures/*.eds;TestCases/CANopen/Fixtures/*.dcf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <Import Project="../../src/CanKit.Pro.CANopen.Generator/build/CanKit.Pro.CANopen.Generator.props" />
+  <ItemGroup Label="Compile the CANopen generator fixtures with the test assembly">
+    <ProjectReference Include="../../src/CanKit.Pro.CANopen.Generator/CanKit.Pro.CANopen.Generator.csproj" OutputItemType="Analyzer" />
+    <PackageReference Include="EdsDcfNet" GeneratePathProperty="true" />
+    <Analyzer Include="$(PkgEdsDcfNet)/lib/netstandard2.0/EdsDcfNet.dll" />
+    <AdditionalFiles Include="TestCases/CANopen/Fixtures/Vendor.eds;TestCases/CANopen/Fixtures/Commissioned.dcf" CanKitGenerate="true" CanKitNamespace="TestDevices" />
+    <AdditionalFiles Include="TestCases/CANopen/Fixtures/safety.dcf" CanKitGenerate="true" CanKitNamespace="TestDevices" CanKitClass="SafetyDevice" />
+  </ItemGroup>
+
   <ItemGroup Label="System under test">
     <ProjectReference Include="../../src/CanKit.Pro.CANopen.Cia510/CanKit.Pro.CANopen.Cia510.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.CANopen.Cia410/CanKit.Pro.CANopen.Cia410.csproj" />

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0</TargetFrameworks>
+    <Description>Incremental C# generator for CANopen object dictionaries, SDO peers and fixed PDO layouts from selected EDS and DCF files.</Description>
+    <PackageTags>$(PackageTags);CANopen;EDS;DCF;Roslyn;SourceGenerator</PackageTags>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackCanOpenAnalyzer</TargetsForTfmSpecificContentInPackage>
+    <!-- Analyzer-only assemblies have no lib surface for ApiCompat or NU5128. -->
+    <EnablePackageValidation>false</EnablePackageValidation>
+    <PackageValidationBaselineVersion />
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../CanKit.Pro.CANopen/Utils/IsExternalInit.cs" Link="Utils/IsExternalInit.cs" />
+    <Compile Include="../CanKit.Pro.CANopen/DescriptionValues.cs" Link="DescriptionValues.cs" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+    <PackageReference Include="EdsDcfNet" PrivateAssets="all" GeneratePathProperty="true" />
+    <ProjectReference Include="../CanKit.Pro.CANopen/CanKit.Pro.CANopen.csproj" />
+    <None Include="EdsDcfNet.LICENSE.txt" Pack="true" PackagePath="" />
+    <None Include="build/CanKit.Pro.CANopen.Generator.props" Pack="true" PackagePath="build" />
+  </ItemGroup>
+
+  <!-- EdsDcfNet 1.18 has no further netstandard2.0 dependencies. The consuming application
+       resolves the runtime through the ProjectReference, Roslyn loads only the files here. -->
+  <Target Name="PackCanOpenAnalyzer">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(TargetPath);$(TargetDir)$(TargetName).pdb;$(PkgEdsDcfNet)/lib/netstandard2.0/EdsDcfNet.dll"
+                              PackagePath="analyzers/dotnet/cs" />
+    </ItemGroup>
+  </Target>
+</Project>

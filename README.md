@@ -43,6 +43,7 @@ currently available.
 | [`CanKit.Pro.IsoTp`](src/CanKit.Pro.IsoTp) | ISO 15765-2: SF/FF/CF/FC codec, bounds-checked PCI parsing, STmin handling, and an actor-driven `IIsoTpChannel` over CAN and CAN FD. |
 | [`CanKit.Pro.J1939Tp`](src/CanKit.Pro.J1939Tp) | SAE J1939-21 transport: TP.BAM broadcast and TP.CM connection mode (RTS/CTS/EndOfMsgAck), multi-session. |
 | [`CanKit.Pro.CANopen`](src/CanKit.Pro.CANopen) | CiA 301: an object dictionary that carries the communication profile and drives the node, SDO client/server incl. block transfer, a PDO engine with every Table 72 transmission type and SDO-configurable mapping, NMT, heartbeat, node and life guarding, EMCY; the dictionary can be loaded from an EDS/DCF device description; CANopen Safety (CiA 304; the configuration entity after CiA 319) opt-in; an LSS master, slave and commissioning tool (CiA 305). |
+| [`CanKit.Pro.CANopen.Generator`](src/CanKit.Pro.CANopen.Generator) | Optional Roslyn generator for typed SDO access, local device descriptions and fixed PDO layouts from EDS/DCF files. |
 | [`CanKit.Pro.CANopen.Cia401`](src/CanKit.Pro.CANopen.Cia401) | CiA 401-1 digital and analog I/O catalogue, local device and typed remote access. |
 | [`CanKit.Pro.CANopen.Cia402`](src/CanKit.Pro.CANopen.Cia402) | CiA 402 (DS402) drive simulation, power drive state machine, PDO mappings and typed remote access. |
 | [`CanKit.Pro.CANopen.Cia404`](src/CanKit.Pro.CANopen.Cia404) | CiA 404 (DS404) measurement and closed-loop control simulation, alarms, EUROMAP and typed remote access. |
@@ -55,7 +56,7 @@ currently available.
 | [`CanKit.Pro.J1939.Generator`](src/CanKit.Pro.J1939.Generator) | Optional Roslyn generator for typed PGN and signal access from DBC files. |
 | [`CanKit.Pro.Uds`](src/CanKit.Pro.Uds) | ISO 14229-1 client over ISO-TP: session control, security access, read/write by identifier, routine control, upload/download, P2/P2\* timing and 0x78 response-pending. |
 
-Runtime libraries target `netstandard2.0` and `net10.0`. The optional Roslyn analyzer targets `netstandard2.0`.
+Runtime libraries target `netstandard2.0` and `net10.0`. The optional Roslyn analyzers target `netstandard2.0`.
 
 ## Status
 

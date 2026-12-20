@@ -32,6 +32,7 @@ packages=(
   CanKit.Pro.J1939Tp
   CanKit.Pro.Uds
   CanKit.Pro.CANopen
+  CanKit.Pro.CANopen.Generator
   CanKit.Pro.CANopen.Cia401
   CanKit.Pro.CANopen.Cia402
   CanKit.Pro.CANopen.Cia404
@@ -75,7 +76,7 @@ generate() {
   local package="$1" output="$2"
   shift 2
   local tfm="net10.0"
-  if [[ "$package" == CanKit.Pro.J1939.Generator ]]; then tfm=netstandard2.0; fi
+  if [[ "$package" == CanKit.Pro.*.Generator ]]; then tfm=netstandard2.0; fi
   local assembly="$repo_root/src/$package/bin/Release/$tfm/$package.dll"
   if [ ! -f "$assembly" ]; then
     echo "$assembly is missing — run without --no-build." >&2
