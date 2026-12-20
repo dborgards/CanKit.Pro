@@ -26,7 +26,7 @@ public sealed class CanOpenGenerator : IIncrementalGenerator
     private static readonly DiagnosticDescriptor Mapping = new("CKCO004", "Unsupported PDO layout",
         "{0}", "CanKit", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
-    private sealed record Input(string Path, string Namespace, string Class, string? Content);
+    private sealed record Input(AdditionalText File, string Namespace, string Class);
     private sealed record Finding(DiagnosticDescriptor Rule, string Message, TextSpan Span, LinePositionSpan Lines);
     private sealed record Result(string Path, Device? Device, Values<Finding> Findings);
 
@@ -37,7 +37,7 @@ public sealed class CanOpenGenerator : IIncrementalGenerator
             .Where(static f => f.Path.EndsWith(".eds", StringComparison.OrdinalIgnoreCase)
                 || f.Path.EndsWith(".dcf", StringComparison.OrdinalIgnoreCase))
             .Combine(context.AnalyzerConfigOptionsProvider)
-            .Select(static (pair, token) =>
+            .Select(static (pair, _) =>
             {
                 var options = pair.Right.GetOptions(pair.Left);
                 string Get(string name, string fallback) =>
@@ -45,9 +45,8 @@ public sealed class CanOpenGenerator : IIncrementalGenerator
                     && !string.IsNullOrEmpty(value) ? value : fallback;
 
                 if (!string.Equals(Get("CanKitGenerate", ""), "true", StringComparison.OrdinalIgnoreCase)) return null;
-                return new Input(pair.Left.Path, Get("CanKitNamespace", "CanKit.Pro.CANopen.Generated"),
-                    Get("CanKitClass", Names.ClassName(Path.GetFileNameWithoutExtension(pair.Left.Path))),
-                    pair.Left.GetText(token)?.ToString());
+                return new Input(pair.Left, Get("CanKitNamespace", "CanKit.Pro.CANopen.Generated"),
+                    Get("CanKitClass", Names.ClassName(Path.GetFileNameWithoutExtension(pair.Left.Path))));
             })
             .Where(static input => input != null)
             .Select(static (input, token) => Parse(input!, token)).WithTrackingName("ParseCanOpen");
@@ -81,51 +80,60 @@ public sealed class CanOpenGenerator : IIncrementalGenerator
         });
     }
 
+    internal static TextSpan DiagnosticSpan(SourceText source, IReadOnlyDictionary<string, int> sections, string? section, int? line)
+    {
+        int number = line.GetValueOrDefault();
+        if (number <= 0 && section != null) sections.TryGetValue(section, out number);
+        return source.Lines[number > 0 && number <= source.Lines.Count ? number - 1 : 0].Span;
+    }
+
     private static Result Parse(Input input, CancellationToken token)
     {
-        var source = SourceText.From(input.Content ?? "");
+        SourceText? source = null;
         var findings = new List<Finding>();
         var sections = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var line in source.Lines)
-        {
-            token.ThrowIfCancellationRequested();
-            var text = line.ToString().Trim();
-            int end = text.IndexOf(']');
-            if (end > 1 && text[0] == '[')
-                sections[text.Substring(1, end - 1).Trim()] = line.LineNumber + 1;
-        }
 
         void Report(DiagnosticDescriptor rule, string message, string? section = null, int? line = null)
         {
-            if (line is not > 0 && section != null && sections.TryGetValue(section, out var number)) line = number;
-            var span = source.Lines[line is > 0 && line <= source.Lines.Count ? line.Value - 1 : 0].Span;
-            findings.Add(new Finding(rule, message, span, source.Lines.GetLinePositionSpan(span)));
+            var text = source ?? SourceText.From("");
+            var span = DiagnosticSpan(text, sections, section, line);
+            findings.Add(new Finding(rule, message, span, text.Lines.GetLinePositionSpan(span)));
         }
 
         Result Error(string reason, string? section = null, int? line = null)
         {
             Report(Invalid, reason, section, line);
-            return new Result(input.Path, null, new(findings));
+            return new Result(input.File.Path, null, new(findings));
         }
-
-        if (input.Content == null) return Error("Could not read the device description.");
-        if (!input.Namespace.Split('.').All(Names.Valid)) return Error("Invalid CanKitNamespace.");
-        if (!Names.Valid(input.Class) || Names.ReservedClass(input.Class)) return Error("Invalid or reserved CanKitClass.");
 
         try
         {
+            source = input.File.GetText(token);
+            if (source == null) return Error("Could not read the device description.");
+            if (!input.Namespace.Split('.').All(Names.Valid)) return Error("Invalid CanKitNamespace.");
+            if (!Names.Valid(input.Class) || Names.ReservedClass(input.Class)) return Error("Invalid or reserved CanKitClass.");
+
+            foreach (var line in source.Lines)
+            {
+                token.ThrowIfCancellationRequested();
+                var text = line.ToString().Trim();
+                int end = text.IndexOf(']');
+                if (end > 1 && text[0] == '[')
+                    sections[text.Substring(1, end - 1).Trim()] = line.LineNumber + 1;
+            }
+
             ElectronicDataSheet? eds = null;
             DeviceConfigurationFile? dcf = null;
             IReadOnlyList<ParseDiagnostic> diagnostics;
-            if (input.Path.EndsWith(".dcf", StringComparison.OrdinalIgnoreCase))
+            if (input.File.Path.EndsWith(".dcf", StringComparison.OrdinalIgnoreCase))
             {
-                var result = CanOpenFile.Dcf.ReadStringWithDiagnostics(input.Content);
+                var result = CanOpenFile.Dcf.ReadStringWithDiagnostics(source.ToString());
                 dcf = result.Model;
                 diagnostics = result.Diagnostics;
             }
             else
             {
-                var result = CanOpenFile.Eds.ReadStringWithDiagnostics(input.Content);
+                var result = CanOpenFile.Eds.ReadStringWithDiagnostics(source.ToString());
                 eds = result.Model;
                 diagnostics = result.Diagnostics;
             }
@@ -180,13 +188,14 @@ public sealed class CanOpenGenerator : IIncrementalGenerator
             var layouts = new Values<Layout>(Layout.Read(od.Objects.Keys, entries,
                 (section, reason) => Report(Mapping, reason, section)));
             var factory = DescriptionEmitter.Factory(info, od, dcf?.DeviceCommissioning, diagnostics, token);
-            return new Result(input.Path, new Device(input.Namespace, input.Class, new(entries), layouts, factory), new(findings));
+            return new Result(input.File.Path, new Device(input.Namespace, input.Class, new(entries), layouts, factory), new(findings));
         }
         catch (EdsParseException ex)
         {
             return Error(ex.Message, ex.SectionName, ex.LineNumber);
         }
-        catch (Exception ex) when (ex is FormatException or ArgumentException or OverflowException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException
+                                   or ArgumentException or OverflowException or NotSupportedException)
         {
             return Error(ex.Message);
         }

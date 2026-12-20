@@ -42,6 +42,17 @@ public class CanOpenDeviceDescriptionTests : IClassFixture<VirtualAdapterFixture
 
     private static CanOpenDeviceDescription DeviceEds() => CanOpenDeviceDescription.Load(Fixture("device.eds"));
 
+    [Fact]
+    public void DescriptionFactoriesRejectMissingModelsOrDiagnostics()
+    {
+        var eds = CanOpenFile.Eds.ReadStringWithDiagnostics("[DeviceInfo]");
+        var dcf = CanOpenFile.Dcf.ReadStringWithDiagnostics("[DeviceInfo]");
+        Assert.Throws<ArgumentNullException>("eds", () => CanOpenDeviceDescription.FromEds(null!, eds.Diagnostics));
+        Assert.Throws<ArgumentNullException>("dcf", () => CanOpenDeviceDescription.FromDcf(null!, dcf.Diagnostics));
+        Assert.Throws<ArgumentNullException>("diagnostics", () => CanOpenDeviceDescription.FromEds(eds.Model, null!));
+        Assert.Throws<ArgumentNullException>("diagnostics", () => CanOpenDeviceDescription.FromDcf(dcf.Model, null!));
+    }
+
     private static Task<byte[]> UploadAsync(ICanOpenNode client, ushort index, byte subindex)
     {
         PeerSdoLaboratory.Bind(client, Device);
