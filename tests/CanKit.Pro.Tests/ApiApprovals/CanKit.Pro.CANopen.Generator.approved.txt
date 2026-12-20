@@ -1,0 +1,9 @@
+namespace CanKit.Pro.CANopen.Generator
+{
+    [Microsoft.CodeAnalysis.Generator("C#", new string[0])]
+    public sealed class CanOpenGenerator : Microsoft.CodeAnalysis.IIncrementalGenerator
+    {
+        public CanOpenGenerator() { }
+        public void Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) { }
+    }
+}

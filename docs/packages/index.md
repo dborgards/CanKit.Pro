@@ -54,6 +54,7 @@ thread state changes, how a timeout is guaranteed to fire, how an ID is composed
 | --- | --- | --- | --- |
 | [CanKit.Pro.Uds](uds.md) | [![NuGet](https://img.shields.io/nuget/v/CanKit.Pro.Uds?style=flat-square&label=&color=10233f)](https://www.nuget.org/packages/CanKit.Pro.Uds) | Client over ISO-TP: session control, security access, read/write by identifier, routine control, upload/download, P2/P2\* timing and 0x78 response-pending. | ISO 14229-1 |
 | [CanKit.Pro.CANopen](canopen.md) | [![NuGet](https://img.shields.io/nuget/v/CanKit.Pro.CANopen?style=flat-square&label=&color=10233f)](https://www.nuget.org/packages/CanKit.Pro.CANopen) | Node whose object dictionary carries the communication profile and drives it: SDO client/server incl. block transfer, PDO engine with every CiA 301 transmission type and SDO-configurable mapping, NMT, heartbeat, node and life guarding, SYNC, EMCY; object dictionary loadable from an EDS/DCF; CANopen Safety: SRDO/GFC, opt-in. | CiA 301, CiA 302-2, CiA 304 (DSP V1.0), CiA 306, CiA 319 (v2.0.0) |
+| [CanKit.Pro.CANopen.Generator](canopen-generator.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.CANopen.Generator) | Typed SDO access, local device descriptions and fixed PDO codecs from selected EDS/DCF files. | CiA 306 |
 | [CanKit.Pro.CANopen.Cia401](cia401.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.CANopen.Cia401) | Generic digital and analog I/O, with device and peer APIs. | CiA 401-1 v3.1.0 |
 | [CanKit.Pro.CANopen.Cia402](cia402.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.CANopen.Cia402) | Drives and motion control, local axes, generic and type-specific PDOs and typed peer access. | CiA 402-1, -2 and -3 v5.0.0 |
 | [CanKit.Pro.CANopen.Cia404](cia404.md) | [NuGet](https://www.nuget.org/packages/CanKit.Pro.CANopen.Cia404) | Measuring channels, continuous PID, alarms, EUROMAP and typed peer access. | CiA 404-1 v2.1.0 and 404-2 v2.0.0 |
@@ -85,6 +86,7 @@ flowchart BT
     JTP["CanKit.Pro.J1939Tp"]:::l3
     UDS["CanKit.Pro.Uds"]:::l4
     CO["CanKit.Pro.CANopen"]:::l4
+    EDS["CanKit.Pro.CANopen.Generator"]:::l4
     J["CanKit.Pro.J1939"]:::l4
     DM["CanKit.Pro.J1939.Diagnostics"]:::l4
     DBC["CanKit.Pro.J1939.Generator"]:::l4
@@ -96,6 +98,7 @@ flowchart BT
     JTP --> RAW & ACT & REL & ADR
     UDS --> ISO
     CO --> RAW & ACT & REL
+    EDS --> CO
     J --> JTP & ADR
     DM --> J
     DBC --> J

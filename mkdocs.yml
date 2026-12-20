@@ -171,6 +171,7 @@ nav:
       - L4 · Application protocols:
           - UDS: packages/uds.md
           - CANopen: packages/canopen.md
+          - CANopen EDS/DCF Generator: packages/canopen-generator.md
           - CiA 401: packages/cia401.md
           - CiA 402: packages/cia402.md
           - CiA 404: packages/cia404.md

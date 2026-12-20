@@ -1,14 +1,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using CanKit.Pro.CANopen.Pdo;
 using CanKit.Pro.CANopen.Sdo;
-using EdsDcfNet;
 using EdsDcfNet.Models;
-using EdsDcfNet.Utilities;
 
 namespace CanKit.Pro.CANopen;
 
@@ -598,35 +595,18 @@ internal sealed partial class CanOpenNode
                 value = null;
                 return false;
             }
-            value = Prefer(obj.ParameterValue, obj.DefaultValue);
+            value = DescriptionValues.Effective(obj.ParameterValue, obj.DefaultValue);
             return true;
         }
         if (obj.SubObjects.TryGetValue(subindex, out var sub))
         {
-            value = Prefer(sub.ParameterValue, sub.DefaultValue);
+            value = DescriptionValues.Effective(sub.ParameterValue, sub.DefaultValue);
             return true;
         }
         value = null;
         return false;
     }
 
-    /// <summary>A DCF's <c>ParameterValue</c> overrides the <c>DefaultValue</c> it was commissioned from.</summary>
-    private static string? Prefer(string? parameter, string? fallback)
-        => string.IsNullOrEmpty(parameter) ? fallback : parameter;
-
     private static uint? ParseDescribedUnsigned(string? text, byte nodeId)
-    {
-        if (string.IsNullOrEmpty(text)) return null;
-        try
-        {
-            return Convert.ToUInt32(
-                CanOpenValueConverter.Parse(text!, CanOpenDataType.Unsigned32, nodeId),
-                CultureInfo.InvariantCulture);
-        }
-        catch (Exception ex) when (ex is FormatException or OverflowException or NotSupportedException
-                                   or ArgumentException or InvalidCastException)
-        {
-            return null;
-        }
-    }
+        => DescriptionValues.Unsigned(text, nodeId);
 }

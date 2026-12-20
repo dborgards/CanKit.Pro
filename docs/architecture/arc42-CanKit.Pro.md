@@ -38,6 +38,7 @@
 > | L3 J1939-TP (BAM/CM) (§6.6) | `CanKit.Pro.J1939Tp` |
 > | L4 UDS-Client über ISO-TP (§6.5) | `CanKit.Pro.Uds` |
 > | L4 CANopen: CiA 301 (SDO/PDO/NMT/EMCY/SYNC/MPDO), CiA 302-2 Flying Master und Boot-up, CiA 304 Safety, CiA 305 LSS (Master, Slave, Inbetriebnahme), CiA 801 Bitratenerkennung, CiA 319 Konfigurationsinstanz und Geräteseite, CiA 306 EDS/DCF (§5.1, ADR-12, ADR-13) | `CanKit.Pro.CANopen` |
+> | CANopen EDS/DCF / Roslyn | `CanKit.Pro.CANopen.Generator` |
 > | L4 J1939-Applikation | `CanKit.Pro.J1939` |
 > | L4 J1939-73 DM1/DM2 | `CanKit.Pro.J1939.Diagnostics` |
 > | J1939 DBC / Roslyn | `CanKit.Pro.J1939.Generator` |

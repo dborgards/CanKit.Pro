@@ -245,6 +245,9 @@ jobs:
       - name: Exercise packed J1939 DBC generator in a clean consumer
         run: python3 eng/verify-dbc-generator.py artifacts/nuget
 
+      - name: Publish and run the packed CANopen generator consumer with trimming and NativeAOT
+        run: python3 eng/verify-canopen-generator.py artifacts/nuget --sdk 11.0.101 --publish
+
       # The release's SBOM step, run on every pull request for the same reason the pack is: a
       # change that breaks it -- a dependency whose licence the tool cannot map to SPDX, a tool
       # bump that changes the output -- should fail here, not on the release that was supposed to
@@ -286,6 +289,36 @@ jobs:
           name: sbom
           path: artifacts/sbom/*.cdx.json
           if-no-files-found: error
+
+  canopen-compiler-hosts:
+    name: CANopen generator on the minimum CLI and Visual Studio
+    needs: pack
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install minimum consumer SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.100
+
+      - name: Download the tested packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nuget-packages
+          path: artifacts/nuget
+
+      - name: Rebuild the external consumer with Visual Studio 2026
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $msbuild = & $vswhere -latest -products '*' -version '[18.0,19.0)' -requires Microsoft.Component.MSBuild -find 'MSBuild/Current/Bin/MSBuild.exe'
+          if (!$msbuild) { throw 'Visual Studio 2026 MSBuild not found' }
+          python eng/verify-canopen-generator.py artifacts/nuget --sdk 10.0.100 --msbuild $msbuild
 
   release-config:
     name: validate release config

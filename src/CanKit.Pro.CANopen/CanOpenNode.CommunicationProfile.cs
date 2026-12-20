@@ -591,14 +591,8 @@ internal sealed partial class CanOpenNode
         _extendedPdoIds = ids;
     }
 
-    // CiA 301 explicitly marks these communication entries as optionally PDO-mappable.
-    // All still need their own PDOMapping flag and direction/access check.
     private static bool IsCommunicationPdoTarget(ushort index, byte subindex)
-    {
-        if (index is 0x1001 or 0x1002 or 0x1013) return subindex == 0;
-        if (index == 0x1026) return subindex is >= 1 and <= 3;
-        return index is >= 0x1200 and <= 0x12FF && subindex is 1 or 2;
-    }
+        => DescriptionValues.IsCommunicationPdoTarget(index, subindex);
 
     private static uint PdoFrameKey(uint word) => word & 0x3FFF_FFFF;
 

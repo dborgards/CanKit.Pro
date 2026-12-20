@@ -91,7 +91,8 @@ scheduler that guarantees an expired deadline is actually fired.
     node, SDO client and server including block transfer, a PDO engine with every transmission
     type and SDO-configurable mapping, NMT, heartbeat, node and life guarding, SYNC and EMCY.
 
-    [:octicons-arrow-right-24: CanKit.Pro.CANopen](packages/canopen.md)
+    [:octicons-arrow-right-24: CanKit.Pro.CANopen](packages/canopen.md) ·
+    [EDS/DCF generator](packages/canopen-generator.md)
 
 -   :material-truck:{ .lg .middle } __SAE J1939__ <span class="ck-tag">L4</span>
 

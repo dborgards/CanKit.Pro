@@ -1,13 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using EdsDcfNet;
 using EdsDcfNet.Diagnostics;
 using EdsDcfNet.Exceptions;
 using EdsDcfNet.Models;
-using EdsDcfNet.Parsers;
 
 namespace CanKit.Pro.CANopen;
 
@@ -33,7 +31,6 @@ namespace CanKit.Pro.CANopen;
 /// </remarks>
 public sealed class CanOpenDeviceDescription
 {
-    // EdsDcfNet 1.x stores SRDOMapping as bool, losing whether false was explicit.
     // Keep presence against the parsed entry instance; replacements in the mutable model
     // use the legacy fallback, just like models supplied through FromEds/FromDcf.
     private readonly HashSet<object> _explicitSrdoMapping = new();
@@ -44,24 +41,13 @@ public sealed class CanOpenDeviceDescription
     internal bool? SrdoMappingOf(CanOpenSubObject entry)
         => entry.SrdoMapping || _explicitSrdoMapping.Contains(entry) ? entry.SrdoMapping : null;
 
-    private CanOpenDeviceDescription RetainSrdoMappingKeys(Dictionary<string, Dictionary<string, string>> sections)
+    private CanOpenDeviceDescription RetainSrdoMappingKeys()
     {
-        foreach (var section in sections.Where(section => section.Value.ContainsKey("SRDOMapping")))
+        foreach (var entry in Objects.Objects.Values)
         {
-            var separator = section.Key.IndexOf("sub", StringComparison.OrdinalIgnoreCase);
-            var indexText = separator < 0 ? section.Key : section.Key.Substring(0, separator);
-            if (!ushort.TryParse(indexText, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var index)
-                || !Objects.Objects.TryGetValue(index, out var entry)) continue;
-            if (separator < 0)
-            {
-                _explicitSrdoMapping.Add(entry);
-            }
-            else if (byte.TryParse(section.Key.Substring(separator + 3), NumberStyles.HexNumber,
-                         CultureInfo.InvariantCulture, out var subindex)
-                     && entry.SubObjects.TryGetValue(subindex, out var sub))
-            {
-                _explicitSrdoMapping.Add(sub);
-            }
+            if (entry.SrdoMappingSpecified) _explicitSrdoMapping.Add(entry);
+            if (entry.SubObjects.Count != 0)
+                _explicitSrdoMapping.UnionWith(entry.SubObjects.Values.Where(static sub => sub.SrdoMappingSpecified));
         }
         return this;
     }
@@ -107,15 +93,32 @@ public sealed class CanOpenDeviceDescription
     /// empty when the file was clean. These describe the file, not this node.</summary>
     public IReadOnlyList<ParseDiagnostic> ParseDiagnostics { get; }
 
-    /// <summary>Wraps an already-parsed EDS. Since this model cannot distinguish an omitted
-    /// SRDOMapping from false, PDOMapping remains the fallback for false. Use ParseEds or Load
-    /// to retain explicit SRDOMapping=0 restrictions.</summary>
+    /// <summary>Wraps an already-parsed EDS. For compatibility this overload treats false
+    /// SRDOMapping as omitted. Supply diagnostics to retain explicit SRDOMapping=0 restrictions.</summary>
     public static CanOpenDeviceDescription FromEds(ElectronicDataSheet eds)
         => new(eds ?? throw new ArgumentNullException(nameof(eds)), null, Array.Empty<ParseDiagnostic>());
 
     /// <summary>Wraps an already-parsed DCF, with the same SRDOMapping fallback as FromEds.</summary>
     public static CanOpenDeviceDescription FromDcf(DeviceConfigurationFile dcf)
         => new(null, dcf ?? throw new ArgumentNullException(nameof(dcf)), Array.Empty<ParseDiagnostic>());
+
+    /// <summary>Wraps a parsed or generated EDS with its parser diagnostics. Captures explicit
+    /// SRDOMapping declarations, including false, just as loading the file does.</summary>
+    public static CanOpenDeviceDescription FromEds(ElectronicDataSheet eds, IReadOnlyList<ParseDiagnostic> diagnostics)
+    {
+        if (eds is null) throw new ArgumentNullException(nameof(eds));
+        return new CanOpenDeviceDescription(eds, null, diagnostics ?? throw new ArgumentNullException(nameof(diagnostics)))
+            .RetainSrdoMappingKeys();
+    }
+
+    /// <summary>Wraps a parsed or generated DCF with its parser diagnostics. Captures explicit
+    /// SRDOMapping declarations, including false, just as loading the file does.</summary>
+    public static CanOpenDeviceDescription FromDcf(DeviceConfigurationFile dcf, IReadOnlyList<ParseDiagnostic> diagnostics)
+    {
+        if (dcf is null) throw new ArgumentNullException(nameof(dcf));
+        return new CanOpenDeviceDescription(null, dcf, diagnostics ?? throw new ArgumentNullException(nameof(diagnostics)))
+            .RetainSrdoMappingKeys();
+    }
 
     /// <summary>Reads an EDS or DCF file; the extension decides which (<c>.dcf</c> is a DCF,
     /// anything else an EDS).</summary>
@@ -148,28 +151,24 @@ public sealed class CanOpenDeviceDescription
         if (string.Equals(Path.GetExtension(path), ".dcf", StringComparison.OrdinalIgnoreCase))
         {
             var dcf = Read(() => CanOpenFile.Dcf.ReadFileWithDiagnostics(path, options));
-            return new CanOpenDeviceDescription(null, dcf.Model, dcf.Diagnostics)
-                .RetainSrdoMappingKeys(IniParser.ParseFile(path, options?.MaxInputSize ?? IniParser.DefaultMaxInputSize));
+            return FromDcf(dcf.Model, dcf.Diagnostics);
         }
         var eds = Read(() => CanOpenFile.Eds.ReadFileWithDiagnostics(path, options));
-        return new CanOpenDeviceDescription(eds.Model, null, eds.Diagnostics)
-            .RetainSrdoMappingKeys(IniParser.ParseFile(path, options?.MaxInputSize ?? IniParser.DefaultMaxInputSize));
+        return FromEds(eds.Model, eds.Diagnostics);
     }
 
     internal static CanOpenDeviceDescription ParseEds(string content, CanOpenFileOptions? options)
     {
         var text = content ?? throw new ArgumentNullException(nameof(content));
         var eds = Read(() => CanOpenFile.Eds.ReadStringWithDiagnostics(text, options));
-        return new CanOpenDeviceDescription(eds.Model, null, eds.Diagnostics)
-            .RetainSrdoMappingKeys(IniParser.ParseString(text, options?.MaxInputSize ?? IniParser.DefaultMaxInputSize));
+        return FromEds(eds.Model, eds.Diagnostics);
     }
 
     internal static CanOpenDeviceDescription ParseDcf(string content, CanOpenFileOptions? options)
     {
         var text = content ?? throw new ArgumentNullException(nameof(content));
         var dcf = Read(() => CanOpenFile.Dcf.ReadStringWithDiagnostics(text, options));
-        return new CanOpenDeviceDescription(null, dcf.Model, dcf.Diagnostics)
-            .RetainSrdoMappingKeys(IniParser.ParseString(text, options?.MaxInputSize ?? IniParser.DefaultMaxInputSize));
+        return FromDcf(dcf.Model, dcf.Diagnostics);
     }
 
     // A $NODEID formula in an integer header such as VendorNumber has no node ID to evaluate it
