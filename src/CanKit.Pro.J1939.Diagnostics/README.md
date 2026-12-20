@@ -56,22 +56,32 @@ dotnet run --project samples/CanKit.Pro.Sample.J1939Quickstart -- --pro
 | NACK | The ECU declined the request. |
 | Timeout or malformed DM2 | The fault history is unknown. |
 
-`RequestPgnAsync` confirms transmission only. The sample listens before sending,
-matches the ECU and destination, and checks the recipient and referenced PGN of a
-NACK. It assumes stable addresses and a single outstanding request. J1939 has no
-transaction ID, so a late reply to an identical request can also match.
+After claiming a tester address, use `RequestAsync` from `CanKit.Pro.J1939`.
+Only a decoded data reply can establish how many faults the ECU reported.
 
-[Issue #679](https://github.com/dborgards/CanKit.Pro/issues/679) proposes moving
-that matching into the node. The following pseudocode illustrates the
-proposed API pending #679.
-
-```text
-response = await node.RequestAsync(pgn: 0xFECB, destinationAddress: 0x40,
-                                   timeout: TimeSpan.FromSeconds(1), cancellationToken: ct)
-on timeout          -> history unknown
-on acknowledgement  -> handle ACK, NACK, access denied or cannot respond separately
-on data message     -> J1939Diagnostics.TryDecode(message, out var report)
+```csharp
+try
+{
+    var reply = await node.RequestAsync(pgn: 0xFECB, destinationAddress: 0x40,
+        timeout: TimeSpan.FromSeconds(1), cancellationToken: ct);
+    if (reply.Kind == J1939ResponseKind.Nack)
+        Console.WriteLine("The ECU declined the DM2 request");
+    else if (reply.Kind != J1939ResponseKind.Data)
+        Console.WriteLine($"DM2 acknowledgement {reply.Kind}, history unknown");
+    else if (J1939Diagnostics.TryDecode(reply.Message, out var report))
+        Console.WriteLine($"Previously active faults reported by the ECU = {report.TroubleCodes.Count}");
+    else
+        Console.WriteLine("Invalid DM2 payload, history unknown");
+}
+catch (J1939RequestTimeoutException)
+{
+    Console.WriteLine("DM2 timed out, history unknown");
+}
 ```
+
+The node matches the sender, destination and PGN, including the recipient
+and referenced PGN of an acknowledgement. J1939 has no transaction ID, so a
+matching periodic broadcast or late reply can satisfy the current request.
 
 ## Wire format and validation
 

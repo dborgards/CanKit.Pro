@@ -136,7 +136,9 @@ public interface IJ1939Node : IDisposable, IAsyncDisposable
     /// Sends a Request-PGN (SAE J1939-21 PGN 0xEA00, SRS FR-J1939-005). The 3-byte payload
     /// carries <paramref name="requestedPgn"/> little-endian; the request itself is a direct
     /// single-frame PGN. A destination of 0xFF makes the request global (every node responds
-    /// with its usual PGN); any other value targets a specific ECU.
+    /// with its usual PGN); any other value targets a specific ECU. This confirms transmission
+    /// only. To wait for replies, use <see cref="J1939Requests.RequestAsync"/> or
+    /// <see cref="J1939Requests.RequestAllAsync"/> on a node opened by <see cref="J1939Node"/>.
     /// </summary>
     Task RequestPgnAsync(uint requestedPgn, byte destinationAddress = 0xFF,
         CancellationToken cancellationToken = default);

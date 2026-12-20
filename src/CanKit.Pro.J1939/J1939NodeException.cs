@@ -57,3 +57,14 @@ public sealed class J1939CannotClaimException : J1939NodeException
     /// <summary>The address the caller originally requested.</summary>
     public byte PreferredAddress { get; }
 }
+
+/// <summary>A PGN request expired while waiting for transmission or a directed reply.</summary>
+public sealed class J1939RequestTimeoutException : J1939NodeException
+{
+    /// <summary>Constructs an exception for the requested PGN and destination.</summary>
+    public J1939RequestTimeoutException(uint pgn, byte destinationAddress)
+        : base(ProtocolErrorCodes.ProtocolTimeout,
+            $"Request for PGN 0x{pgn:X} to address 0x{destinationAddress:X2} timed out.")
+    {
+    }
+}

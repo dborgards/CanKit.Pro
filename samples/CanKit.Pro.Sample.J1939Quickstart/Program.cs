@@ -130,24 +130,19 @@ Step("A. Broadcast engine speed every 20 ms and change it from 1500 to 1800 rpm"
 Step("B. A requests engine temperature (PGN 0xFEEE) from B, and B answers");
 {
     const uint EngineTemperaturePgn = 0xFEEE;
-    void Answer(object? _, J1939Message m)
-    {
-        if (!J1939Pgn.IsRequest(m.Pgn)) return;
-        var wanted = (uint)(m.Payload.Span[0] | (m.Payload.Span[1] << 8) | (m.Payload.Span[2] << 16));
-        if (wanted != EngineTemperaturePgn) return;
-        // SPN 110 (coolant temperature): 1 byte, 1 degC per bit, offset -40 degC.
-        var payload = Enumerable.Repeat((byte)0xFF, 8).ToArray();
-        payload[0] = (byte)(85 + 40);
-        _ = nodeB.SendAsync(new J1939Message(EngineTemperaturePgn, payload));   // fire and forget
-    }
-    nodeB.MessageReceived += Answer;
+    var request = NextMessage(nodeB, m => m.Pgn == J1939Pgn.Request
+        && m.Payload.Span.SequenceEqual(new byte[] { 0xEE, 0xFE, 0 }), cts.Token);
+    var answer = nodeA.RequestAsync(EngineTemperaturePgn, nodeB.Address!.Value, TimeSpan.FromSeconds(1), cts.Token);
+    await request;
+    // SPN 110 (coolant temperature) uses one byte, 1 degC per bit, offset -40 degC.
+    var payload = Enumerable.Repeat((byte)0xFF, 8).ToArray();
+    payload[0] = (byte)(85 + 40);
+    await nodeB.SendAsync(new J1939Message(EngineTemperaturePgn, payload), cts.Token);
 
-    var answer = NextMessage(nodeA, m => m.Pgn == EngineTemperaturePgn, cts.Token);
-    await nodeA.RequestPgnAsync(EngineTemperaturePgn, destinationAddress: nodeB.Address!.Value, cts.Token);
     var reply = await answer;
-    nodeB.MessageReceived -= Answer;
-
-    var coolant = J1939Spn.Extract(reply.Payload.Span, byteOffset: 0, startBit: 0, bitLength: 8,
+    if (reply.Kind != J1939ResponseKind.Data)
+        throw new InvalidOperationException($"Expected temperature data, received {reply.Kind}.");
+    var coolant = J1939Spn.Extract(reply.Message.Payload.Span, byteOffset: 0, startBit: 0, bitLength: 8,
         resolution: 1.0, offset: -40.0);
     Console.WriteLine($"   coolant temperature = {coolant.GetValueOrDefault():F0} degC " +
                       $"(from source address 0x{reply.SourceAddress:X2})");
@@ -204,18 +199,21 @@ Step("E. A listens for active faults and requests previously active faults from 
     {
         var request = NextMessage(nodeB, m => m.Pgn == J1939Pgn.Request && m.SourceAddress == tester
             && m.DestinationAddress == nodeB.Address && m.Payload.Span.SequenceEqual(new byte[] { 0xCB, 0xFE, 0 }), cts.Token);
-        var reply = RequestDm2(nodeA, nodeB.Address!.Value, cts.Token);
+        var reply = nodeA.RequestAsync((uint)J1939DiagnosticMessageType.Dm2,
+            destinationAddress: nodeB.Address!.Value, timeout: TimeSpan.FromSeconds(1), cancellationToken: cts.Token);
         await request;
         if (response is { } message) await nodeB.SendAsync(message, cts.Token);
         try
         {
             var result = await reply;
-            if (result.Pgn == 0xE800)
+            if (result.Kind == J1939ResponseKind.Data)
+                PrintReport(result.Message);
+            else if (result.Kind == J1939ResponseKind.Nack)
                 Console.WriteLine($"   DM2 refused by 0x{result.SourceAddress:X2} (NACK)");
             else
-                PrintReport(result);
+                Console.WriteLine($"   DM2 {result.Kind} from 0x{result.SourceAddress:X2}, fault history unknown");
         }
-        catch (TimeoutException)
+        catch (J1939RequestTimeoutException)
         {
             Console.WriteLine("   DM2 timed out, fault history unknown");
         }
@@ -225,33 +223,6 @@ Step("E. A listens for active faults and requests previously active faults from 
 Console.WriteLine();
 Console.WriteLine("Pro extras done. The SPN catalogue (J1939SpnCatalog) and the node options are");
 Console.WriteLine("described in src/CanKit.Pro.J1939/README.md.");
-
-// One outstanding request with stable addresses. RequestPgnAsync confirms transmission only.
-// Listen before sending. A single-frame DM2 is broadcast, a TP reply can be addressed to us.
-static async Task<J1939Message> RequestDm2(IJ1939Node node, byte ecu, CancellationToken ct)
-{
-    byte tester = node.Address!.Value;
-    using var listening = CancellationTokenSource.CreateLinkedTokenSource(ct);
-    var reply = NextMessage(node, m => m.SourceAddress == ecu
-        && (m.DestinationAddress == tester || m.DestinationAddress == J1939Pgn.GlobalAddress)
-        && (m.Pgn == (uint)J1939DiagnosticMessageType.Dm2 || IsDm2Nack(m, tester)), listening.Token);
-    try
-    {
-        await node.RequestPgnAsync((uint)J1939DiagnosticMessageType.Dm2, destinationAddress: ecu, ct);
-        return await reply.WaitAsync(TimeSpan.FromSeconds(1), ct);
-    }
-    finally
-    {
-        listening.Cancel(); // detach the handler even after a timeout or send failure
-    }
-}
-
-static bool IsDm2Nack(J1939Message message, byte tester)
-{
-    var data = message.Payload.Span;
-    return message.Pgn == 0xE800 && data.Length == 8 && data[0] == 1 && data[4] == tester
-        && data[5] == 0xCB && data[6] == 0xFE && data[7] == 0;
-}
 
 static void PrintReport(J1939Message message)
 {

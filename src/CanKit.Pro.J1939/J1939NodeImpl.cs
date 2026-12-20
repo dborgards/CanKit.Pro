@@ -38,7 +38,7 @@ namespace CanKit.Pro.J1939;
 /// TP.BAM for global destinations or TP.CM for a specific destination.
 /// </para>
 /// </remarks>
-internal sealed class J1939NodeImpl : IJ1939Node
+internal sealed partial class J1939NodeImpl : IJ1939Node
 {
     private readonly ICanBusService _service;
     private readonly bool _ownsService;
@@ -1107,6 +1107,9 @@ internal sealed class J1939NodeImpl : IJ1939Node
             _equalNameHeardOn = null;
 
         Volatile.Write(ref _claimStateStore, (int)state);
+        if (state != J1939ClaimState.Claimed)
+            AbortRequestsOnLoop();
+
         var args = new J1939ClaimEventArgs(state, address, contendingSa, contendingName);
         try
         {
@@ -1354,7 +1357,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
     // Discovery accepts replies from the start of the driver call and measures the
     // response deadline from driver acceptance. TP has no single handoff.
     private async Task<(long Handoff, long Transmit)> SendCoreAsync(J1939Message message,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, PendingRequest? request = null)
     {
         if (message.Priority > 7)
             throw new ArgumentOutOfRangeException(nameof(message.Priority), message.Priority,
@@ -1392,7 +1395,9 @@ internal sealed class J1939NodeImpl : IJ1939Node
                 var mayStillEcho = true;
                 try
                 {
-                    confirmation = await _service.SendConfirmedAsync(frame, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    var transmission = _service.SendConfirmedAsync(frame, cancellationToken: cancellationToken);
+                    if (request != null) request.Transmission = transmission;
+                    confirmation = await transmission.ConfigureAwait(false);
                     stamps = (confirmation.HostHandoffTimestamp, confirmation.HostTransmitTimestamp);
                     mayStillEcho = ClaimEchoMayFollow(confirmation.FailureReason);
                 }
@@ -1401,8 +1406,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
                     SettleOwnFrame(entry, mayStillEcho);
                 }
                 if (!confirmation.Confirmed)
-                    throw new J1939NodeException(
-                        $"J1939 send failed for PGN 0x{message.Pgn:X}: {confirmation.FailureReason}.");
+                    throw SendFailure(message.Pgn, confirmation);
             }
             else
             {
@@ -1465,6 +1469,9 @@ internal sealed class J1939NodeImpl : IJ1939Node
         return stamps;
     }
 
+    private static J1939NodeException SendFailure(uint pgn, TxConfirmation confirmation)
+        => new($"J1939 send failed for PGN 0x{pgn:X}: {confirmation.FailureReason}.");
+
     private bool HasReclaimCrossed(byte capturedSa)
         => (J1939ClaimState)Volatile.Read(ref _claimStateStore) != J1939ClaimState.Claimed
            || Volatile.Read(ref _addressStore) != capturedSa;
@@ -1476,6 +1483,10 @@ internal sealed class J1939NodeImpl : IJ1939Node
 
     internal Task<(long Handoff, long Transmit)> RequestPgnWithTimestampsAsync(uint requestedPgn, byte destinationAddress,
         CancellationToken cancellationToken)
+        => SendPgnRequest(requestedPgn, destinationAddress, cancellationToken, null);
+
+    private Task<(long Handoff, long Transmit)> SendPgnRequest(uint requestedPgn, byte destinationAddress,
+        CancellationToken cancellationToken, PendingRequest? request)
     {
         ThrowIfDisposed();
         if (requestedPgn > J1939Pgn.MaxValue)
@@ -1491,7 +1502,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
         // (SAE J1939-21 §5.3.2 for Request PGN).
         var message = new J1939Message(J1939Pgn.Request, payload, _options.ClaimPriority,
             sourceAddress: 0, destinationAddress: destinationAddress);
-        return SendCoreAsync(message, cancellationToken);
+        return SendCoreAsync(message, cancellationToken, request);
     }
 
     internal J1939Network ObserveNetwork()
@@ -1661,8 +1672,9 @@ internal sealed class J1939NodeImpl : IJ1939Node
                 var canId = (uint)frame.ID;
                 var isEcho = frameEvent.IsEcho;
                 var receivedAt = _time.GetTimestamp();
+                var arrivedAt = frameEvent.HostArrivalTimestamp != 0 ? frameEvent.HostArrivalTimestamp : receivedAt;
                 AfterFrameRead?.Invoke(canId);
-                _actor.Post(() => HandleIncomingFrame(canId, pgn, priority, sa, da, isPdu1, payload, isEcho, receivedAt));
+                _actor.Post(() => HandleIncomingFrame(canId, pgn, priority, sa, da, isPdu1, payload, isEcho, receivedAt, arrivedAt));
             }
         }
         catch (OperationCanceledException) { /* expected on Dispose */ }
@@ -1713,9 +1725,19 @@ internal sealed class J1939NodeImpl : IJ1939Node
         }
     }
 
-    private async Task ForwardTransportDatagramsAsync(IJ1939TpChannel transport)
+    // Injected channels expose only the public datagram, without a host timestamp.
+    private async IAsyncEnumerable<(J1939TpDatagram Datagram, long Arrival)> ReadUnstampedAsync(IJ1939TpChannel transport)
     {
         await foreach (var datagram in transport.ReceiveAllAsync(_readerCts.Token).ConfigureAwait(false))
+            yield return (datagram, _time.GetTimestamp());
+    }
+
+    private async Task ForwardTransportDatagramsAsync(IJ1939TpChannel transport)
+    {
+        var incoming = transport is J1939TpChannel channel
+            ? channel.ReceiveWithArrivalAsync(_readerCts.Token)
+            : ReadUnstampedAsync(transport);
+        await foreach (var (datagram, arrivedAt) in incoming.ConfigureAwait(false))
         {
             // Drop datagrams from a channel that has already been replaced by rebind
             // (we no longer Wait the old reader on the actor).
@@ -1736,7 +1758,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
             _actor.Post(() =>
             {
                 if (!ReferenceEquals(transport, _transport)) return;
-                EmitMessage(message);
+                EmitMessage(message, arrivedAt);
             });
         }
     }
@@ -1812,7 +1834,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
     }
 
     private void HandleIncomingFrame(uint canId, uint pgn, byte priority, byte sa, byte da, bool isPdu1, byte[] payload,
-        bool isEcho, long receivedAt)
+        bool isEcho, long receivedAt, long arrivedAt)
     {
         try
         {
@@ -1886,7 +1908,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
 
             var message = new J1939Message(pgn, payload, priority, sa,
                 isPdu1 ? da : J1939Pgn.GlobalAddress);
-            EmitMessage(message);
+            EmitMessage(message, arrivedAt, ownFrame);
         }
         catch (Exception ex)
         {
@@ -1894,8 +1916,11 @@ internal sealed class J1939NodeImpl : IJ1939Node
         }
     }
 
-    private void EmitMessage(J1939Message message)
+    private void EmitMessage(J1939Message message, long arrivedAt, bool ownFrame = false)
     {
+        if (!ownFrame && _requests.Count != 0)
+            MatchResponseOnLoop(message, arrivedAt);
+
         try
         {
             MessageReceived?.Invoke(this, message);
@@ -1904,8 +1929,6 @@ internal sealed class J1939NodeImpl : IJ1939Node
         {
             RaiseBackgroundException(ex);
         }
-        // No copy is kept: MessageReceived is the receive path. An internal inbox nothing read
-        // used to retain up to ReceiveBufferCapacity payloads per node (#355, J12).
     }
 
     // =========================================================================================
@@ -2082,6 +2105,7 @@ internal sealed class J1939NodeImpl : IJ1939Node
     // and tearing the actor down means those handoffs never post.
     private Task TearDownOnLoop()
     {
+        AbortRequestsOnLoop();
         CompleteLostClaim();
         while (_cannotClaimsAwaitingHandoff.Count > 0)
             FaultLostClaim(_cannotClaimsAwaitingHandoff[0]);
