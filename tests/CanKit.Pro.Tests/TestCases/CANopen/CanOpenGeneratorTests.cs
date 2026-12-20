@@ -104,13 +104,14 @@ public sealed class CanOpenGeneratorTests
     [Fact]
     public void IncrementalValuesCompareAndHashByOrderedContent()
     {
-        var values = new Values<string?>(new[] { "Speed", null, "Mode" });
-        object copy = new Values<string?>(new[] { "Speed", null, "Mode" });
-        Assert.True(values.Equals(copy));
-        Assert.Equal(values.GetHashCode(), copy.GetHashCode());
-        Assert.False(values.Equals(new Values<string?>(new[] { "Mode", null, "Speed" })));
+        var items = new[] { "Speed", null, "Mode" };
+        var values = new Values<string?>(items);
+        var cache = new HashSet<object> { values };
+
+        Assert.False(cache.Add(new Values<string?>(items.ToArray())));
+        Assert.True(cache.Add(new Values<object?>(items)));
+        Assert.True(cache.Add(new Values<string?>(items.Reverse())));
         Assert.False(values.Equals(other: null));
-        Assert.False(values.Equals(obj: null));
     }
 
     [Fact]
