@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using EdsDcfNet;
 using EdsDcfNet.Diagnostics;
 using EdsDcfNet.Exceptions;
@@ -45,8 +46,8 @@ public sealed class CanOpenDeviceDescription
         foreach (var entry in Objects.Objects.Values)
         {
             if (entry.SrdoMappingSpecified) _explicitSrdoMapping.Add(entry);
-            foreach (var sub in entry.SubObjects.Values)
-                if (sub.SrdoMappingSpecified) _explicitSrdoMapping.Add(sub);
+            if (entry.SubObjects.Count != 0)
+                _explicitSrdoMapping.UnionWith(entry.SubObjects.Values.Where(static sub => sub.SrdoMappingSpecified));
         }
         return this;
     }

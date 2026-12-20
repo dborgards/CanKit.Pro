@@ -165,8 +165,7 @@ public sealed class CanOpenGenerator : IIncrementalGenerator
                         Report(Unsupported, $"0x{obj.Index:X4}:{sub:X2} has no supported scalar SDO type. Skipping typed access.", section);
                         return;
                     }
-                    var member = Names.Identifier(name);
-                    while (!names.Add(member)) member += $"_{obj.Index:X4}_{sub:X2}";
+                    var member = Names.UniqueMember(name, obj.Index, sub, names);
                     entries.Add(new Entry(obj.Index, sub, member, scalar, access, pdo, value));
                 }
 

@@ -51,6 +51,40 @@ public sealed class CanOpenGeneratorTests
     }
 
     [Fact]
+    public void AParameterCanAlreadyOccupyTheAddressSuffixedName()
+    {
+        var text = Eds.Replace("Temperature", "---").Replace("Command", "Unnamed_2002_00").Replace("Offset", "Unnamed");
+        var result = Run(new Input("Peer.eds", text)).GetRunResult();
+        Assert.Empty(result.Diagnostics);
+        var code = Assert.Single(result.GeneratedTrees).ToString();
+        Assert.Contains("class _Peer", code);
+        Assert.Contains("ReadUnnamedAsync", code);
+        Assert.Contains("WriteUnnamed_2002_00Async(byte", code);
+        Assert.Contains("ReadUnnamed_2002_00_2002_00Async", code);
+        Assert.Contains("WriteUnnamed_2002_00_2002_00Async(short", code);
+    }
+
+    [Theory]
+    [InlineData("1", "bool")]
+    [InlineData("2", "sbyte")]
+    [InlineData("3", "short")]
+    [InlineData("4", "int")]
+    [InlineData("5", "byte")]
+    [InlineData("6", "ushort")]
+    [InlineData("7", "uint")]
+    [InlineData("0x15", "long")]
+    [InlineData("0x1B", "ulong")]
+    public void ReadAndWriteMethodsUseTheDeclaredScalarType(string dataType, string type)
+    {
+        var text = Eds.Replace("DataType=0x1B", "DataType=" + dataType);
+        var result = Run(new Input("device.eds", text)).GetRunResult();
+        Assert.Empty(result.Diagnostics);
+        var code = Assert.Single(result.GeneratedTrees).ToString();
+        Assert.Contains($"Task<{type}> ReadCounterAsync", code);
+        Assert.Contains($"WriteCounterAsync({type} value,", code);
+    }
+
+    [Fact]
     public void AnEditCachesTheOtherFileAndAnEquivalentReparseStopsAtTheValueModel()
     {
         var eds = new Input("sensor.eds", Eds);

@@ -32,12 +32,12 @@ public sealed class CanOpenSrdoMappingDescriptionTests
         [2001]
         ParameterName=Explicit mapping
         ObjectType=9
-        SubNumber=3
+        SubNumber=4
         [2001sub0]
         ParameterName=Count
         DataType=5
         AccessType=ro
-        DefaultValue=2
+        DefaultValue=3
         [2001sub1]
         ParameterName=PDO only
         DataType=5
@@ -52,6 +52,12 @@ public sealed class CanOpenSrdoMappingDescriptionTests
         DefaultValue=0
         PDOMapping=0
         SRDOMapping=1
+        [2001sub3]
+        ParameterName=Inherited mapping
+        DataType=5
+        AccessType=ro
+        DefaultValue=0
+        PDOMapping=1
         """;
 
     [Theory]
@@ -74,6 +80,7 @@ public sealed class CanOpenSrdoMappingDescriptionTests
             AssertPermission(rig.Od, 0x2000, 0, true, true);
             AssertPermission(rig.Od, 0x2001, 1, true, false);
             AssertPermission(rig.Od, 0x2001, 2, false, true);
+            AssertPermission(rig.Od, 0x2001, 3, true, true);
         }
         finally
         {

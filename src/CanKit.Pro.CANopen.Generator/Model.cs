@@ -79,7 +79,21 @@ internal static class Names
         (name.StartsWith("Tpdo", StringComparison.Ordinal) || name.StartsWith("Rpdo", StringComparison.Ordinal))
         && name.Length > 4 && name.Skip(4).All(char.IsDigit);
 
-    internal static string Identifier(string text)
+    internal static string UniqueMember(string text, ushort index, byte subindex, HashSet<string> names)
+    {
+        var member = Identifier(text);
+        if (names.Add(member)) return member;
+
+        var suffix = $"_{index:X4}_{subindex:X2}";
+        var candidate = new StringBuilder(member);
+        do
+        {
+            member = candidate.Append(suffix).ToString();
+        } while (!names.Add(member));
+        return member;
+    }
+
+    private static string Identifier(string text)
     {
         var name = new StringBuilder();
         bool capitalize = false;
