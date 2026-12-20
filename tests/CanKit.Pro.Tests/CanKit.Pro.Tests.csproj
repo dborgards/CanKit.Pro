@@ -44,7 +44,8 @@
     <ProjectReference Include="../../src/CanKit.Pro.IsoTp/CanKit.Pro.IsoTp.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.J1939/CanKit.Pro.J1939.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.J1939.Diagnostics/CanKit.Pro.J1939.Diagnostics.csproj" />
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+    <!-- Exercise both generators with a newer in-process driver while keeping their compiler baseline. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" VersionOverride="5.13.0" PrivateAssets="all" />
     <ProjectReference Include="../../src/CanKit.Pro.J1939.Generator/CanKit.Pro.J1939.Generator.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.J1939Tp/CanKit.Pro.J1939Tp.csproj" />
     <ProjectReference Include="../../src/CanKit.Pro.RawCan/CanKit.Pro.RawCan.csproj" />

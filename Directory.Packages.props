@@ -39,6 +39,7 @@
   </ItemGroup>
 
   <ItemGroup Label="Roslyn source generators">
+    <!-- Both generators must load in compiler hosts as old as Roslyn 4.14. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
   </ItemGroup>
 

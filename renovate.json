@@ -6,6 +6,16 @@
   ],
   "packageRules": [
     {
+      "description": "Keep the shipped generators compatible with Roslyn 4.14. The test project updates its own driver independently.",
+      "matchFileNames": [
+        "Directory.Packages.props"
+      ],
+      "matchPackageNames": [
+        "Microsoft.CodeAnalysis.CSharp"
+      ],
+      "allowedVersions": "/^4\\.14\\./"
+    },
+    {
       "description": "Keep the preset compatible with writer 8 until release plugins and hidden/effect configuration migrate together (#14).",
       "matchPackageNames": [
         "conventional-changelog-conventionalcommits"
