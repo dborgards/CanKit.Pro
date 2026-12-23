@@ -30,7 +30,7 @@
           "CanKit.Pro.Actor": "[0.0.0, )",
           "CanKit.Pro.RawCan": "[0.0.0, )",
           "CanKit.Pro.Reliability": "[0.0.0, )",
-          "EdsDcfNet": "[1.19.0, )"
+          "EdsDcfNet": "[1.21.0, )"
         }
       },
       "cankit.pro.rawcan": {
@@ -55,9 +55,9 @@
       },
       "EdsDcfNet": {
         "type": "CentralTransitive",
-        "requested": "[1.19.0, )",
-        "resolved": "1.19.0",
-        "contentHash": "oeI+nSGkbPeBDNcS/qp14swuLXh3q2GFglz7edcdI3PP0PCkm/am6xOkFyxuge3GZzCf5i1dU/diXINQhMUaMA=="
+        "requested": "[1.21.0, )",
+        "resolved": "1.21.0",
+        "contentHash": "8cEnffrjsjESfzAm7qxd5kigWJ3X8LgRuxRRAj6D+ESPVfIVKSLLyjhnFb0QKNxrVBAlJQT/3aHjypPWcL/HXg=="
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "CentralTransitive",
