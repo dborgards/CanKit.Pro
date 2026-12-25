@@ -30,8 +30,6 @@ public partial class CanOpenBootIdentityTests
         SetReplayPlan(rig);
 
         gate.HoldAfterTransmit = true;
-        IDisposable? held = null;
-        gate.BeforeHold = () => held ??= rig.Witness.AllowPeerVerificationWait(Slave);
         var complete = BootTrace(VersionCase.Neither, true, 1, false).ToArray();
         // Pre-operational blocks the restore. A reset on the bus can already elicit boot-up.
         string blocked = command == NmtCommand.EnterPreOperational
@@ -46,8 +44,10 @@ public partial class CanOpenBootIdentityTests
             await UntilAsync(rig.Clock, rig.Witness, null, () => rig.Node.FlyingMasterRole == FlyingMasterRole.Active,
                 800, "the priority-one master wins the initial election");
             TransmitHeartbeat(rig.Peer, Slave, 0x7F);
-            await UntilAsync(rig.Clock, rig.Witness, null, () => gate.Entered.IsCompleted
-                && rig.Log.Snapshot().Any(f => IsNmt(f, command, Slave)), 300, "the held command reached node 5");
+            await gate.Entered.WaitAsync(ShortTimeout);
+            using var held = rig.Witness.AllowPeerVerificationWait(Slave);
+            await UntilAsync(rig.Clock, rig.Witness, null, () => rig.Log.Snapshot().Any(f => IsNmt(f, command, Slave)),
+                300, "the held command reached node 5");
             await AdvanceAsync(rig.Clock, rig.Witness, null, TimeSpan.FromMilliseconds(150));
             AssertBootTrace(rig, prefix);
             Result(rig).Status.Should().Be(SlaveBootStatus.VerifyingConfiguration);
@@ -64,7 +64,6 @@ public partial class CanOpenBootIdentityTests
         finally
         {
             gate.Release();
-            held?.Dispose();
         }
 
         await rig.Node.NmtQueueForTests.WaitAsync(ShortTimeout);
