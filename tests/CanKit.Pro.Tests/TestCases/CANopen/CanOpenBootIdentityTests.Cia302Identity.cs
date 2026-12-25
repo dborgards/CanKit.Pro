@@ -54,6 +54,56 @@ public partial class CanOpenBootIdentityTests
         rig.Log.Snapshot().Should().ContainSingle(f => IsNmt(f, NmtCommand.ResetNode, Slave));
     }
 
+    [Theory]
+    [InlineData(false, true, true, "81-06")]
+    [InlineData(false, true, false, "01-05 01-06")]
+    [InlineData(false, false, true, "01-05")]
+    [InlineData(true, true, true, "81-06")]
+    [InlineData(true, true, false, "01-05 01-06")]
+    [InlineData(true, false, true, "01-05")]
+    public async Task Cia302_Identity_Queued_Start_When_Another_Slave_Completes(
+        bool inhibit, bool mandatory, bool mismatch, string expectedNmt)
+    {
+        using var rig = OpenUnlistedResetMaster(out var gate, inhibit);
+        using var first = new SilentBootPeer(rig.Peer, Slave, r => BootReply(r, 1));
+        using var second = new SilentBootPeer(rig.Peer, 6, r => BootReply(r, mismatch ? 3u : 2u));
+        Configure(rig);
+        var od = rig.Node.ObjectDictionary;
+        od.WriteUnsigned(0x1F81, 6, Assigned | BootSlave | 0x10u | (mandatory ? MandatorySlave : 0u));
+        od.WriteUnsigned(0x1F85, Slave, 1);
+        od.WriteUnsigned(0x1F85, 6, 2);
+        await BeginWarmStartupAsync(rig);
+        try
+        {
+            // Hold node 1's reset so node 5's approved Start is still queued when node 6 reports.
+            gate.Entered.IsCompleted.Should().BeTrue();
+            TransmitHeartbeat(rig.Peer, Slave, 0x7F);
+            await QuiesceAsync(rig.Witness, null);
+            first.Requests.Should().Be(1);
+            Result(rig).Status.Should().Be(SlaveBootStatus.StartRequested);
+            Started(rig, Slave).Should().BeFalse();
+
+            TransmitHeartbeat(rig.Peer, 6, 0x7F);
+            await QuiesceAsync(rig.Witness, null);
+            second.Requests.Should().Be(1);
+            rig.Node.GetSlaveBootResults().Single(r => r.NodeId == 6).Status.Should().Be(
+                mismatch ? SlaveBootStatus.IdentityMismatch : SlaveBootStatus.StartRequested);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        await rig.Node.NmtQueueForTests.WaitAsync(ShortTimeout);
+        await QuiesceAsync(rig.Witness, null);
+        // StartRequested records queue admission. Only the bus trace proves what was sent.
+        Result(rig).Status.Should().Be(SlaveBootStatus.StartRequested);
+        var commands = rig.Log.Snapshot()
+            .Where(f => f.Id == 0 && f.Data.Length >= 2 && f.Data[1] is 0 or Slave or 6)
+            .Select(f => BitConverter.ToString(f.Data));
+        commands.Should().Equal(expectedNmt.Split(' '));
+    }
+
     public enum IdentityFault { Mismatch, Missing, Timeout }
 
     public static TheoryData<bool, bool, byte, IdentityFault> IdentityFailures()
