@@ -46,13 +46,7 @@ public partial class CanOpenBootIdentityTests
         ConfigureDownload(rig, restore: restore, restoreSub: sub,
             date: version is VersionCase.NoDate or VersionCase.Neither ? 0 : ConfigurationDate,
             time: version is VersionCase.NoTime or VersionCase.Neither ? 0 : ConfigurationTime);
-        // Literal concise DCF in descending index order. Sorting the entries changes the retained prefix.
-        CanOpenNodeExtensions.SetSlaveBootConfiguration(rig.Node, Slave, new byte[]
-        {
-            2, 0, 0, 0,
-            1, 0x20, 0, 1, 0, 0, 0, 42,
-            0, 0x20, 0, 1, 0, 0, 0, 99
-        });
+        SetReplayPlan(rig);
 
         await AdvanceAsync(rig.Clock, rig.Witness, null, TimeSpan.Zero);
         await ElectActive(rig);
@@ -62,14 +56,7 @@ public partial class CanOpenBootIdentityTests
             500, "boot reaches Start or a configuration error");
         await AdvanceAsync(rig.Clock, rig.Witness, null, TimeSpan.Zero);
 
-        var observed = rig.Log.Snapshot()
-            .Where(f => f.Id is 0x605 or 0x585 || (f.Id == 0 && f.Data.Length >= 2 && f.Data[1] is 0 or Slave)
-                || (f.Id == 0x705 && f.Data.Length == 1 && f.Data[0] == 0))
-            .Select(f => $"{f.Id:X3} {BitConverter.ToString(f.Data)}").ToArray();
-        var expected = BootTrace(version, restore, sub, abortSecondWrite).ToArray();
-        for (int step = 0; step < Math.Max(observed.Length, expected.Length); step++)
-            observed.ElementAtOrDefault(step).Should().Be(expected.ElementAtOrDefault(step),
-                "frame {0} must match the boot replay", step + 1);
+        AssertBootTrace(rig, BootTrace(version, restore, sub, abortSecondWrite));
 
         bool readFailed = version is VersionCase.DateAbort or VersionCase.TimeAbort;
         bool updated = !readFailed && version != VersionCase.Match;
@@ -88,14 +75,40 @@ public partial class CanOpenBootIdentityTests
         }
     }
 
+    private static void SetReplayPlan(MasterRig rig)
+    {
+        // Literal concise DCF in descending index order. Sorting the entries changes the retained prefix.
+        CanOpenNodeExtensions.SetSlaveBootConfiguration(rig.Node, Slave, new byte[]
+        {
+            2, 0, 0, 0,
+            1, 0x20, 0, 1, 0, 0, 0, 42,
+            0, 0x20, 0, 1, 0, 0, 0, 99
+        });
+    }
+
+    private static void AssertBootTrace(MasterRig rig, IEnumerable<string> trace)
+    {
+        var observed = rig.Log.Snapshot()
+            .Where(f => f.Id is 0x605 or 0x585 || (f.Id == 0 && f.Data.Length >= 2 && f.Data[1] is 0 or Slave)
+                || (f.Id == 0x705 && f.Data.Length == 1 && f.Data[0] == 0))
+            .Select(f => $"{f.Id:X3} {BitConverter.ToString(f.Data)}").ToArray();
+        var expected = trace.ToArray();
+        for (int step = 0; step < Math.Max(observed.Length, expected.Length); step++)
+            observed.ElementAtOrDefault(step).Should().Be(expected.ElementAtOrDefault(step),
+                "frame {0} must match the boot replay", step + 1);
+    }
+
     // Fixed wire oracle for node 5. No production frame builders, DCF parser or boot decisions.
     private static IEnumerable<string> BootTrace(VersionCase version, bool restore, byte sub, bool abortSecondWrite)
     {
         yield return "705 00"; // Peer opened before the election.
         yield return "000 82-00"; // Cold master resets communication.
         yield return "705 00";
-        foreach (var frame in ConfigurationTrace(version, restore, sub, abortSecondWrite))
+        foreach (var frame in VersionTrace(version))
             yield return frame;
+        if (version is not (VersionCase.DateAbort or VersionCase.TimeAbort))
+            foreach (var frame in ConfigurationTrace(version, restore, sub, abortSecondWrite))
+                yield return frame;
         if (version is VersionCase.DateAbort or VersionCase.TimeAbort || abortSecondWrite)
         {
             yield return "000 81-05"; // Default error reaction for a mandatory node.
@@ -103,7 +116,7 @@ public partial class CanOpenBootIdentityTests
         }
     }
 
-    private static IEnumerable<string> ConfigurationTrace(VersionCase version, bool restore, byte sub, bool abortSecondWrite)
+    private static IEnumerable<string> VersionTrace(VersionCase version)
     {
         yield return "605 40-00-10-00-00-00-00-00";
         yield return "585 43-00-10-00-00-00-00-00";
@@ -130,6 +143,10 @@ public partial class CanOpenBootIdentityTests
                     ? "585 43-20-10-02-F0-DE-BC-9A" : "585 43-20-10-02-02-00-00-00";
             }
         }
+    }
+
+    private static IEnumerable<string> ConfigurationTrace(VersionCase version, bool restore, byte sub, bool abortSecondWrite)
+    {
         if (version != VersionCase.Match)
         {
             yield return "000 80-05";
