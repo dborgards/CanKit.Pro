@@ -9,6 +9,7 @@ using CanKit.Abstractions.API.Can.Definitions;
 using CanKit.Abstractions.API.Common.Definitions;
 using CanKit.Core;
 using CanKit.Pro.IsoTp;
+using CanKit.Pro.RawCan;
 using CanKit.Pro.Tests.Infrastructure;
 using Xunit;
 using IsoTpFactory = CanKit.Pro.IsoTp.IsoTp;
@@ -86,8 +87,15 @@ public class IsoTpNormOptionsTests : IClassFixture<VirtualAdapterFixture>
         var receiverEp = extended
             ? IsoTpEndpoint.Extended(0x7E8, 0x7E0, sourceAddress: 0x20, targetAddress: 0x10)
             : IsoTpEndpoint.Normal(0x7E8, 0x7E0);
-        using var sender = IsoTpFactory.Open(busA, senderEp, Options(useCanFd: true, txDl: txDl));
-        using var receiver = IsoTpFactory.Open(busB, receiverEp, Options(useCanFd: true));
+        // TX_DL is a frame-size property. With STmin zero, both peers can finish without
+        // advancing protocol time. The outer waits still bound a stalled transfer (#92).
+        using var clock = new VirtualClock();
+        using var senderService = new CanBusService(busA);
+        using var receiverService = new CanBusService(busB);
+        using var sender = new IsoTpChannel(senderService, senderEp, Options(useCanFd: true, txDl: txDl),
+            ownsService: false, clock.NewActor());
+        using var receiver = new IsoTpChannel(receiverService, receiverEp, Options(useCanFd: true),
+            ownsService: false, clock.NewActor());
 
         int ext = extended ? 1 : 0;
         int sfMax = (txDl == 8 ? 7 : txDl - 2) - ext;
