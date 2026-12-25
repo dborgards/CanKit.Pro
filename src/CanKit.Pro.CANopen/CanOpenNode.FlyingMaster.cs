@@ -53,6 +53,9 @@ internal sealed partial class CanOpenNode
     private TimeSpan? _flyingMasterHeartbeatTimeout;
     private byte? _flyingMasterInstalledWatch;
     private volatile IDeadline? _flyingMasterDeadline;
+    // Only the actor advances this generation. A worker can outlive a whole election,
+    // so checking the current role alone would let an old claim through after re-election.
+    private volatile int _masterSendGeneration;
     private Task _periodicForceSend = Task.CompletedTask;
     // The continuation that hands the latest cold or forced reset's send outcome to the actor.
     private Task _resetOutcome = Task.CompletedTask;
@@ -194,6 +197,7 @@ internal sealed partial class CanOpenNode
 
     private void BeginFlyingMaster()
     {
+        _masterSendGeneration++;
         CancelFlyingMasterDeadline();
         _confirmingActiveMaster = false;
         _flyingMasterRole = FlyingMasterRole.Delaying;
@@ -291,6 +295,7 @@ internal sealed partial class CanOpenNode
 
     private void BeginNegotiation(bool transmitTrigger)
     {
+        _masterSendGeneration++;
         _flyingMasterFromPowerOn = false;
         _flyingMasterRole = FlyingMasterRole.Negotiating;
         if (transmitTrigger)
@@ -394,6 +399,7 @@ internal sealed partial class CanOpenNode
             // again and a failed send does not boot the network a second time. While Active, the
             // echo is ignored; the flag after the local reset covers the echo that arrives once
             // this node has left Active.
+            _masterSendGeneration++;
             CancelFlyingMasterDeadline();
             _confirmingActiveMaster = false;
             _coldResetPending = true;
@@ -436,13 +442,20 @@ internal sealed partial class CanOpenNode
         // Stay Active. Leaving for Negotiating would drop a slave heartbeat and a boot deadline
         // that only run in that role, and NMT aimed at this node would apply again.
         _confirmingActiveMaster = true;
-        _ = SendControlFrame(CanOpenCobId.FlyingMasterTrigger, Array.Empty<byte>());
+        SendAsActiveMaster(CanOpenCobId.FlyingMasterTrigger, Array.Empty<byte>());
         ArmNegotiationWait();
     }
 
     private void TransmitClaim()
     {
-        _ = SendControlFrame(CanOpenCobId.FlyingMasterClaim, new[] { (byte)OurPriority(), _nodeId });
+        SendAsActiveMaster(CanOpenCobId.FlyingMasterClaim, new[] { (byte)OurPriority(), _nodeId });
+    }
+
+    private void SendAsActiveMaster(uint cobId, byte[] payload)
+    {
+        int generation = _masterSendGeneration;
+        _ = SendControlFrame(cobId, payload, _readerCts.Token,
+            canTransmit: () => _masterSendGeneration == generation);
     }
 
     private void BecomeActive()
@@ -479,6 +492,7 @@ internal sealed partial class CanOpenNode
 
     private void EnterStandby(ushort priority, byte nodeId)
     {
+        _masterSendGeneration++;
         CancelBootUp();
         CancelFlyingMasterDeadline();
         _confirmingActiveMaster = false;
@@ -556,6 +570,7 @@ internal sealed partial class CanOpenNode
 
     private void StopFlyingMasterCore()
     {
+        _masterSendGeneration++;
         CancelBootUp();
         CancelFlyingMasterDeadline();
         _confirmingActiveMaster = false;
