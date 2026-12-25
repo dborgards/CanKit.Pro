@@ -1336,9 +1336,9 @@ public partial class CanOpenFlyingMasterTests : IClassFixture<VirtualAdapterFixt
         f.Id == CanOpenCobId.NmtCommand && f.Data.Length >= 2
         && f.Data[0] == (byte)NmtCommand.ResetCommunication && f.Data[1] == 0);
 
-    private static Pair OpenPair(byte lowerId = LeftId, byte higherId = RightId)
+    private static Pair OpenPair(byte lowerId = LeftId, byte higherId = RightId, string? session = null)
     {
-        var session = NewSession();
+        session ??= NewSession();
         var lowerBus = Open(session, 0);
         var higherBus = Open(session, 1);
         var clock = new ManualTimeSource();
