@@ -15,16 +15,17 @@ namespace CanKit.Pro.Tests.TestCases.CANopen;
 // FR-CO-076: store the complete DOMAIN on the manager before a separate 1F25h request.
 public partial class CanOpenConciseDcfTests
 {
-    private static void BindStorageManager(MasterRig rig, byte target)
+    private static void BindStorageManager(MasterRig rig, byte target, bool requestAll = false)
     {
         var description = PeerSdoLaboratory.Variables(0x1F22, 0x1F25);
         foreach (var index in description.Objects.Objects.Keys)
         {
             var entry = description.Objects.Objects[index];
             entry.ObjectType = 8; // ARRAY
-            entry.SubObjects[target] = new CanOpenSubObject
+            byte subindex = index == 0x1F25 && requestAll ? (byte)0x80 : target;
+            entry.SubObjects[subindex] = new CanOpenSubObject
             {
-                SubIndex = target,
+                SubIndex = subindex,
                 DataType = (ushort)(index == 0x1F22 ? OdDataType.Domain : OdDataType.Unsigned32),
                 AccessType = index == 0x1F22 ? AccessType.ReadWrite : AccessType.WriteOnly,
             };
