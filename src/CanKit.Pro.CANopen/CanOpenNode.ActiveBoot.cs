@@ -54,7 +54,7 @@ internal sealed partial class CanOpenNode
     {
         _slaveBootResetPending[nodeId] = true;
         int generation = _bootGeneration;
-        var reset = EnqueueNmt(NmtCommand.ResetCommunication, nodeId);
+        var reset = EnqueueNmt(NmtCommand.ResetCommunication, nodeId, BootToken);
         _ = reset.ContinueWith(send => PostActiveSlaveResetResult(nodeId, generation, send),
             System.Threading.CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }

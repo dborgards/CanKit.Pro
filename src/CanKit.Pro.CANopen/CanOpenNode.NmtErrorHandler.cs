@@ -18,7 +18,7 @@ internal sealed partial class CanOpenNode
 
     private CancellationToken SlaveBootToken(byte nodeId)
     {
-        var parent = (_slaveVerificationCts ??= new CancellationTokenSource()).Token;
+        var parent = BootToken;
         if (!PeerBootCancellationEnabled) return parent;
         return (_slaveNmtErrorTokens[nodeId] ??= CancellationTokenSource.CreateLinkedTokenSource(parent)).Token;
     }

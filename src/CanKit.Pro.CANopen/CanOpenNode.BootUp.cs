@@ -88,8 +88,7 @@ internal sealed partial class CanOpenNode
             {
                 if (id == _nodeId || KeepsAlive(id)) continue;
                 if (CanActivelyBootSlave(id)) BeginActiveSlaveReset(id);
-                else _ = EnqueueNmt(NmtCommand.ResetCommunication, id,
-                    (_slaveVerificationCts ??= new CancellationTokenSource()).Token);
+                else _ = EnqueueNmt(NmtCommand.ResetCommunication, id, BootToken);
             }
         }
 
@@ -110,6 +109,10 @@ internal sealed partial class CanOpenNode
         // callback is only the one just armed.
         _bootDeadline = _deadlines.Arm(TimeSpan.FromMilliseconds(bootMs), OnBootTimeout);
     }
+
+    // A queued Start is valid only for the boot that approved it, even when per-peer
+    // recovery and NMT inhibit are both disabled. A broadcast belongs to the whole boot.
+    private CancellationToken BootToken => (_slaveVerificationCts ??= new CancellationTokenSource()).Token;
 
     private void CancelBootUp()
     {
@@ -259,7 +262,7 @@ internal sealed partial class CanOpenNode
         _slaveStarted[nodeId] = true;
         _slaveBootResults[nodeId] = new SlaveBootResult(nodeId, SlaveBootStatus.StartRequested);
         FinishNmtErrorRecovery(nodeId);
-        _ = EnqueueNmt(NmtCommand.Start, nodeId, PeerBootCancellationEnabled ? SlaveBootToken(nodeId) : default);
+        _ = EnqueueNmt(NmtCommand.Start, nodeId, SlaveBootToken(nodeId));
     }
 
     private void TryFinishBoot()
@@ -300,7 +303,7 @@ internal sealed partial class CanOpenNode
                         _slaveBootResults[id] = new SlaveBootResult(id, SlaveBootStatus.StartRequested);
                     }
                 }
-                SendNmt(NmtCommand.Start, 0);
+                _ = EnqueueNmt(NmtCommand.Start, 0, BootToken);
             }
         }
 
