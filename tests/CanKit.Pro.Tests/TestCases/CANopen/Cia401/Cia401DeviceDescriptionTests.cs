@@ -345,6 +345,7 @@ public class Cia401DeviceDescriptionTests
         rig.Od.ContainsIndex(0x1400).Should().BeFalse();
         rig.Od.ContainsIndex(0x1800).Should().BeFalse();
         await rig.WriteU8Async(0x6200, 0x01, 0x05);
+        rig.Settle(); // The SDO reply can arrive before OnEntriesWritten applies the output levels.
         rig.Device.ReadDigitalOutputs(1).Should().Be(0x05, "the outputs are written over SDO");
 
         await rig.StartAsync();
