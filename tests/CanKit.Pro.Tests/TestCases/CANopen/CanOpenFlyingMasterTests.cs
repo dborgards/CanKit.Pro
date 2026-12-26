@@ -1404,7 +1404,7 @@ public partial class CanOpenFlyingMasterTests : IClassFixture<VirtualAdapterFixt
     /// before the device slot. Otherwise the count, the extra sub-index and the state byte are
     /// values the node refuses.
     /// </summary>
-    private static string NetworkListEds(bool accepted) => $$"""
+    private static string NetworkListEds(bool accepted, byte assignment = 5) => $$"""
         [FileInfo]
         FileName=network-list.eds
         FileVersion=1
@@ -1463,7 +1463,7 @@ public partial class CanOpenFlyingMasterTests : IClassFixture<VirtualAdapterFixt
         ObjectType=0x7
         DataType=0x0007
         AccessType=rw
-        DefaultValue={{(accepted ? 5 : 1)}}
+        DefaultValue={{(accepted ? assignment : 1)}}
         PDOMapping=0
         {{(accepted ? "" : """
 
