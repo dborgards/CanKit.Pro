@@ -82,9 +82,8 @@ internal sealed class SdoReplay : IDisposable
     internal async Task ExpectAsync(string action, int id, params string[] outputs)
     {
         string where = $"step {++_step} after {action}";
-        foreach (var output in outputs)
+        foreach (var expected in outputs.Select(output => $"{id:X3} {output}"))
         {
-            string expected = $"{id:X3} {output}";
             using var guard = new CancellationTokenSource(Guard);
             try
             {
