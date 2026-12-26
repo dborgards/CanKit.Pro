@@ -46,9 +46,21 @@ public partial class CanOpenBootIdentityTests
             ((bool[])BootField(rig.Node, "_slaveIdentityVerifying"))[Slave].Should().BeFalse("no probe may even be queued before reset confirmation"));
         ((bool[])BootField(rig.Node, "_slaveBootResetPending"))[Slave].Should().BeTrue();
         Started(rig, Slave).Should().BeFalse();
+
+        // Only the held reset permits a pending worker. Once released, the probe and Start
+        // must finish at the current protocol time, regardless of thread-pool scheduling.
+        rig.Log.Clear();
+        allowedWait.Dispose();
         gate.Release();
-        await UntilAsync(rig.Clock, rig.Witness, null, () => Started(rig, Slave), 100, "the confirmed reset releases the probe");
+        await QuiesceAsync(rig.Witness, null);
         peer.Requests.Should().Be(1);
+        AssertBootTrace(rig, new[]
+        {
+            "000 82-05",
+            "605 40-00-10-00-00-00-00-00",
+            "585 43-00-10-00-7B-00-00-00",
+            "000 01-05"
+        });
     }
 
     [Theory]
