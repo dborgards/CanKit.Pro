@@ -102,10 +102,14 @@ public partial class CanOpenBootIdentityTests
             Result(rig).Status.Should().Be(SlaveBootStatus.WaitingForErrorControl);
         }
         finally { gate.Release(); allowed?.Dispose(); }
+        // Actor quiescence alone does not guarantee completion of the queued NMT sends.
+        await rig.Node.NmtQueueForTests.WaitAsync(ShortTimeout);
         await QuiesceAsync(rig.Witness, null);
         Started(rig, Slave).Should().BeFalse();
         Started(rig, 6).Should().BeTrue();
         TransmitHeartbeat(rig.Peer, Slave, 0x7F);
+        await QuiesceAsync(rig.Witness, null);
+        await rig.Node.NmtQueueForTests.WaitAsync(ShortTimeout);
         await QuiesceAsync(rig.Witness, null);
         rig.Log.Snapshot().Should().ContainSingle(f => IsNmt(f, NmtCommand.Start, Slave));
     }
