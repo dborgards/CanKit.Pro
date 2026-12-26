@@ -192,6 +192,7 @@ nav:
   - Development:
       - Contributing: contributing.md
       - CANopen conformance strategy: testing/canopen-conformance-strategy.md
+      - CiA 302 support by role: testing/cia302-applicability.md
       - DS312 coverage plan: testing/ds312-coverage-plan.md
       - Release process: release-process.md
       - Supply chain (SBOM): supply-chain.md
