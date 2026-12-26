@@ -364,6 +364,80 @@ public class CanOpenSdoClientSendFailureTests
         data.Should().Equal(1, 2, 3, 4);
     }
 
+    // #730: pause the third segment after its generation check but before the
+    // service forwards it. A partial ACK starts a competing batch on the same node.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Block_Retry_Cannot_Overtake_An_In_Progress_Handoff(bool upload)
+    {
+        using var bus = ControllableBus.EchoCapable(VirtualAdapterFixture.NewSession("sdo-handoff"));
+        using var inner = new CanBusService(bus);
+        using var service = new HeldConfirmationService(inner);
+        using var node = new CanOpenNode(service, 0x7F, new CanOpenNodeOptions(),
+            ownsService: false, timeSource: new ManualTimeSource());
+        int tx = upload ? 0x5FF : 0x611;
+        int rx = upload ? 0x67F : 0x591;
+        var sent = new ConcurrentQueue<byte[]>();
+        using var resume = new ManualResetEventSlim();
+        var original = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var end = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Release the original only once the retry meets the occupied gate.
+        // Without serialization the retry reaches OnTransmitting first instead.
+        node.BeforeOrderedFrameHandoffForTests = gate =>
+        {
+            if (Monitor.TryEnter(gate)) Monitor.Exit(gate);
+            else resume.Set();
+        };
+        service.Hold = frame =>
+        {
+            if (frame.ID == tx && frame.Data.Span[0] == 3)
+            {
+                Answer(bus, rx, new byte[] { 0xA2, 1, 3, 0, 0, 0, 0, 0 });
+                if (!resume.Wait(ShortTimeout)) throw new TimeoutException("Retry did not start.");
+            }
+            return null;
+        };
+        bus.OnTransmitting = frame =>
+        {
+            if (frame.ID != tx) return;
+            var data = frame.Data.ToArray();
+            if (data[0] == 0xC6)
+            {
+                Answer(bus, rx, upload
+                    ? new byte[] { 0xA3, 0, 0, 0, 0, 0, 0, 0 }
+                    : new byte[] { 0xA0, 0, 0x10, 0, 4, 0, 0, 0 });
+                return;
+            }
+            if (data[0] == 0xC1)
+            {
+                Answer(bus, rx, new byte[] { 0xA1, 0, 0, 0, 0, 0, 0, 0 });
+                end.TrySetResult(true);
+                return;
+            }
+            sent.Enqueue(data);
+            if (data[0] == 3) original.TrySetResult(true);
+            if (data[0] == 1 && data[1] == 8) resume.Set(); // fallback if the retry overtakes
+            if (data[0] == 0x83) Answer(bus, rx, new byte[] { 0xA2, 3, 3, 0, 0, 0, 0, 0 });
+        };
+
+        var value = Enumerable.Range(1, 28).Select(i => (byte)i).ToArray();
+        if (upload)
+        {
+            node.ObjectDictionary.AddDomain(0x2100, 0, value, OdAccess.ReadOnly);
+            Answer(bus, rx, SdoBlockFrames.BuildBlockUploadInit(0x2100, 0, clientCrcSupported: false, blockSize: 4, pst: 0));
+            await end.Task.WithTimeoutAsync(ShortTimeout);
+        }
+        else
+        {
+            await node.SdoDownloadAsync(0x11, 0x1000, 0, value, SdoTransferMode.Block).WithTimeoutAsync(ShortTimeout);
+        }
+        await original.Task.WithTimeoutAsync(ShortTimeout);
+        sent.Select(f => f[0]).Should().Equal(1, 2, 3, 1, 2, 0x83);
+        sent.Skip(3).SelectMany(f => f.Skip(1)).Should().Equal(value.Skip(7));
+    }
+
     // #730: a receiver can report a gap as soon as it sees segment 3 without
     // segment 2. Hold 3's local confirmation until the new block is on the bus.
     [Fact]

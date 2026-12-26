@@ -3030,36 +3030,21 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
     /// race behind the subsequent Pre-Operational heartbeat.
     /// </summary>
     internal Task SendOrderedControlFrames(params (uint CobId, byte[] Payload)[] frames)
-        => SendOrderedControlFrames(onSendCompleted: null, frames);
+        => SendOrderedControlFrames(null, null, null, frames);
 
-    /// <summary>
-    /// As above. <paramref name="onSendCompleted"/>, when given, is told once how the batch ended,
-    /// as in <see cref="SendControlFrame"/>, and the batch stops at its first failed frame: the
-    /// transfer those frames belong to is failed then, and its remaining frames would reach the
-    /// peer after the caller may already have started the next transfer with it (#197).
-    /// </summary>
-    private Task SendOrderedControlFrames(Action<CanOpenTransportException?>? onSendCompleted,
-        params (uint CobId, byte[] Payload)[] frames)
-        => SendOrderedControlFrames(onSendCompleted, shouldStop: null, frames);
+    // Observe a competing worker before it tries to enter the handoff gate.
+    internal Action<object>? BeforeOrderedFrameHandoffForTests { get; set; }
 
-    /// <summary>
-    /// As above. <paramref name="shouldStop"/>, when given, is asked before each frame and ends the
-    /// batch without sending the rest: a block transfer sends a whole sub-block as one batch, and
-    /// when the transfer ends meanwhile (the server aborted, the caller cancelled) the segments
-    /// still to go would reach a server that has no session for them any more, and read as
-    /// command specifiers. It runs on the sending task, so it must read thread-safe state only.
-    /// </summary>
-    private Task SendOrderedControlFrames(Action<CanOpenTransportException?>? onSendCompleted,
-        Func<bool>? shouldStop, params (uint CobId, byte[] Payload)[] frames)
-        => SendOrderedControlFrames(onSendCompleted, shouldStop, onFrameConfirmed: null, frames);
-
-    /// <summary>
-    /// As above. <paramref name="onFrameConfirmed"/>, when given, is called on the sending task
-    /// after each frame that was confirmed, so the owner of a long batch can tell progress from
-    /// silence. It must be cheap and thread-safe.
-    /// </summary>
     internal Task SendOrderedControlFrames(Action<CanOpenTransportException?>? onSendCompleted,
         Func<bool>? shouldStop, Action? onFrameConfirmed, params (uint CobId, byte[] Payload)[] frames)
+        => SendOrderedControlFrames(new object(), onSendCompleted, shouldStop, onFrameConfirmed, frames);
+
+    /// <summary>
+    /// Stop at the first failure if the owner needs the outcome (#197). The stop predicate and
+    /// progress callback run on the sending task and must only touch thread-safe state.
+    /// </summary>
+    private Task SendOrderedControlFrames(object handoffGate, Action<CanOpenTransportException?>? onSendCompleted,
+        Func<bool>? shouldStop, Action? onFrameConfirmed, (uint CobId, byte[] Payload)[] frames)
     {
         int generation = Volatile.Read(ref _nodeIdGeneration);
         return Task.Run(async () =>
@@ -3069,21 +3054,30 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
             {
                 foreach (var (cobId, payload) in frames)
                 {
-                    if (shouldStop?.Invoke() == true) return;
                     // The same switch-delay rule as SendControlFrame. A confirmed non-send keeps
                     // the batch moving; the peer's timeout decides a transfer that lost its frames.
                     // Reserved sends finish before a new silence can start.
                     try
                     {
-                        var frame = CanFrame.Classic(unchecked((int)(cobId & 0x1FFF_FFFF)), payload,
-                            isExtendedFrame: (cobId & CanOpenCobId.ExtendedFrameBit) != 0);
-                        if (!TryReserveTransmit(generation))
+                        // Only sending tasks take this gate. A retry must not overtake a segment
+                        // between its generation check and the synchronous call into the service.
+                        // Release before awaiting the echo: the peer may already have answered.
+                        Task<TxConfirmation>? pending;
+                        BeforeOrderedFrameHandoffForTests?.Invoke(handoffGate);
+                        lock (handoffGate)
+                        {
+                            if (shouldStop?.Invoke() == true) return;
+                            var frame = CanFrame.Classic(unchecked((int)(cobId & 0x1FFF_FFFF)), payload,
+                                isExtendedFrame: (cobId & CanOpenCobId.ExtendedFrameBit) != 0);
+                            pending = TryReserveTransmit(generation) ? SendReservedFrame(frame) : null;
+                        }
+                        if (pending is null)
                         {
                             onFrameConfirmed?.Invoke();
                             continue;
                         }
 
-                        var conf = await SendReservedFrame(frame).ConfigureAwait(false);
+                        var conf = await pending.ConfigureAwait(false);
                         if (!conf.Confirmed)
                         {
                             var unconfirmed = new CanOpenTransportException(

@@ -578,7 +578,8 @@ internal sealed partial class CanOpenNode
         // SdoTimeout of bus time still outlasts the timer; SdoTimeout is the remedy there.
         // An early partial ACK can start a retry while the old batch still awaits
         // a local confirmation. Drop its unsent tail before the next handoff (#730).
-        _ = SendOrderedControlFrames(completed, () => session.Tcs.Task.IsCompleted || session.LatestSendId != sendId,
+        _ = SendOrderedControlFrames(session.HandoffGate, completed,
+            () => session.Tcs.Task.IsCompleted || session.LatestSendId != sendId,
             () => PostSdoClientSendOutcome(() =>
             {
                 if (IsLiveBlockSend(session, sendId))
@@ -1140,7 +1141,7 @@ internal sealed partial class CanOpenNode
             generation = ++session.SendGeneration;
             session.HighestSeqnoHandedOver = 0;
         }
-        session.UploadBatch = SendOrderedControlFrames(onSendCompleted: null,
+        session.UploadBatch = SendOrderedControlFrames(session.HandoffGate, onSendCompleted: null,
             shouldStop: () =>
             {
                 lock (session.SendGate)
@@ -1151,7 +1152,7 @@ internal sealed partial class CanOpenNode
                     return false;
                 }
             },
-            frames.ToArray());
+            onFrameConfirmed: null, frames.ToArray());
     }
 
     private void SendBlockUploadEnd(SdoBlockServerSession session)
@@ -1299,6 +1300,8 @@ internal sealed partial class CanOpenNode
         public bool IsDownload { get; }
         public byte[]? Payload { get; set; }
 
+        public readonly object HandoffGate = new();
+
         /// <summary>Numbers this transfer's sends; only the latest can still decide it (#197).</summary>
         public volatile int LatestSendId; // single writer (actor), also read by the sending task
 
@@ -1376,6 +1379,8 @@ internal sealed partial class CanOpenNode
         public int SubBlockStartOffset { get; set; }
         public byte SubBlockLastSeqno { get; set; }
         public int Retransmissions { get; set; }
+
+        public readonly object HandoffGate = new();
 
         /// <summary>Guards <see cref="SendGeneration"/> and <see cref="HighestSeqnoHandedOver"/>,
         /// written on the actor and on the batch's sending task.</summary>
