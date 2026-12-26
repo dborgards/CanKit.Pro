@@ -364,6 +364,70 @@ public class CanOpenSdoClientSendFailureTests
         data.Should().Equal(1, 2, 3, 4);
     }
 
+    // #730: a receiver can report a gap as soon as it sees segment 3 without
+    // segment 2. Hold 3's local confirmation until the new block is on the bus.
+    [Fact]
+    public async Task A_Partial_Ack_Stops_The_Previous_Download_Batch()
+    {
+        using var bus = ControllableBus.EchoCapable(VirtualAdapterFixture.NewSession("sdo-early-ack"));
+        using var inner = new CanBusService(bus);
+        using var service = new HeldConfirmationService(inner);
+        using var client = new CanOpenNode(service, 0x7F, new CanOpenNodeOptions(),
+            ownsService: false, timeSource: new ManualTimeSource());
+        var original = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retry = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retrySeen = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var settled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new ConcurrentQueue<byte[]>();
+        int outcomes = 0;
+        client.AfterSdoClientSendOutcomeForTests = () =>
+        {
+            // Initiate, three segment confirmations, and batch completion.
+            // A stale fourth segment would reach the wire before the fifth outcome.
+            if (++outcomes == 5) settled.TrySetResult(true);
+        };
+        service.Hold = frame =>
+        {
+            if ((uint)frame.ID != 0x611) return null;
+            var data = frame.Data.ToArray();
+            if (data[0] == 0xC6)
+            {
+                Answer(bus, 0x591, new byte[] { 0xA0, 0, 0x10, 0, 4, 0, 0, 0 });
+                return null;
+            }
+            if (data[0] == 0xC1)
+            {
+                Answer(bus, 0x591, new byte[] { 0xA1, 0, 0, 0, 0, 0, 0, 0 });
+                return null;
+            }
+
+            sent.Enqueue(data);
+            if (data[0] == 3)
+            {
+                Answer(bus, 0x591, new byte[] { 0xA2, 1, 3, 0, 0, 0, 0, 0 });
+                return original.Task;
+            }
+            if (data[0] == 1 && data[1] == 8)
+            {
+                retrySeen.TrySetResult(true);
+                return retry.Task;
+            }
+            if (data[0] == 0x83) Answer(bus, 0x591, new byte[] { 0xA2, 3, 3, 0, 0, 0, 0, 0 });
+            return null;
+        };
+
+        var value = Enumerable.Range(1, 28).Select(i => (byte)i).ToArray();
+        var put = client.SdoDownloadAsync(0x11, 0x1000, 0, value, SdoTransferMode.Block);
+        await retrySeen.Task.WithTimeoutAsync(ShortTimeout);
+        original.SetResult(new TxConfirmation { Confirmed = true, Timestamp = DateTime.UtcNow });
+        await settled.Task.WithTimeoutAsync(ShortTimeout);
+        sent.Select(f => f[0]).Should().Equal(1, 2, 3, 1);
+        retry.SetResult(new TxConfirmation { Confirmed = true, Timestamp = DateTime.UtcNow });
+        await put.WithTimeoutAsync(ShortTimeout);
+        sent.Select(f => f[0]).Should().Equal(1, 2, 3, 1, 2, 0x83);
+        sent.Take(1).Concat(sent.Skip(3)).SelectMany(f => f.Skip(1)).Should().Equal(value);
+    }
+
     // C12: the request timer measures how long the server has been silent, and during a sub-block
     // the server has nothing to answer yet. A sub-block that takes longer to send than SdoTimeout
     // (127 segments at 10 kbit/s) used to use the timer up before the ACK could even be asked

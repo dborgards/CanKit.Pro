@@ -406,13 +406,10 @@ public class CanOpenBlockAndGuardingTests : IClassFixture<VirtualAdapterFixture>
     }
 
     // -----------------------------------------------------------------------------------------
-    // FR-CO-004 (CiA 301 §7.2.4.3.10): on a partial sub-block ACK the download client must
-    // rewind to the first unconfirmed segment and retransmit with the ORIGINAL sub-block
-    // seqnos — resending with a restarted seqno=1 would make a compliant peer NACK forever.
-    // Driven by a raw-frame fake server on the third bus.
-    // -----------------------------------------------------------------------------------------
+    // FR-CO-004 (#730): a partial ACK preserves bytes, not sequence numbers.
+    // The next block carries the unconfirmed suffix starting at sequence one.
     [Fact]
-    public async Task Sdo_BlockDownload_Client_Retransmits_With_Original_Seqnos_On_Partial_Ack()
+    public async Task Sdo_BlockDownload_Client_Restarts_Sequence_On_Partial_Ack()
     {
         var session = NewSession();
         using var busA = Open(session, 0);
@@ -441,16 +438,13 @@ public class CanOpenBlockAndGuardingTests : IClassFixture<VirtualAdapterFixture>
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoTx(0x02)),
             SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.ScsBlockDownloadSubBlockAck, lastAckedSeq: 2, nextBlockSize: 3)));
 
-        // The client must rewind and resend starting at seqno 3 with the ORIGINAL numbering
-        // (and re-mark the payload's last segment).
         var resent = tap.Next(ShortTimeout);
-        (resent[0] & 0x7F).Should().Be(3,
-            "the rewind must keep the original sub-block seqno numbering (CiA 301 §7.2.4.3.10)");
+        (resent[0] & 0x7F).Should().Be(1, "the last payload chunk starts a new block");
         (resent[0] & 0x80).Should().Be(0x80, "the payload's final segment must be re-marked as last");
 
         // Full ACK for the sub-block; client then sends End; fake server confirms it.
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoTx(0x02)),
-            SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.ScsBlockDownloadSubBlockAck, lastAckedSeq: 3, nextBlockSize: 3)));
+            SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.ScsBlockDownloadSubBlockAck, lastAckedSeq: 1, nextBlockSize: 3)));
         var end = tap.Next(ShortTimeout);
         (end[0] & 0xC3).Should().Be(SdoBlockFrames.CcsBlockDownloadEndBase);
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoTx(0x02)),
@@ -467,11 +461,9 @@ public class CanOpenBlockAndGuardingTests : IClassFixture<VirtualAdapterFixture>
     }
 
     // -----------------------------------------------------------------------------------------
-    // FR-CO-004 (CiA 301 §7.2.4.3.14): the upload server applies the same rewind-with-original-
-    // seqnos rule when the client partially ACKs a sub-block. Driven by a raw-frame fake client.
-    // -----------------------------------------------------------------------------------------
+    // FR-CO-004 (#730): the same rule applies to the upload server.
     [Fact]
-    public async Task Sdo_BlockUpload_Server_Retransmits_With_Original_Seqnos_On_Partial_Ack()
+    public async Task Sdo_BlockUpload_Server_Restarts_Sequence_On_Partial_Ack()
     {
         var session = NewSession();
         using var busB = Open(session, 1);
@@ -499,15 +491,13 @@ public class CanOpenBlockAndGuardingTests : IClassFixture<VirtualAdapterFixture>
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoRx(0x02)),
             SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.CcsBlockUploadSubBlockAck, lastAckedSeq: 2, nextBlockSize: 3)));
 
-        // The server must rewind and resend seqno 3 with the ORIGINAL numbering.
         var resent = tap.Next(ShortTimeout);
-        (resent[0] & 0x7F).Should().Be(3,
-            "the upload server must keep the original sub-block seqno numbering on rewind");
+        (resent[0] & 0x7F).Should().Be(1, "the last payload chunk starts a new block");
         (resent[0] & 0x80).Should().Be(0x80);
 
         // Full ACK; server sends End; fake client confirms.
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoRx(0x02)),
-            SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.CcsBlockUploadSubBlockAck, lastAckedSeq: 3, nextBlockSize: 3)));
+            SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.CcsBlockUploadSubBlockAck, lastAckedSeq: 1, nextBlockSize: 3)));
         var end = tap.Next(ShortTimeout);
         (end[0] & 0xC3).Should().Be(SdoBlockFrames.ScsBlockUploadEndBase);
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoRx(0x02)),
@@ -520,15 +510,10 @@ public class CanOpenBlockAndGuardingTests : IClassFixture<VirtualAdapterFixture>
     }
 
     // -----------------------------------------------------------------------------------------
-    // FR-CO-004 (#134): the blksize a sub-block confirm carries is for "the following block"
-    // (CiA 301 §7.2.4.3.10). A partial confirm that also shrinks it below ackseq + 1 must not
-    // shrink the retransmission — the client resends the rest of the current sub-block with its
-    // original bound and numbering, and only the following sub-block is the smaller one.
-    // Before the fix the retransmission loop found nothing to send and the transfer waited for
-    // a confirm that could not come.
-    // -----------------------------------------------------------------------------------------
+    // #134 and #730: a new window below the old first missing sequence must
+    // still send data. The retry starts a new block that fits the smaller window.
     [Fact]
-    public async Task Sdo_BlockDownload_Client_Applies_A_Smaller_BlkSize_Only_After_The_Retransmission()
+    public async Task Sdo_BlockDownload_Client_Applies_A_Smaller_BlkSize_On_Retransmission()
     {
         var session = NewSession();
         using var busA = Open(session, 0);
@@ -551,25 +536,25 @@ public class CanOpenBlockAndGuardingTests : IClassFixture<VirtualAdapterFixture>
         for (var i = 0; i < 4; i++) first.Add(tap.Next(ShortTimeout));
         first.Select(s => s[0] & 0x7F).Should().Equal(1, 2, 3, 4);
 
-        // Two confirmed, and "use 2 segments per block from now on" — below the 3 the resend starts at.
+        // Two confirmed, with a window of two for the retry.
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoTx(0x02)),
             SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.ScsBlockDownloadSubBlockAck, lastAckedSeq: 2, nextBlockSize: 2)));
 
         var resent3 = tap.Next(ShortTimeout);
         var resent4 = tap.Next(ShortTimeout);
-        (resent3[0] & 0x7F).Should().Be(3, "the current sub-block keeps its bound and numbering through the retransmission");
-        (resent4[0] & 0x7F).Should().Be(4);
+        (resent3[0] & 0x7F).Should().Be(1, "the retry uses the smaller window immediately");
+        (resent4[0] & 0x7F).Should().Be(2);
         (resent4[0] & 0x80).Should().Be(0, "segment 4 is not the payload's last");
 
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoTx(0x02)),
-            SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.ScsBlockDownloadSubBlockAck, lastAckedSeq: 4, nextBlockSize: 2)));
+            SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.ScsBlockDownloadSubBlockAck, lastAckedSeq: 2, nextBlockSize: 2)));
 
-        // The following sub-block is the smaller one: two segments, the second the payload's last.
+        // The final two chunks follow the two resent chunks.
         var next1 = tap.Next(ShortTimeout);
         var next2 = tap.Next(ShortTimeout);
         (next1[0] & 0x7F).Should().Be(1);
         (next2[0] & 0x7F).Should().Be(2);
-        (next2[0] & 0x80).Should().Be(0x80, "40 bytes are 6 segments: 4 in the first sub-block, 2 in the second");
+        (next2[0] & 0x80).Should().Be(0x80, "the final window carries the last two payload chunks");
 
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoTx(0x02)),
             SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.ScsBlockDownloadSubBlockAck, lastAckedSeq: 2, nextBlockSize: 2)));
@@ -584,10 +569,9 @@ public class CanOpenBlockAndGuardingTests : IClassFixture<VirtualAdapterFixture>
         accepted.Should().Equal(payload);
     }
 
-    // FR-CO-004 (#134): the upload server mirrors it — a partial confirm from the client that
-    // shrinks blksize below ackseq + 1 still gets the rest of the current sub-block resent.
+    // #134 and #730: the upload server must also use the smaller window on retry.
     [Fact]
-    public async Task Sdo_BlockUpload_Server_Applies_A_Smaller_BlkSize_Only_After_The_Retransmission()
+    public async Task Sdo_BlockUpload_Server_Applies_A_Smaller_BlkSize_On_Retransmission()
     {
         var session = NewSession();
         using var busB = Open(session, 1);
@@ -614,17 +598,17 @@ public class CanOpenBlockAndGuardingTests : IClassFixture<VirtualAdapterFixture>
 
         var resent3 = tap.Next(ShortTimeout);
         var resent4 = tap.Next(ShortTimeout);
-        (resent3[0] & 0x7F).Should().Be(3, "the current sub-block keeps its bound and numbering through the retransmission");
-        (resent4[0] & 0x7F).Should().Be(4);
+        (resent3[0] & 0x7F).Should().Be(1, "the retry uses the smaller window immediately");
+        (resent4[0] & 0x7F).Should().Be(2);
 
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoRx(0x02)),
-            SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.CcsBlockUploadSubBlockAck, lastAckedSeq: 4, nextBlockSize: 2)));
+            SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.CcsBlockUploadSubBlockAck, lastAckedSeq: 2, nextBlockSize: 2)));
 
         var next1 = tap.Next(ShortTimeout);
         var next2 = tap.Next(ShortTimeout);
         (next1[0] & 0x7F).Should().Be(1);
         (next2[0] & 0x7F).Should().Be(2);
-        (next2[0] & 0x80).Should().Be(0x80, "the following sub-block is the smaller one and ends the upload");
+        (next2[0] & 0x80).Should().Be(0x80, "the following sub-block ends the upload");
 
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoRx(0x02)),
             SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.CcsBlockUploadSubBlockAck, lastAckedSeq: 2, nextBlockSize: 2)));
@@ -663,22 +647,19 @@ public class CanOpenBlockAndGuardingTests : IClassFixture<VirtualAdapterFixture>
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoTx(0x02)),
             SdoBlockFrames.BuildBlockDownloadInitResponse(0x2100, 0x00, serverCrcSupported: false, blockSize: 3)));
 
-        // First sub-block, then two resumed sub-blocks; the fake server always confirms only
-        // the first segment, so the client exceeds its retry budget and must abort (the abort
-        // frame is the third tap item after the resumed segments).
+        // Confirm one chunk once, then keep requesting the same two segments.
         _ = tap.Next(ShortTimeout); // seq 1
         _ = tap.Next(ShortTimeout); // seq 2
         _ = tap.Next(ShortTimeout); // seq 3
         for (var retry = 0; retry < 2; retry++)
         {
             rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoTx(0x02)),
-                SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.ScsBlockDownloadSubBlockAck, lastAckedSeq: 1, nextBlockSize: 3)));
-            var resumed = tap.Next(ShortTimeout);
-            (resumed[0] & 0x7F).Should().Be(2, "each retry resumes at ackseq + 1 with original seqnos");
-            _ = tap.Next(ShortTimeout); // seq 3 of the resumed sub-block
+                SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.ScsBlockDownloadSubBlockAck, lastAckedSeq: (byte)(retry == 0 ? 1 : 0), nextBlockSize: 3)));
+            tap.Next(ShortTimeout).Should().Equal(0x01, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D);
+            tap.Next(ShortTimeout).Should().Equal(0x82, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0);
         }
         rawBus.Transmit(CanFrame.Classic(unchecked((int)CanOpenCobId.SdoTx(0x02)),
-            SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.ScsBlockDownloadSubBlockAck, lastAckedSeq: 1, nextBlockSize: 3)));
+            SdoBlockFrames.BuildSubBlockAck(SdoBlockFrames.ScsBlockDownloadSubBlockAck, lastAckedSeq: 0, nextBlockSize: 3)));
 
         var abort = tap.Next(ShortTimeout);
         abort[0].Should().Be(0x80, "after the retry budget is exhausted the client must emit an SDO abort");

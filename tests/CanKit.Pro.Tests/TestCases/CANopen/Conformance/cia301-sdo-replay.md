@@ -29,7 +29,8 @@ Rows labelled P record CanKit.Pro policy and are excluded from normative claims.
 | B-LIMIT | .3.9–10, .3.13–14, .3.17 | Both senders offered 0 or 128, both receivers see sequence 0 or 4 in window 3 | Abort 05040002h or 05040003h for the right object |
 | B-NEXT | .3.10, .3.14 | Download C sends 127 segments then accepts size 1, upload S uses size 1 | Sequence restarts at 1 on full ACK, final flag only on last data |
 | B-GAP | .2.10, .2.14, .3.10, .3.14 | Both receivers see 1 then 3, both senders receive ACK 0 then ACK 1 | Acknowledge contiguous prefix, resend all then only missing payload, discard poisoned tail |
-| P-SEQ | #39, #134 | Retry within the same window of 3 after ACK 1 | Original sequence numbers 2 and 3. See limitation below |
+| B-RETRY | .2.10, .2.14, .3.10, .3.14 | Both senders receive two partial ACKs with windows 3 → 2 → 1. Both receivers lose a retry's first segment | Each ACK refers to its own block. Keep confirmed bytes, retry at 1 using the new size, never commit a damaged tail |
+| P-LIMIT | #730, sender options | Send ACK 0 repeatedly, also retry an empty final segment | Default budget permits three retries, then abort 08000000h. Reuse the channel and verify a fresh budget |
 | B-END | .3.11, .3.15–16 | Both receivers negotiate all four CRC combinations, flip one CRC bit with both enabled | No early commit, exact unpadded data or 05040004h and unchanged dictionary |
 | P-IDLE | .3.17, node timeout options | C uploads while S receives a download, segmented or block. Only one progresses at 60 ms | Neither expires at 99 ms. At 100 ms only the idle role aborts with 05040000h. Finish the survivor, reuse the expired channel and advance another 101 ms in silence |
 
@@ -51,24 +52,38 @@ The low byte goes on the wire first.
 ```python
 from binascii import crc_hqx
 assert crc_hqx(b"123456789", 0) == 0x31C3
-for n, crc in [(8, 0x76AC), (14, 0x9B92), (15, 0x513D), (890, 0x1D6F)]:
+for n, crc in [(8, 0x76AC), (14, 0x9B92), (15, 0x513D), (22, 0x8A16), (890, 0x1D6F)]:
     assert crc_hqx(bytes(i % 256 for i in range(1, n + 1)), 0) == crc
 ```
 
+## Retry numbering (#730)
+
+CiA 301 §§7.2.4.2.10 and 7.2.4.2.14 place unconfirmed data in the next
+block. The ACK in §§7.2.4.3.10 and 7.2.4.3.14 counts the preceding block
+and sets the following block size. Apply these rules together. Keep the
+confirmed bytes, start the next sequence at one and use the advertised size
+even if it is smaller than the first missing sequence number (#134).
+
+In the 15-byte fixture after ACK 1, send `01 08 09 0A 0B 0C 0D 0E` and
+`82 0F 00 00 00 00 00 00`. Both receivers must answer ACK 2. On a5e437f
+both answered ACK 1 again. A second loss at the start of the retry instead
+requires ACK 0 without losing the seven bytes already confirmed.
+
+Independent source review of CANopenNode at `9b8beed` confirms the restart in
+the [download client](https://github.com/CANopenNode/CANopenNode/blob/9b8beed8367241e96ac03f916cd5a500bcb2cf23/301/CO_SDOclient.c#L680-L709)
+and [upload server](https://github.com/CANopenNode/CANopenNode/blob/9b8beed8367241e96ac03f916cd5a500bcb2cf23/301/CO_SDOserver.c#L982-L1016).
+The [upload client](https://github.com/CANopenNode/CANopenNode/blob/9b8beed8367241e96ac03f916cd5a500bcb2cf23/301/CO_SDOclient.c#L1658-L1662)
+and [download server](https://github.com/CANopenNode/CANopenNode/blob/9b8beed8367241e96ac03f916cd5a500bcb2cf23/301/CO_SDOserver.c#L1349-L1354)
+also reset the received count before accepting another block.
+The fixtures exercise CanKit.Pro against scripted peers. They require no external stack.
+
 ## Limits
 
-The partial-ACK fixtures test payload recovery under the existing numbering
-policy. §§7.2.4.2.10 and 7.2.4.2.14 describe retry in the next block and
-numbering from one. A separate probe on 546a3f5 found an interoperability
-difference in both receiving roles. To reproduce it in the 15-byte fixture,
-after ACK 1 send `01 08 09 0A 0B 0C 0D 0E` then `82 0F 00 00 00 00 00 00`
-instead of segments 2 and 3. Both receivers respond with ACK 1 again where
-a peer starting a new block would expect ACK 2. The upload stays pending and
-the download retains its old value. P-SEQ records the current convention.
-Conformance for this retry and changes of window size during retry remains open.
-
+The old continuation convention is ambiguous if the first frame of a renumbered
+retry is lost. Accepting both could silently skip data with CRC disabled.
+The receiver therefore expects sequence one on every retry.
 The maximum window is exercised on the download client only. Timeout coverage
 excludes the download client and upload server. Protocol switching, additional
-SDO channels, retransmission limits, cancellation, transport faults and physical
+SDO channels, cancellation, transport faults and physical
 bus timing are outside these scripts. Vector counts do not measure total
 specification coverage or mutation sensitivity.

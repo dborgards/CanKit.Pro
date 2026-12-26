@@ -18,7 +18,9 @@ public class Cia301BlockReplayTests
     private const string One = "0101020304050607";
     private const string Two = "0208090A0B0C0D0E";
     private const string Last = "830F000000000000";
-    private const string Ack = "A203030000000000";
+    private const string RetryOne = "0108090A0B0C0D0E";
+    private const string RetryLast = "820F000000000000";
+    private const string RetryAck = "A202030000000000";
     private const string End = "D93D510000000000";
     private const string Done = "A100000000000000";
 
@@ -46,23 +48,104 @@ public class Cia301BlockReplayTests
             ? r.FromServerAsync(ack, expected) : r.FromClientAsync(ack, expected);
 
         await ConfirmAsync("A200030000000000", One, Two, Last);
-        // Current numbering on a partial ACK is the library policy in #134.
-        await ConfirmAsync("A201030000000000", Two, Last);
-        await ConfirmAsync(Ack, End);
+        await ConfirmAsync("A201030000000000", RetryOne, RetryLast);
+        await ConfirmAsync(RetryAck, End);
         if (put != null) put.IsCompleted.Should().BeFalse();
         await ConfirmAsync(Done);
         if (put != null) await put.WithTimeoutAsync(Guard);
         await r.AdvanceAsync(101);
     }
 
+    private static async Task ConfirmBothAsync(SdoReplay r, string ack, params string[] expected)
+    {
+        await r.FromServerAsync(ack, expected);
+        await r.FromClientAsync(ack, expected);
+    }
+
+    // #730 and #134. Both senders must use the new window immediately. The
+    // second partial ACK is relative to the retry, even after an earlier rewind.
+    [Fact]
+    public async Task Repeated_Partial_Acks_Move_The_Anchor_And_Resize_The_Retry()
+    {
+        using var r = new SdoReplay();
+        var data = Bytes(Data + "10111213141516");
+        r.Node.ObjectDictionary.AddDomain(0x2001, 2, data);
+        var put = r.Node.SdoDownloadAsync(0x11, 0x2001, 2, data, SdoTransferMode.Block);
+        await r.ExpectAsync("22-byte write", Client, "C601200216000000");
+        await r.FromClientAsync(Window, "C601200216000000");
+        await r.FromServerAsync(Window, One, Two, "030F101112131415");
+        await r.FromClientAsync(Start, One, Two, "030F101112131415");
+
+        await ConfirmBothAsync(r, "A201020000000000", RetryOne, "020F101112131415");
+        await ConfirmBothAsync(r, "A201010000000000", "010F101112131415");
+        await ConfirmBothAsync(r, "A201010000000000", "8116000000000000");
+        await ConfirmBothAsync(r, "A201010000000000", "D9168A0000000000");
+        await ConfirmBothAsync(r, Done);
+        await put.WithTimeoutAsync(Guard);
+        await r.AdvanceAsync(101);
+    }
+
+    [Fact]
+    public async Task Both_Senders_Bound_Ack_Zero_And_Release_The_Channel()
+    {
+        using var r = new SdoReplay();
+        r.Node.ObjectDictionary.AddDomain(0x2001, 2, Bytes(Data));
+        var put = r.Node.SdoDownloadAsync(0x11, 0x2001, 2, Bytes(Data), SdoTransferMode.Block);
+        await r.ExpectAsync("write", Client, Size);
+        await r.FromClientAsync(Window, Size);
+        await r.FromServerAsync(Window, One, Two, Last);
+        await r.FromClientAsync(Start, One, Two, Last);
+
+        const string noProgress = "A200010000000000";
+        for (int retry = 0; retry < 3; retry++)
+        {
+            await ConfirmBothAsync(r, noProgress, One);
+        }
+        await ConfirmBothAsync(r, noProgress, "8001200200000008");
+        await AbortedAsync(put, 0x08000000);
+
+        // A fresh transfer on each channel gets a fresh budget and payload.
+        var next = Bytes("0102030405060708");
+        r.Node.ObjectDictionary.WriteRaw(0x2001, 2, next);
+        var retryPut = r.Node.SdoDownloadAsync(0x11, 0x2001, 2, next, SdoTransferMode.Block);
+        await r.ExpectAsync("restart", Client, "C601200208000000");
+        await r.FromClientAsync(Window, "C601200208000000");
+        await r.FromServerAsync(Window, One, "8208000000000000");
+        await r.FromClientAsync(Start, One, "8208000000000000");
+        await ConfirmBothAsync(r, "A201030000000000", "8108000000000000");
+        await ConfirmBothAsync(r, "A201030000000000", "D9AC760000000000");
+        await ConfirmBothAsync(r, Done);
+        await retryPut.WithTimeoutAsync(Guard);
+        await r.AdvanceAsync(101);
+    }
+
+    [Fact]
+    public async Task Ack_Zero_Retries_Even_The_Empty_Final_Segment()
+    {
+        using var r = new SdoReplay();
+        byte[] empty = [];
+        r.Node.ObjectDictionary.AddDomain(0x2001, 2, empty);
+        var put = r.Node.SdoDownloadAsync(0x11, 0x2001, 2, empty, SdoTransferMode.Block);
+        await r.ExpectAsync("empty write", Client, "C601200200000000");
+        await r.FromClientAsync(Window, "C601200200000000");
+        await r.FromServerAsync(Window, "8100000000000000");
+        await r.FromClientAsync(Start, "8100000000000000");
+        await ConfirmBothAsync(r, "A200010000000000", "8100000000000000");
+        await ConfirmBothAsync(r, "A201010000000000", "DD00000000000000");
+        await ConfirmBothAsync(r, Done);
+        await put.WithTimeoutAsync(Guard);
+        await r.AdvanceAsync(101);
+    }
+
     [Theory]
+    [InlineData(true, true, End, Done, true)]
     [InlineData(true, true, End, Done)]
     [InlineData(true, true, "D93C510000000000", "8001200204000405")] // flipped CRC bit
     [InlineData(true, false, "D900000000000000", Done)]
     [InlineData(false, true, "D900000000000000", Done)]
     [InlineData(false, false, "D900000000000000", Done)]
     public async Task Receivers_Acknowledge_Contiguous_Prefix_And_Validate_End(
-        bool localCrc, bool peerCrc, string end, string result)
+        bool localCrc, bool peerCrc, string end, string result, bool loseRetryStart = false)
     {
         using var r = new SdoReplay(crc: localCrc);
         var od = r.Node.ObjectDictionary;
@@ -84,8 +167,11 @@ public class Cia301BlockReplayTests
 
         await SegmentAsync(One);
         await SegmentAsync("83FF000000000000", "A201030000000000"); // missing 2
-        await SegmentAsync(Two);
-        await SegmentAsync(Last, Ack);
+        // Lose the first segment of the retry as well. ACK 0 refers only to
+        // this block. It must neither erase nor count the first seven bytes.
+        if (loseRetryStart) await SegmentAsync(RetryLast, "A200030000000000");
+        await SegmentAsync(RetryOne);
+        await SegmentAsync(RetryLast, RetryAck);
         await r.FromServerAsync(end, result);
         await r.FromClientAsync(end, result);
         if (result == Done)

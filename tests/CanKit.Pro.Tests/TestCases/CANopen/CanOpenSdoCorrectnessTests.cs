@@ -594,7 +594,7 @@ public class CanOpenSdoCorrectnessTests : IClassFixture<VirtualAdapterFixture>
     // received successfully during the last block download" tells the client where to resume;
     // before the fix every segment after the gap drew its own confirm — up to 126 for one lost
     // frame. The discriminator is the *second* control frame the server sends: with the fix it
-    // is the confirm of the retransmitted remainder (ackseq 5); under the bug it is the second
+    // is the confirm of the retransmitted remainder (ackseq 3); under the bug it is the second
     // NACK (ackseq 2), already on the wire before the retransmission started.
     // -----------------------------------------------------------------------------------------
     [Fact]
@@ -616,8 +616,8 @@ public class CanOpenSdoCorrectnessTests : IClassFixture<VirtualAdapterFixture>
         (initResp[0] & 0xE3).Should().Be(SdoBlockFrames.ScsBlockDownloadInitResponseBase);
         initResp[4].Should().Be(5, "the server announces its blksize");
 
-        byte[] Segment(int seqno, bool lastOverall) => SdoBlockFrames.BuildSegment(
-            (byte)seqno, isLastSegment: lastOverall, payload.AsSpan((seqno - 1) * 7, 7));
+        byte[] Segment(int seqno, bool lastOverall, int accepted = 0) => SdoBlockFrames.BuildSegment(
+            (byte)seqno, isLastSegment: lastOverall, payload.AsSpan((accepted + seqno - 1) * 7, 7));
 
         // Sub-block with segment 3 lost: 1, 2, 4, 5 (c = 1).
         Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(1, false));
@@ -630,14 +630,14 @@ public class CanOpenSdoCorrectnessTests : IClassFixture<VirtualAdapterFixture>
         SdoBlockFrames.ReadSubBlockAck(confirm).Should().Be(((byte)2, (byte)5),
             "ackseq is the last segment received successfully, and the blksize is unchanged");
 
-        // Retransmission from ackseq + 1 with the original numbering.
-        Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(3, false));
-        Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(4, false));
-        Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(5, true));
+        // The retry carries payload segments 3..5 as sequences 1..3 (#730).
+        Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(1, false, accepted: 2));
+        Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(2, false, accepted: 2));
+        Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(3, true, accepted: 2));
 
         var confirm2 = tap.Next(ShortTimeout);
         confirm2[0].Should().Be(SdoBlockFrames.ScsBlockDownloadSubBlockAck);
-        SdoBlockFrames.ReadSubBlockAck(confirm2).AckSeq.Should().Be(5,
+        SdoBlockFrames.ReadSubBlockAck(confirm2).AckSeq.Should().Be(3,
             "the damaged sub-block drew exactly one confirm, so the next control frame confirms the retransmission");
 
         Send(rawBus, CanOpenCobId.SdoRx(0x02), SdoBlockFrames.BuildEnd(
@@ -667,8 +667,8 @@ public class CanOpenSdoCorrectnessTests : IClassFixture<VirtualAdapterFixture>
             0x2100, 0x00, clientCrcSupported: false, sizeIndicated: true, totalSize: 21));
         (tap.Next(ShortTimeout)[0] & 0xE3).Should().Be(SdoBlockFrames.ScsBlockDownloadInitResponseBase);
 
-        byte[] Segment(int seqno, bool lastOverall) => SdoBlockFrames.BuildSegment(
-            (byte)seqno, isLastSegment: lastOverall, payload.AsSpan((seqno - 1) * 7, 7));
+        byte[] Segment(int seqno, bool lastOverall, int accepted = 0) => SdoBlockFrames.BuildSegment(
+            (byte)seqno, isLastSegment: lastOverall, payload.AsSpan((accepted + seqno - 1) * 7, 7));
 
         Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(1, false));
         // Segment 2 is lost; what arrives instead is a segment numbered 33, whose byte 0 (0x21)
@@ -683,9 +683,9 @@ public class CanOpenSdoCorrectnessTests : IClassFixture<VirtualAdapterFixture>
             "the session must survive a segment that merely looks like an initiate");
         SdoBlockFrames.ReadSubBlockAck(confirm).AckSeq.Should().Be(1);
 
-        Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(2, false));
-        Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(3, true));
-        SdoBlockFrames.ReadSubBlockAck(tap.Next(ShortTimeout)).AckSeq.Should().Be(3);
+        Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(1, false, accepted: 1));
+        Send(rawBus, CanOpenCobId.SdoRx(0x02), Segment(2, true, accepted: 1));
+        SdoBlockFrames.ReadSubBlockAck(tap.Next(ShortTimeout)).AckSeq.Should().Be(2);
 
         Send(rawBus, CanOpenCobId.SdoRx(0x02), SdoBlockFrames.BuildEnd(
             SdoBlockFrames.CcsBlockDownloadEndBase, unusedBytesInLastSegment: 0, crc: 0));
@@ -727,7 +727,7 @@ public class CanOpenSdoCorrectnessTests : IClassFixture<VirtualAdapterFixture>
     // FR-CO-004 (#39): the block-upload client receives segments the same way, with its own
     // confirm (CiA 301 §7.2.4.3.14, Figure 32), and had the same storm. Same discriminator as
     // the server test: the second control frame after the damaged sub-block confirms the
-    // retransmission (ackseq 5), not the gap again.
+    // retransmission (ackseq 3), not the gap again.
     [Fact]
     public async Task Sdo_BlockUpload_Client_Confirms_A_Damaged_SubBlock_Once_And_Completes_After_Retransmission()
     {
@@ -751,8 +751,8 @@ public class CanOpenSdoCorrectnessTests : IClassFixture<VirtualAdapterFixture>
             0x2100, 0x00, serverCrcSupported: false, sizeIndicated: true, totalSize: 35));
         tap.Next(ShortTimeout)[0].Should().Be(SdoBlockFrames.CcsBlockUploadStart);
 
-        byte[] Segment(int seqno, bool lastOverall) => SdoBlockFrames.BuildSegment(
-            (byte)seqno, isLastSegment: lastOverall, payload.AsSpan((seqno - 1) * 7, 7));
+        byte[] Segment(int seqno, bool lastOverall, int accepted = 0) => SdoBlockFrames.BuildSegment(
+            (byte)seqno, isLastSegment: lastOverall, payload.AsSpan((accepted + seqno - 1) * 7, 7));
 
         Send(rawBus, CanOpenCobId.SdoTx(0x11), Segment(1, false));
         Send(rawBus, CanOpenCobId.SdoTx(0x11), Segment(2, false));
@@ -763,13 +763,13 @@ public class CanOpenSdoCorrectnessTests : IClassFixture<VirtualAdapterFixture>
         confirm[0].Should().Be(SdoBlockFrames.CcsBlockUploadSubBlockAck);
         SdoBlockFrames.ReadSubBlockAck(confirm).Should().Be(((byte)2, (byte)5));
 
-        Send(rawBus, CanOpenCobId.SdoTx(0x11), Segment(3, false));
-        Send(rawBus, CanOpenCobId.SdoTx(0x11), Segment(4, false));
-        Send(rawBus, CanOpenCobId.SdoTx(0x11), Segment(5, true));
+        Send(rawBus, CanOpenCobId.SdoTx(0x11), Segment(1, false, accepted: 2));
+        Send(rawBus, CanOpenCobId.SdoTx(0x11), Segment(2, false, accepted: 2));
+        Send(rawBus, CanOpenCobId.SdoTx(0x11), Segment(3, true, accepted: 2));
 
         var confirm2 = tap.Next(ShortTimeout);
         confirm2[0].Should().Be(SdoBlockFrames.CcsBlockUploadSubBlockAck);
-        SdoBlockFrames.ReadSubBlockAck(confirm2).AckSeq.Should().Be(5,
+        SdoBlockFrames.ReadSubBlockAck(confirm2).AckSeq.Should().Be(3,
             "the damaged sub-block drew exactly one confirm, so the next control frame confirms the retransmission");
 
         Send(rawBus, CanOpenCobId.SdoTx(0x11), SdoBlockFrames.BuildEnd(
