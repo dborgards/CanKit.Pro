@@ -5,6 +5,7 @@ This strategy defines how to build and maintain conformance evidence for
 It is a plan, not a declaration that the current packages or runner pass CiA 312.
 The [coverage plan](ds312-coverage-plan.md) records the source clauses, existing test
 entry points, gaps and implementation order.
+For network management and configuration, see [CiA 302 support by role](cia302-applicability.md).
 
 ## 1. Normative scope and version baseline
 
