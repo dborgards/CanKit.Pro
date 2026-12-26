@@ -393,13 +393,12 @@ internal sealed partial class CanOpenNode
             case Co.FlyingMasterTiming:
                 return ValidateFlyingMasterTimingWrite(subindex, value);
             case Co.SlaveAssignment:
-                return ValidateSlaveAssignmentWrite(subindex, value);
             case >= Co.ExpectedDeviceType and <= Co.ExpectedSerialNumber:
             case Co.ExpectedConfigurationDate or Co.ExpectedConfigurationTime when BootConfigurationEnabled:
-                return ValidateSlaveAssignmentWrite(subindex, value);
+                return ValidateBootArrayWrite(index, subindex, value);
             case Co.RestoreConfiguration when _options.EnableBootConfigurationDownload:
                 if (value[0] > CanOpenCobId.MaxNodeId) return OdWriteDecision.Reject(SdoAbortCode.ValueRangeExceeded);
-                return ValidateSlaveAssignmentWrite(subindex, value);
+                return ValidateBootArrayWrite(index, subindex, value);
             case Co.RequestNmt:
                 return ValidateRequestNmtWrite(subindex, value);
             case Co.BootTime:

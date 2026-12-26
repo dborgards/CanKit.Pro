@@ -258,7 +258,7 @@ download is answered with the CiA 301 abort code; a rejected local write throws
 | `0607 0010h` | Mapping bit length 0 or above 64 |
 | `0607 0012h` / `0607 0013h` | Download of the wrong width for the object — `sub0` of a mapping record is UNSIGNED8 |
 | `0609 0011h` | Sub-index `04h` of a PDO communication record, or any other absent sub-index |
-| `0609 0030h` | Reserved transmission type; bit 29 set on SYNC/EMCY; bit 30 of `1014h` set; restricted CAN-ID; CAN-ID changed while the object is valid; inhibit time or SYNC start changed while the PDO is valid; reserved mapping count `41h`–`FDh`; flying-master priority above 2; device time slot 0; a priority time slot that is not greater than 127 times the device time slot; a `1F82h` request that is not a known NMT state, or that names a node which is not assigned |
+| `0609 0030h` | Change to bit 5 or 6 of `1F81h`, reserved transmission type; bit 29 set on SYNC/EMCY; bit 30 of `1014h` set; restricted CAN-ID; CAN-ID changed while the object is valid; inhibit time or SYNC start changed while the PDO is valid; reserved mapping count `41h`–`FDh`; flying-master priority above 2; device time slot 0; a priority time slot that is not greater than 127 times the device time slot; a `1F82h` request that is not a known NMT state, or that names a node which is not assigned |
 | `0800 0020h` | Wrong signature written to `1010h:01` / `1011h:01` |
 | `0800 0022h` | SDO server session open when the node entered Stopped or was reset; `1F82h` written while this node is not the active NMT master |
 | `0800 0024h` | Upload of an entry of `1003h` above its count |
@@ -2248,6 +2248,13 @@ Sub-index 0 is constant 127. Each other sub-index is the node-id, an UNSIGNED32:
 | 2 | The master may boot it: after it is seen, NMT Start is sent. |
 | 3 | Mandatory. The master does not finish boot-up until this slave has been seen. |
 | 4 | Keep-alive. The initial per-slave Reset Communication is skipped. With `EnableBootKeepAlive`, a verified non-Operational state subsequently requires Reset Communication. |
+
+The master does not implement software verification (bit 5) or software update
+(bit 6). Changing either bit aborts the entire write with `0609 0030h` (CiA 302-2
+§6.3). The assignment stays unchanged and the current boot continues. When an
+EDS or DCF supplies such a value, the loader keeps the default for that entry
+and reports `Corrected` with the same abort code. Check the load report before
+starting the master.
 
 The initial individual Reset Communication pass includes all node IDs 1–127, even
 entries outside the assigned slave list, excluding the master itself and bit-4

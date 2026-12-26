@@ -5,9 +5,9 @@
 [275ec463](https://github.com/dborgards/CanKit.Pro/tree/275ec463731890b9e2cdc5cdc247b3b50fdafd3f)
 
 CanKit.Pro can elect an NMT master, boot assigned devices and apply a configuration.
-An SDO client can also access a separate configuration manager. **Do not rely on
-`1F81h` bits 5 and 6 for software checks.** This revision accepts those settings
-and can start the device without checking its software.
+An SDO client can also access a separate configuration manager. The master has
+no software verification or update service. Since [#722](https://github.com/dborgards/CanKit.Pro/issues/722),
+attempts to change `1F81h` bits 5 or 6 abort. The trace below records the earlier behaviour.
 
 ## Reading the inventory
 
@@ -82,12 +82,11 @@ search. No pass or failure is assigned to these parts.
 
 ## Findings and follow-up order
 
-### P1 · Reject unsupported software settings
+### Resolved · Unsupported software settings
 
-[Bug #722](https://github.com/dborgards/CanKit.Pro/issues/722) tracks this defect.
-Part 2 §6.3 requires an abort on attempts to change unsupported functionality.
-The [assignment validator][boot] accepts changes to bits 5 and 6. The boot path has
-no corresponding program check. This leaves an acknowledged setting with no effect.
+At the review baseline, the [assignment validator][boot] accepted changes to
+bits 5 and 6 without a corresponding program check. Part 2 §6.3 requires an
+abort on attempts to change unsupported functionality.
 
 A disposable virtual-bus probe used the unchanged library at the review baseline.
 Configure flying master 10h with priority zero. Set `1F81h:05 = 00000005h`
@@ -101,11 +100,13 @@ Perform the following exchange in order. All identifiers and data bytes are hexa
 | Announce node 5 as Pre-operational | `705 7F` | `000 01 05` without any intervening SDO request to node 5 |
 
 Fresh runs with low bytes `45` and `65` also succeeded and read back unchanged.
-The control value `05` produced the same Start. Add an explicit requirement alongside
-032. Test the supported control, each changed bit and both together. Require abort
-`08000000h` or `06090030h`, preservation of the old assignment and no restart caused
-by the rejected write. Define how incompatible EDS/DCF defaults are reported separately.
-Implementing a firmware update mechanism is a different decision.
+The control value `05` produced the same Start.
+
+Under FR-CO-032 the three unsupported edits now return `590 80 81 1F 05 30 00 09 06`.
+The original `05` remains readable and the running boot continues without a reset.
+The device description loader keeps the default for an incompatible entry and
+reports `Corrected` with `06090030h`. The regression cases in
+`CanOpenFlyingMasterTests.SlaveAssignment.cs` are separate from the replay counts below.
 
 ### P1 · Resolve the master profile and defaults
 

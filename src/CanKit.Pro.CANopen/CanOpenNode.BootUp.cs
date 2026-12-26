@@ -583,11 +583,17 @@ internal sealed partial class CanOpenNode
         TryFinishBoot();
     }
 
-    private OdWriteDecision ValidateSlaveAssignmentWrite(byte subindex, byte[] value)
+    private OdWriteDecision ValidateBootArrayWrite(ushort index, byte subindex, byte[] value)
     {
         if (subindex == 0) return OdWriteDecision.Reject(SdoAbortCode.AttemptWriteReadOnly);
         if (subindex > CanOpenCobId.MaxNodeId) return OdWriteDecision.Reject(SdoAbortCode.SubIndexDoesNotExist);
-        if (value.Length != 4) return OdWriteDecision.Accept;
+
+        // CiA 302-2 §6.3: reject changes to unsupported software verification (5) or update (6)
+        // before storing the assignment. A stored write would restart the active master's boot.
+        const uint softwareBits = (1u << 5) | (1u << 6);
+        if (index == Co.SlaveAssignment && _od.TryReadUnsigned(index, subindex, out uint current)
+            && ((current ^ value[0]) & softwareBits) != 0)
+            return OdWriteDecision.Reject(SdoAbortCode.ValueRangeExceeded);
         return OdWriteDecision.Accept;
     }
 
