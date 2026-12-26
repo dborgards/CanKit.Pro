@@ -3036,9 +3036,13 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
     internal Action<Task>? OrderedFrameTurnForTests { get; set; }
     internal Action<Task>? OrderedFrameSendForTests { get; set; }
 
-    internal Task SendOrderedControlFrames(Action<CanOpenTransportException?>? onSendCompleted,
+    internal async Task SendOrderedControlFrames(Action<CanOpenTransportException?>? onSendCompleted,
         Func<bool>? shouldStop, Action? onFrameConfirmed, params (uint CobId, byte[] Payload)[] frames)
-        => SendOrderedControlFrames(new SemaphoreSlim(1, 1), onSendCompleted, shouldStop, onFrameConfirmed, frames);
+    {
+        using var handoffGate = new SemaphoreSlim(1, 1);
+        await SendOrderedControlFrames(handoffGate, onSendCompleted, shouldStop, onFrameConfirmed, frames)
+            .ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Stop at the first failure if the owner needs the outcome (#197). The stop predicate and
