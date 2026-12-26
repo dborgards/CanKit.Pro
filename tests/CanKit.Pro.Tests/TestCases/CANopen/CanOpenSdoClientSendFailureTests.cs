@@ -367,11 +367,15 @@ public class CanOpenSdoClientSendFailureTests
     // #730: pause the third segment after its generation check but before the
     // service forwards it. A partial ACK starts a competing batch on the same node.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_Block_Retry_Cannot_Overtake_An_In_Progress_Handoff(bool upload)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task A_Block_Retry_Cannot_Overtake_An_In_Progress_Handoff(bool upload, bool asyncDriver)
     {
-        using var bus = ControllableBus.EchoCapable(VirtualAdapterFixture.NewSession("sdo-handoff"));
+        var session = VirtualAdapterFixture.NewSession("sdo-handoff");
+        using var bus = !asyncDriver ? ControllableBus.EchoCapable(session)
+            : upload ? ControllableBus.Plain(session) : ControllableBus.FlaggedEchoInNormalMode(session);
         using var inner = new CanBusService(bus);
         using var service = new HeldConfirmationService(inner);
         using var node = new CanOpenNode(service, 0x7F, new CanOpenNodeOptions(),
@@ -383,22 +387,50 @@ public class CanOpenSdoClientSendFailureTests
         var original = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var end = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        var accept = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Resume()
+        {
+            resume.Set();
+            accept.TrySetResult(true);
+        }
+
         // Release the original only once the retry meets the occupied gate.
         // Without serialization the retry reaches OnTransmitting first instead.
-        node.BeforeOrderedFrameHandoffForTests = gate =>
+        node.OrderedFrameTurnForTests = turn =>
         {
-            if (Monitor.TryEnter(gate)) Monitor.Exit(gate);
-            else resume.Set();
+            if (!turn.IsCompleted) Resume();
         };
-        service.Hold = frame =>
+        void PartialAck() => Answer(bus, rx, new byte[] { 0xA2, 1, 3, 0, 0, 0, 0, 0 });
+        bool Third(CanFrame frame) => frame.ID == tx && frame.Data.Span[0] == 3;
+        if (asyncDriver)
         {
-            if (frame.ID == tx && frame.Data.Span[0] == 3)
+            // In normal mode only segment 3 returns an incomplete TransmitAsync.
+            // Issue the ACK when the service has begun waiting for acceptance.
+            inner.ArmConfirmTimeout = (source, _) => source.CancelAfter(ShortTimeout + ShortTimeout);
+            node.OrderedFrameSendForTests = send =>
             {
-                Answer(bus, rx, new byte[] { 0xA2, 1, 3, 0, 0, 0, 0, 0 });
-                if (!resume.Wait(ShortTimeout)) throw new TimeoutException("Retry did not start.");
+                if (!send.IsCompleted) PartialAck();
+            };
+            bus.TransmitAsyncOverride = frame => Third(frame) ? AcceptLater(frame) : null;
+
+            async Task<int> AcceptLater(CanFrame frame)
+            {
+                await accept.Task.WithTimeoutAsync(ShortTimeout);
+                return bus.Transmit(frame);
             }
-            return null;
-        };
+        }
+        else
+        {
+            service.Hold = frame =>
+            {
+                if (Third(frame))
+                {
+                    PartialAck();
+                    if (!resume.Wait(ShortTimeout)) throw new TimeoutException("Retry did not start.");
+                }
+                return null;
+            };
+        }
         bus.OnTransmitting = frame =>
         {
             if (frame.ID != tx) return;
@@ -418,7 +450,7 @@ public class CanOpenSdoClientSendFailureTests
             }
             sent.Enqueue(data);
             if (data[0] == 3) original.TrySetResult(true);
-            if (data[0] == 1 && data[1] == 8) resume.Set(); // fallback if the retry overtakes
+            if (data[0] == 1 && data[1] == 8) Resume(); // fallback if the retry overtakes
             if (data[0] == 0x83) Answer(bus, rx, new byte[] { 0xA2, 3, 3, 0, 0, 0, 0, 0 });
         };
 

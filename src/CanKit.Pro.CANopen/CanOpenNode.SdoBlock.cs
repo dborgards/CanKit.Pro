@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using CanKit.Pro.CANopen.Nmt;
 using CanKit.Pro.CANopen.Sdo;
@@ -1300,7 +1301,7 @@ internal sealed partial class CanOpenNode
         public bool IsDownload { get; }
         public byte[]? Payload { get; set; }
 
-        public readonly object HandoffGate = new();
+        public readonly SemaphoreSlim HandoffGate = new(1, 1);
 
         /// <summary>Numbers this transfer's sends; only the latest can still decide it (#197).</summary>
         public volatile int LatestSendId; // single writer (actor), also read by the sending task
@@ -1380,7 +1381,7 @@ internal sealed partial class CanOpenNode
         public byte SubBlockLastSeqno { get; set; }
         public int Retransmissions { get; set; }
 
-        public readonly object HandoffGate = new();
+        public readonly SemaphoreSlim HandoffGate = new(1, 1);
 
         /// <summary>Guards <see cref="SendGeneration"/> and <see cref="HighestSeqnoHandedOver"/>,
         /// written on the actor and on the batch's sending task.</summary>

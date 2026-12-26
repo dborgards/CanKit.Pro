@@ -3032,18 +3032,19 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
     internal Task SendOrderedControlFrames(params (uint CobId, byte[] Payload)[] frames)
         => SendOrderedControlFrames(null, null, null, frames);
 
-    // Observe a competing worker before it tries to enter the handoff gate.
-    internal Action<object>? BeforeOrderedFrameHandoffForTests { get; set; }
+    // Distinguish a worker queued behind another batch from one awaiting the driver.
+    internal Action<Task>? OrderedFrameTurnForTests { get; set; }
+    internal Action<Task>? OrderedFrameSendForTests { get; set; }
 
     internal Task SendOrderedControlFrames(Action<CanOpenTransportException?>? onSendCompleted,
         Func<bool>? shouldStop, Action? onFrameConfirmed, params (uint CobId, byte[] Payload)[] frames)
-        => SendOrderedControlFrames(new object(), onSendCompleted, shouldStop, onFrameConfirmed, frames);
+        => SendOrderedControlFrames(new SemaphoreSlim(1, 1), onSendCompleted, shouldStop, onFrameConfirmed, frames);
 
     /// <summary>
     /// Stop at the first failure if the owner needs the outcome (#197). The stop predicate and
     /// progress callback run on the sending task and must only touch thread-safe state.
     /// </summary>
-    private Task SendOrderedControlFrames(object handoffGate, Action<CanOpenTransportException?>? onSendCompleted,
+    private Task SendOrderedControlFrames(SemaphoreSlim handoffGate, Action<CanOpenTransportException?>? onSendCompleted,
         Func<bool>? shouldStop, Action? onFrameConfirmed, (uint CobId, byte[] Payload)[] frames)
     {
         int generation = Volatile.Read(ref _nodeIdGeneration);
@@ -3060,24 +3061,44 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
                     try
                     {
                         // Only sending tasks take this gate. A retry must not overtake a segment
-                        // between its generation check and the synchronous call into the service.
-                        // Release before awaiting the echo: the peer may already have answered.
-                        Task<TxConfirmation>? pending;
-                        BeforeOrderedFrameHandoffForTests?.Invoke(handoffGate);
-                        lock (handoffGate)
+                        // between its generation check and driver acceptance (#730).
+                        var turn = handoffGate.WaitAsync();
+                        OrderedFrameTurnForTests?.Invoke(turn);
+                        await turn.ConfigureAwait(false);
+                        bool ownsTurn = true;
+                        TxConfirmation? result = null;
+                        try
                         {
                             if (shouldStop?.Invoke() == true) return;
                             var frame = CanFrame.Classic(unchecked((int)(cobId & 0x1FFF_FFFF)), payload,
                                 isExtendedFrame: (cobId & CanOpenCobId.ExtendedFrameBit) != 0);
-                            pending = TryReserveTransmit(generation) ? SendReservedFrame(frame) : null;
+                            // FR-RAW-031 uses synchronous Transmit and then waits for an echo.
+                            // FR-RAW-032 may still be awaiting TransmitAsync when the call returns.
+                            var options = _service.Bus.Options;
+                            bool usesEcho = options.Features.HasFlag(CanFeature.Echo)
+                                && options.WorkMode == ChannelWorkMode.Echo;
+                            if (TryReserveTransmit(generation))
+                            {
+                                var pending = SendReservedFrame(frame);
+                                if (usesEcho)
+                                {
+                                    ownsTurn = false;
+                                    handoffGate.Release();
+                                }
+                                OrderedFrameSendForTests?.Invoke(pending);
+                                result = await pending.ConfigureAwait(false);
+                            }
                         }
-                        if (pending is null)
+                        finally
+                        {
+                            if (ownsTurn) handoffGate.Release();
+                        }
+                        if (result is not { } conf)
                         {
                             onFrameConfirmed?.Invoke();
                             continue;
                         }
 
-                        var conf = await pending.ConfigureAwait(false);
                         if (!conf.Confirmed)
                         {
                             var unconfirmed = new CanOpenTransportException(
