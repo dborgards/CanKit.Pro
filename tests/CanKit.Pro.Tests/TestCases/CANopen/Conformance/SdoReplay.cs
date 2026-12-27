@@ -15,14 +15,14 @@ namespace CanKit.Pro.Tests.TestCases.CANopen.Conformance;
 
 // One real node (2Ah), raw peers and a single ordered transcript across both SDO roles.
 // Literal frames in the tests are independent of the production codecs.
-internal sealed class SdoReplay : IDisposable
+internal sealed partial class SdoReplay : IDisposable
 {
     internal static readonly TimeSpan Guard = TimeSpan.FromSeconds(5);
     internal const int Client = 0x611;
     internal const int Server = 0x5AA;
     private readonly ManualTimeSource _clock = new();
     private readonly ControllableBus _bus = ControllableBus.EchoCapable(VirtualAdapterFixture.NewSession("cia301-sdo"));
-    private readonly Channel<string> _wire = Channel.CreateUnbounded<string>();
+    private readonly Channel<Wire> _wire = Channel.CreateUnbounded<Wire>();
     private readonly SemaphoreSlim _sync = new(0);
     private int _step;
 
@@ -33,7 +33,7 @@ internal sealed class SdoReplay : IDisposable
         _bus.OnTransmitting = frame =>
         {
             if ((uint)frame.ID != 0x72A) // boot-up
-                _wire.Writer.TryWrite($"{frame.ID:X3} {Hex(frame.Data.ToArray())}");
+                _wire.Writer.TryWrite(new Wire((uint)frame.ID, Hex(frame.Data.ToArray())));
         };
         Node = new CanOpenNode(new CanBusService(_bus), 0x2A, new CanOpenNodeOptions
         {
@@ -59,18 +59,23 @@ internal sealed class SdoReplay : IDisposable
 
     private async Task ReceiveAsync(int id, string input, int outputId, string[] outputs)
     {
+        await InjectAsync(id, input, outputs.Length == 0, CancellationToken.None);
+        await ExpectAsync($"{id:X3} {input}", outputId, outputs);
+    }
+
+    private async Task InjectAsync(int id, string input, bool fence, CancellationToken stop)
+    {
         input.Length.Should().Be(16);
         using var frame = CanFrame.Classic(id, Bytes(input));
         _bus.RaiseObserved(frame, isEcho: false);
-        if (outputs.Length == 0)
+        if (fence)
         {
             // The asynchronous reader may not yet have posted the SDO to the actor.
             // A following SYNC fences that reader before we assert silence.
             using var witness = CanFrame.Classic(0x80, Array.Empty<byte>());
             _bus.RaiseObserved(witness, isEcho: false);
-            await _sync.WaitAsync().WithTimeoutAsync(Guard);
+            await _sync.WaitAsync(stop).WithTimeoutAsync(Guard);
         }
-        await ExpectAsync($"{id:X3} {input}", outputId, outputs);
     }
 
     internal Task AdvanceAsync(int ms, int id = 0, params string[] outputs)
@@ -82,7 +87,7 @@ internal sealed class SdoReplay : IDisposable
     internal async Task ExpectAsync(string action, int id, params string[] outputs)
     {
         string where = $"step {++_step} after {action}";
-        foreach (var expected in outputs.Select(output => $"{id:X3} {output}"))
+        foreach (var expected in outputs.Select(output => new Wire((uint)id, output)))
         {
             using var guard = new CancellationTokenSource(Guard);
             try

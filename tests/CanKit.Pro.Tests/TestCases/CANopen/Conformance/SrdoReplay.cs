@@ -13,7 +13,7 @@ namespace CanKit.Pro.Tests.TestCases.CANopen.Conformance;
 
 // FR-CO-061. The bus stamps real subscription entries on the same manual clock as the
 // passive monitor. All script times are ticks relative to a nonzero host epoch.
-internal sealed class SrdoReplay : IDisposable
+internal sealed partial class SrdoReplay : IDisposable
 {
     internal const long Ms = TimeSpan.TicksPerMillisecond;
     private const long Epoch = TimeSpan.TicksPerSecond;
