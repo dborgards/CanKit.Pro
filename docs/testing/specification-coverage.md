@@ -35,14 +35,23 @@ inconclusive and covers nothing.
 A rule can carry a reason for being excluded. It then leaves the denominator, takes
 no vectors and is listed on its own.
 
+Untested means no vector of the shared replay contract names the rule. Suites that
+have not moved to the contract may still exercise the behaviour. They do not count
+until they do.
+
 ## What the figure does not say
 
 The percentage is the share of the obligations this repository wrote down for one
 scope. It is not a share of the cited specification and not a statement of
 conformance, certification or safety approval. A register that omits a clause
 reports 100 % without it. Normative rules and library policy are counted
-separately for that reason, and each scope states what it leaves out in its own
-document.
+separately for that reason.
+
+A register is only as good as its list. The ones written from the specification
+text, clause by clause for one role, are the inventories of
+[#737](https://github.com/dborgards/CanKit.Pro/issues/737). `cia301.sdo.server` is the
+first. A register that restates part of an existing suite says so in
+[CanOpenRules.cs](https://github.com/dborgards/CanKit.Pro/blob/main/tests/CanKit.Pro.Tests/TestCases/CANopen/Conformance/CanOpenRules.cs).
 
 ## Read it locally
 
