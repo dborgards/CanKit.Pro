@@ -76,10 +76,10 @@ internal static class ReplayRunner
 
         async Task<ReplayFailure<TInput, TObservation>?> Execute(ReplayStep<TInput, TObservation>[] script)
         {
-            var adapter = create();
             ReplayFailure<TInput, TObservation>? failure = null;
             try
             {
+                using var adapter = create();
                 for (int i = 0; i < script.Length && failure == null; i++)
                 {
                     token.ThrowIfCancellationRequested();
@@ -97,16 +97,10 @@ internal static class ReplayRunner
                         script.Take(i + 1).ToArray(), i + 1, j + 1, difference, actual);
                 }
             }
-            finally
+            catch (Exception) when (failure != null)
             {
-                try
-                {
-                    adapter.Dispose();
-                }
-                catch (Exception) when (failure != null)
-                {
-                    // An adapter may assert on disposal. That must not replace an earlier step difference.
-                }
+                // Only disposal runs once a difference is found. An adapter may assert there,
+                // and that must not replace the earlier step difference.
             }
             return failure;
         }
