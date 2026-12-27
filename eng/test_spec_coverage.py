@@ -70,10 +70,12 @@ class Coverage(unittest.TestCase):
     def test_inconclusive_vectors_say_where_they_stopped(self):
         text = spec_coverage.markdown(report([register('s', 1, rule('A'))], [
             record('A', 'slow', 'error', step=3, observation=None, difference='watchdog'),
+            record('A', 'setup', 'error', step=0, observation=None, difference='no bus'),
             record('A', 'early', 'unestablished', step=1, observation=2, difference='missing x'),
             record('A', 'untagged', 'unestablished', step=None, observation=None, difference=None)]))
         self.assertIn('- `s` A/early, unestablished at step 1, observation 2: missing x', text)
         self.assertIn('- `s` A/slow, error at step 3: watchdog', text)
+        self.assertIn('- `s` A/setup, error at step 0: no bus', text)
         self.assertIn('- `s` A/untagged, unestablished', text)
 
     def test_the_worst_run_of_a_repeated_vector_counts(self):

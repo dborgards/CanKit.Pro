@@ -152,9 +152,10 @@ def markdown(report: dict) -> str:
             lines.extend(['', f'**{title}**', ''] + [f'- {entry}' for entry in entries])
 
     def where(v):
-        if not v.get('step'):
+        if v.get('step') is None:
             return v['outcome']
-        at = f'step {v["step"]}, observation {v["observation"]}' if v.get('observation') else f'step {v["step"]}'
+        # Step 0 is the adapter's construction: an error there has a message and no observation.
+        at = f'step {v["step"]}' + ('' if v.get('observation') is None else f', observation {v["observation"]}')
         return f'{v["outcome"]} at {at}: {v["difference"]}'
 
     section('Untested obligations', [f'`{s["scope"]}`: {", ".join(s["untested"])}'
