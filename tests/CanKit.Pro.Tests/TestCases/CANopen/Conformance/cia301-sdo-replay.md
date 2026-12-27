@@ -26,6 +26,7 @@ Rows labelled P record CanKit.Pro policy and are excluded from normative claims.
 | UP | .3.5–7 | C/S read 5, 7, 8, 14 or 15 bytes | Sized initiate, alternating requests and responses from zero, final length and complete data |
 | P-MUX | #18 | C receives another index or sub-index, including a stray abort | No new request or completion, correct peer can continue |
 | P-REC | .3.5–7, .3.17 | C/S repeat toggle or peer aborts, also C receives 9 bytes for 8 | Check local rejection or peer origin, fresh toggle and distinct data on same channel, unsized retry for C |
+| RESTART | .2.16, .3.2, .3.5 | S receives a new initiate of either direction, segmented or block, while a download, an upload or a block upload awaiting its start is open | Only the answer to the new request and no abort for the open transfer (#735). Toggle zero again, abandoned bytes not stored |
 | B-LIMIT | .3.9–10, .3.13–14, .3.17 | Both senders offered 0 or 128, both receivers see sequence 0 or 4 in window 3 | Abort 05040002h or 05040003h for the right object |
 | B-NEXT | .3.10, .3.14 | Download C sends 127 segments then accepts size 1, upload S uses size 1 | Sequence restarts at 1 on full ACK, final flag only on last data |
 | B-GAP | .2.10, .2.14, .3.10, .3.14 | Both receivers see 1 then 3, both senders receive ACK 0 then ACK 1 | Acknowledge contiguous prefix, resend all then only missing payload, discard poisoned tail |

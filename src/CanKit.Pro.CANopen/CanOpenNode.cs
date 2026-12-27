@@ -105,9 +105,9 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
     // -----------------------------------------------------------------------------------------
     private volatile NmtState _state = NmtState.Initializing;
 
-    // SDO server: at most one outstanding segmented transfer against our own OD at a time (a
-    // second Initiate from the same peer supersedes any previous open transfer per CiA 301
-    // §7.2.4.3.2 / §7.2.4.3.5).
+    // SDO server: at most one outstanding segmented transfer against our own OD at a time. A new
+    // initiate ends the open one without success and without an abort, and starts its own
+    // (CiA 301 §7.2.4.3.2 / §7.2.4.3.5, #735).
     private SdoServerSession? _sdoServer;
 
     // SDO client: at most one in-flight client-side transfer per remote server (keyed by the
@@ -1992,8 +1992,8 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
             return;
         }
         // An abort that names an open transfer ends it at the client, which matches aborts by
-        // object; so it ends it here too, or the session would outlive its own abort and a
-        // retry would meet a supersede abort for it first.
+        // object; so it ends it here too, or the session would outlive its own abort and go on
+        // answering segments of a transfer the client has given up.
         if (_sdoServer is { } named && named.Index == index && named.Subindex == subindex)
         {
             SendSdoServerAbort(index, subindex, SdoAbortCode.CommandSpecifierInvalid);
@@ -2010,14 +2010,10 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
 
     private void HandleServerUploadInit(ushort index, byte subindex, OdEntry? entry)
     {
-        // Per CiA 301 §7.2.4.3.2 / §7.2.4.3.5 a fresh initiate implicitly supersedes any previously open
-        // server-side transfer. Emit an abort on the wire for that stale (index, subindex) so
-        // its remote client does not have to wait for its own SDO timeout to notice the
-        // supersede. Done up-front so this holds even when we go on to reject the new initiate
-        // below (missing entry, wrong access, ...). Classic and block sessions share the same
-        // SDO TX COB-ID, so both must be cleared.
-        AbortSupersededServerSession();
-        AbortSupersededBlockServerSession();
+        // A new initiate ends any open server transfer, see EndSupersededServerSessions. Done
+        // up-front so this holds even when we go on to reject the new initiate below (missing
+        // entry, wrong access, ...).
+        EndSupersededServerSessions();
 
         if (entry is null)
         {
@@ -2116,14 +2112,10 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
 
     private void HandleServerDownloadInit(ushort index, byte subindex, OdEntry? entry, byte cs, byte[] data)
     {
-        // Per CiA 301 §7.2.4.3.2 / §7.2.4.3.5 a fresh initiate implicitly supersedes any previously open
-        // server-side transfer. Emit an abort on the wire for that stale (index, subindex) so
-        // its remote client does not have to wait for its own SDO timeout to notice the
-        // supersede. Done up-front so this holds even when we go on to reject the new initiate
-        // below (missing entry, wrong access, length mismatch, ...). Classic and block
-        // sessions share the same SDO TX COB-ID, so both must be cleared.
-        AbortSupersededServerSession();
-        AbortSupersededBlockServerSession();
+        // A new initiate ends any open server transfer, see EndSupersededServerSessions. Done
+        // up-front so this holds even when we go on to reject the new initiate below (missing
+        // entry, wrong access, length mismatch, ...).
+        EndSupersededServerSessions();
 
         if (entry is null)
         {
@@ -2222,7 +2214,7 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
 
         // Expedited download owns no ongoing segmented state — no server-side session survives
         // the initiate. Supersede handling for any previously open segmented transfer already
-        // ran at the top of the method (see AbortSupersededServerSession there); nothing left
+        // ran at the top of the method (see EndSupersededServerSessions there); nothing left
         // to clear here beyond acknowledging the write on the wire.
         var respBuf = new byte[8];
         respBuf[0] = SdoFrames.ScsDownloadInitAck;
@@ -2357,22 +2349,26 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
     }
 
     /// <summary>
-    /// Aborts any currently-open SDO server transfer on the wire and clears the local session.
-    /// Called before installing or omitting a new server session on any client-initiated
-    /// initiate (upload or download, expedited or segmented). Per CiA 301 §7.2.4.3.2 / §7.2.4.3.5 the new
-    /// initiate implicitly supersedes the previously open transfer, but staying silent leaves
-    /// the remote client blocked on its own SDO timer for that superseded transfer. Emitting a
-    /// General abort against the previously open (index, subindex) unblocks that peer
-    /// immediately, matching what compliant CiA 301 servers do (e.g. CANopenNode).
+    /// Ends the server transfer a new initiate supersedes, classic or block, without sending
+    /// anything. Called before a new server session is installed or refused, for every
+    /// client initiate: upload or download, expedited, segmented or block.
     /// </summary>
-    private void AbortSupersededServerSession()
+    /// <remarks>
+    /// CiA 301 §7.2.4.3.2 and §7.2.4.3.5 list a new initiate among the ways a sequence ends: the
+    /// open one completes without success and the new one starts. No abort belongs to that. One
+    /// was sent here until #735, naming the superseded object. But an SDO has one client
+    /// (§7.2.4.1), and that client's outstanding confirmed service is by then the new initiate,
+    /// so under §7.2.4.2.16 it takes the abort as the answer to it: a retry of the same object
+    /// failed at the client while the server had opened it. The only frame a new initiate
+    /// causes is now its own response. Classic and block sessions share the SDO channel, so
+    /// both slots are cleared.
+    /// </remarks>
+    private void EndSupersededServerSessions()
     {
-        var stale = _sdoServer;
-        if (stale is null) return;
+        ClearSdoServerSession();
+        if (_sdoBlockServer is not { } stale) return;
         stale.Deadline?.Dispose();
-        _sdoServer = null;
-        _ = SendControlFrame(CanOpenCobId.SdoTx(_nodeId),
-            SdoFrames.BuildAbort(stale.Index, stale.Subindex, (uint)SdoAbortCode.General));
+        _sdoBlockServer = null;
     }
 
     /// <summary>
