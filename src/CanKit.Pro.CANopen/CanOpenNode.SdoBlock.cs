@@ -744,8 +744,7 @@ internal sealed partial class CanOpenNode
 
     private void HandleBlockDownloadServerInit(byte[] data, byte cs)
     {
-        AbortSupersededBlockServerSession();
-        AbortSupersededServerSession();
+        EndSupersededServerSessions();
 
         var (index, subindex) = SdoFrames.ReadIndex(data);
         _od.TryGet(index, subindex, out var entry);
@@ -963,8 +962,7 @@ internal sealed partial class CanOpenNode
     // =========================================================================================
     private void HandleBlockUploadServerInit(byte[] data, byte cs)
     {
-        AbortSupersededBlockServerSession();
-        AbortSupersededServerSession();
+        EndSupersededServerSessions();
 
         var (index, subindex) = SdoFrames.ReadIndex(data);
         _od.TryGet(index, subindex, out var entry);
@@ -1199,16 +1197,6 @@ internal sealed partial class CanOpenNode
             deadline?.Dispose();
             session.Deadline = _deadlines.Arm(_options.SdoServerTimeout, OnSdoBlockServerTimeout);
         }
-    }
-
-    private void AbortSupersededBlockServerSession()
-    {
-        var stale = _sdoBlockServer;
-        if (stale is null) return;
-        stale.Deadline?.Dispose();
-        _sdoBlockServer = null;
-        _ = SendControlFrame(CanOpenCobId.SdoTx(_nodeId),
-            SdoFrames.BuildAbort(stale.Index, stale.Subindex, (uint)SdoAbortCode.General));
     }
 
     // =========================================================================================

@@ -105,8 +105,9 @@ public class CanOpenSdoBlockUploadServerTests
                 break;
             case "a new initiate supersedes it":
                 FromClient(bus, SdoBlockFrames.BuildBlockUploadInit(Index, 0x00, clientCrcSupported: false, blockSize: 20, pst: 0));
-                await bus.DeferredEchoes.WaitForEnqueuedAsync(5, ShortTimeout); // the abort and the new initiate response
-                expected = 4;
+                // The new initiate response and nothing before it: no abort for the superseded upload (#735).
+                await bus.DeferredEchoes.WaitForEnqueuedAsync(4, ShortTimeout);
+                expected = 3;
                 break;
             default:
                 bus.RaiseObserved(CanFrame.Classic(unchecked((int)CanOpenCobId.NmtCommand),
@@ -291,8 +292,8 @@ public class CanOpenSdoBlockUploadServerTests
     // abort naming the session's object (a 0xA3 frame carries no multiplexer of its own, so
     // the classic path's abort would name 0000:00, which this package's client ignores as
     // somebody else's) -- and the session is gone with it, as the client side's
-    // CommandSpecifierInvalid abort takes its session down. A next initiate is answered
-    // directly, with no supersede abort for a session that was already aborted.
+    // CommandSpecifierInvalid abort takes its session down. The same frame again then finds
+    // no session: its abort names no object.
     [Fact]
     public async Task A_Repeated_Block_Upload_Start_Is_Refused_Outside_Its_Phase()
     {
@@ -320,11 +321,12 @@ public class CanOpenSdoBlockUploadServerTests
         SdoFrames.ReadAbortCode(answer).Should().Be((uint)SdoAbortCode.CommandSpecifierInvalid);
         SdoFrames.ReadIndex(answer).Should().Be((Index, (byte)0x00), "the abort names the transfer it ends");
 
-        // The abort ended the session: the next initiate is answered as the only open thing,
-        // not preceded by a supersede abort for the one just aborted.
-        FromClient(bus, SdoBlockFrames.BuildBlockUploadInit(Index, 0x00, clientCrcSupported: false, blockSize: 3, pst: 0));
+        // The abort ended the session. A session left in the slot would refuse the start once
+        // more by its own object. With none, the classic path answers and names no object.
+        FromClient(bus, SdoBlockFrames.BuildEndResponse(SdoBlockFrames.CcsBlockUploadStart));
         var next = Next(toClient);
-        (next[0] & 0xE0).Should().Be(SdoBlockFrames.ScsBlockUploadInitResponseBase, "no session was left to supersede");
+        next[0].Should().Be(SdoFrames.CsAbort);
+        SdoFrames.ReadIndex(next).Should().Be(((ushort)0, (byte)0x00), "no session was left to name");
     }
 
     private static void FromClient(ControllableBus bus, byte[] payload)

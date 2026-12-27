@@ -39,7 +39,7 @@ public class CanOpenSdoServerStrayFrameTests
     // multiplexer -- which a client matching aborts by object ignores as somebody else's, and
     // the block session stayed in the slot until its idle timeout aborted it a second time. The
     // shape #371 gave the out-of-phase start: the session itself is aborted with 0504 0001h,
-    // naming its own object, and is gone -- the next initiate is answered with no supersede abort.
+    // naming its own object, and is gone -- an upload start then finds no session to name.
     [Theory]
     [MemberData(nameof(StrayBlockFrames))]
     public void A_Block_Follow_Up_Frame_Outside_Its_Phase_Aborts_The_Block_Session(string phase, string stray)
@@ -84,9 +84,12 @@ public class CanOpenSdoServerStrayFrameTests
         SdoFrames.ReadAbortCode(answer).Should().Be((uint)SdoAbortCode.CommandSpecifierInvalid);
         SdoFrames.ReadIndex(answer).Should().Be((Index, (byte)0x00), "the abort names the transfer it ends");
 
-        FromClient(bus, SdoBlockFrames.BuildBlockUploadInit(Index, 0x00, clientCrcSupported: false, blockSize: 3, pst: 0));
-        (Next(toClient)[0] & 0xE0).Should().Be(SdoBlockFrames.ScsBlockUploadInitResponseBase,
-            "the abort ended the session, so there is none left to supersede");
+        // A session left in the slot would act on an upload start or refuse it by its own
+        // object. With none, the classic path answers and names no object.
+        FromClient(bus, SdoBlockFrames.BuildEndResponse(SdoBlockFrames.CcsBlockUploadStart));
+        var orphan = Next(toClient);
+        orphan[0].Should().Be(SdoFrames.CsAbort);
+        SdoFrames.ReadIndex(orphan).Should().Be(((ushort)0, (byte)0x00), "the abort ended the session, so none is left to name");
     }
 
     public static TheoryData<string> UnknownSpecifiers => new()
@@ -179,9 +182,9 @@ public class CanOpenSdoServerStrayFrameTests
     // An upload initiate with reserved bits set (ccs = 2, here 0x44) is the one frame that reaches
     // the unknown-specifier answer carrying a multiplexer, and the abort names it. A client that
     // matches aborts by object ends its transfer on that abort, so when the abort names the open
-    // session that session ends here too -- otherwise the next initiate meets a supersede abort
-    // for a transfer the client already gave up (Codex on #392). An abort naming anything else,
-    // down to the sub-index, ends nothing.
+    // session that session ends here too -- otherwise it goes on answering a transfer the client
+    // already gave up (Codex on #392). An abort naming anything else, down to the sub-index,
+    // ends nothing.
     [Theory]
     [MemberData(nameof(MalformedInitiates))]
     public void A_Malformed_Initiate_Ends_The_Open_Session_Only_When_Its_Abort_Names_It(string session, string named)
@@ -234,9 +237,14 @@ public class CanOpenSdoServerStrayFrameTests
             return;
         }
 
-        FromClient(bus, SdoFrames.BuildUploadInit(Index, 0x00));
-        Next(toClient)[0].Should().Be(SdoFrames.ScsUploadInitSegmented,
-            "the abort ended the session, so there is none left to supersede");
+        // The frame that carried the open transfer on above now finds no session: it is refused
+        // by the classic path, which names no object.
+        FromClient(bus, block
+            ? SdoBlockFrames.BuildEndResponse(SdoBlockFrames.CcsBlockUploadStart)
+            : SdoFrames.BuildSegment(SdoFrames.CcsUploadSegmentBase, toggle: false, lastSegment: false, ReadOnlySpan<byte>.Empty));
+        var orphan = Next(toClient);
+        orphan[0].Should().Be(SdoFrames.CsAbort, "the abort ended the session, so nothing goes on");
+        SdoFrames.ReadIndex(orphan).Should().Be(((ushort)0, (byte)0x00));
     }
 
     // The server's session timeout (SdoServerTimeout, 5 s) runs on a clock nothing moves (#362,

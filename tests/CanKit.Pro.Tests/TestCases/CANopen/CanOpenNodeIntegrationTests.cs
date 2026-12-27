@@ -323,9 +323,7 @@ public class CanOpenNodeIntegrationTests : IClassFixture<VirtualAdapterFixture>
 
             if (data[0] != 0x80) return; // not an abort
             uint code = (uint)(data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24));
-            // Only CommandSpecifierInvalid: the expedited initiate below also emits a supersede
-            // abort for 0x3000 (SdoAbortCode.General, see Sdo_ServerSupersede_EmitsWireAbort_
-            // ForPriorTransfer), and that one says nothing about the stray segments.
+            // Only CommandSpecifierInvalid says anything about the stray segments.
             if (code != (uint)SdoAbortCode.CommandSpecifierInvalid) return;
             lock (rejections)
             {
@@ -384,12 +382,13 @@ public class CanOpenNodeIntegrationTests : IClassFixture<VirtualAdapterFixture>
         slave.ObjectDictionary.ReadUnsigned(0x2001, 0x00).Should().Be((uint)0x5678);
     }
 
-    // Regression for Bugbot Medium (comment 3600499105): a new SDO initiate must abort the
-    // previously open server session ON THE WIRE, not just clear it locally. Without this the
-    // remote client for the superseded transfer waits until its own SDO timeout instead of
-    // hearing about the supersede immediately (CiA 301 §7.2.4.3.2 / §7.2.4.3.5).
+    // #735: a new SDO initiate ends the previously open server session and is answered, and
+    // nothing else goes on the wire (CiA 301 §7.2.4.3.2 / §7.2.4.3.5). The server used to send an
+    // abort naming the superseded object first (Bugbot comment 3600499105 asked for it). The
+    // one client of the SDO has only its new initiate outstanding by then and takes an abort as
+    // the answer to it (§7.2.4.2.16), so a retry of the same object failed there.
     [Fact]
-    public async Task Sdo_ServerSupersede_EmitsWireAbort_ForPriorTransfer()
+    public async Task Sdo_ServerSupersede_AnswersOnlyTheNewInitiate()
     {
         var session = NewSession();
         using var busA = Open(session, 0);
@@ -410,7 +409,8 @@ public class CanOpenNodeIntegrationTests : IClassFixture<VirtualAdapterFixture>
         // so we can distinguish the slave's own transmits from anything the master sends.
         var slaveSdoTx = new List<byte[]>();
         var sessionInstalled = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var abortSeen = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newAckSeen = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var strayRefused = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         busObserver.FrameObserved += (_, e) =>
         {
             var frame = e.CanFrame;
@@ -422,14 +422,13 @@ public class CanOpenNodeIntegrationTests : IClassFixture<VirtualAdapterFixture>
             // the session this test needs to be superseded is now genuinely installed.
             if (data.Length >= 4 && data[0] == 0x60 && data[1] == 0x00 && data[2] == 0x21 && data[3] == 0x00)
                 sessionInstalled.TrySetResult(data);
-            // cs=0x80 -> SDO abort. Fire completion for the FIRST abort we see with the
-            // superseded (index, subindex) = (0x2100, 0x00). That is the marker we care
-            // about for this regression; ignore other frames.
-            if (data.Length >= 8 && data[0] == 0x80
-                && data[1] == 0x00 && data[2] == 0x21 && data[3] == 0x00)
-            {
-                abortSeen.TrySetResult(data);
-            }
+            // scs=0x60 for (0x2001, 0x00): the answer to the superseding initiate. The observer
+            // sees the slave's frames in wire order, so an abort sent first is in the list by now.
+            if (data.Length >= 4 && data[0] == 0x60 && data[1] == 0x01 && data[2] == 0x20 && data[3] == 0x00)
+                newAckSeen.TrySetResult(data);
+            // 0504 0001h naming no object: a segment that found no session to belong to.
+            if (data.Length >= 8 && data[0] == 0x80 && data[1] == 0x00 && data[2] == 0x00 && data[3] == 0x00)
+                strayRefused.TrySetResult(data);
         };
 
         // Push a raw segmented-download initiate for 0x2100:00 onto the wire from busA so the
@@ -448,27 +447,23 @@ public class CanOpenNodeIntegrationTests : IClassFixture<VirtualAdapterFixture>
         await sessionInstalled.Task.WithTimeoutAsync(ShortTimeout);
 
         // Now supersede: master runs an expedited download to an unrelated (index, subindex)
-        // on the same server. Per CiA 301 the server must abort the still-open 0x2100 transfer
-        // on the wire; the master's own client for 0x2001 must complete normally (its abort
-        // handler ignores mismatched-index aborts intended for the superseded transfer).
+        // on the same server. The slave answers that download and sends nothing else.
         await master.SdoDownloadAsync(0x11, 0x2001, 0x00, new byte[] { 0x78, 0x56 })
             .WithTimeoutAsync(ShortTimeout);
-
-        var abortFrame = await abortSeen.Task.WithTimeoutAsync(ShortTimeout);
-        // 8-byte SDO abort layout: cs=0x80, LE(index, subindex), LE(uint32 abort code).
-        abortFrame[0].Should().Be((byte)0x80);
-        abortFrame[1].Should().Be((byte)0x00); // index low
-        abortFrame[2].Should().Be((byte)0x21); // index high
-        abortFrame[3].Should().Be((byte)0x00); // subindex
-        uint code = (uint)(abortFrame[4] | (abortFrame[5] << 8)
-            | (abortFrame[6] << 16) | (abortFrame[7] << 24));
-        // The supersede-abort must be a genuine SDO abort code (not something the tests could
-        // confuse with the fresh 0x2001 ack, which has cs=0x60).
-        code.Should().Be((uint)SdoAbortCode.General);
-
-        // Sanity: the fresh 0x2001 transfer really did commit despite the abort riding the
-        // wire alongside it.
+        await newAckSeen.Task.WithTimeoutAsync(ShortTimeout);
+        byte[][] sent;
+        lock (slaveSdoTx) sent = slaveSdoTx.ToArray();
+        sent.Select(frame => frame[0]).Should().Equal(new byte[] { 0x60, 0x60 },
+            "the two initiate responses, and no abort for the superseded transfer between them");
         slave.ObjectDictionary.ReadUnsigned(0x2001, 0x00).Should().Be((uint)0x5678);
+
+        // The superseded session is gone, not merely silent: a segment of the old download
+        // finds nothing to belong to and the old object keeps its value.
+        busA.Transmit(CanFrame.Classic(0x600 + 0x11, new byte[] { 0x00, 1, 2, 3, 4, 5, 6, 7 }, isExtendedFrame: false));
+        var refusal = await strayRefused.Task.WithTimeoutAsync(ShortTimeout);
+        uint code = (uint)(refusal[4] | (refusal[5] << 8) | (refusal[6] << 16) | (refusal[7] << 24));
+        code.Should().Be((uint)SdoAbortCode.CommandSpecifierInvalid);
+        slave.ObjectDictionary.ReadRaw(0x2100, 0x00).Should().Equal(new byte[20]);
     }
 
     // Regression for Copilot 3600429177: a real ECU that strips trailing zeros (DLC < 8) from
