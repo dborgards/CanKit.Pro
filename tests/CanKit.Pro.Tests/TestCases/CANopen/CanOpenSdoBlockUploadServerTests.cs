@@ -222,8 +222,10 @@ public class CanOpenSdoBlockUploadServerTests
         if (ack == "a partial ack")
         {
             seqnos.Should().HaveCount(20, "the retransmission completed the sub-block");
-            seqnos.Should().Equal(Enumerable.Range(1, 20),
-                "the first batch stopped at the ack, so each segment went out once, in order");
+            seqnos.Should().Equal(new[] { 1 }.Concat(Enumerable.Range(1, 19)),
+                "the retry starts at one and the original batch stops at the ACK");
+            sent.Skip(1).SelectMany(frame => frame.Skip(1)).Should().Equal(
+                Enumerable.Range(0, 140).Select(i => (byte)i), "each payload byte goes out once");
             return;
         }
         seqnos.Should().Equal(new[] { 1 }, "the session ended at the ack; nothing more was sent");

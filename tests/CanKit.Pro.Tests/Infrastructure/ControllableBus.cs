@@ -314,11 +314,15 @@ public sealed class ControllableBus : ICanBus
 
     public int Transmit(ArraySegment<CanFrame> frames, int timeOut = 0) => Transmit((IEnumerable<CanFrame>)frames, timeOut);
 
+    /// <summary>Override individual asynchronous transmits. Return null for the usual path.</summary>
+    public Func<CanFrame, Task<int>?>? TransmitAsyncOverride { get; set; }
+
     public Task<int> TransmitAsync(CanFrame frame, CancellationToken cancellationToken = default)
     {
         _firstAsyncTransmit.TrySetResult(frame);
         _firstAsyncTransmitToken.TrySetResult(cancellationToken);
-        return Volatile.Read(ref _stall) is { } stall ? stall.Task : Task.FromResult(Transmit(frame));
+        return TransmitAsyncOverride?.Invoke(frame)
+            ?? (Volatile.Read(ref _stall) is { } stall ? stall.Task : Task.FromResult(Transmit(frame)));
     }
 
     public Task<int> TransmitAsync(IEnumerable<CanFrame> frames, int timeOut = 0, CancellationToken cancellationToken = default)

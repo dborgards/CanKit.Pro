@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using CanKit.Pro.CANopen.Nmt;
 using CanKit.Pro.CANopen.Sdo;
@@ -285,9 +286,7 @@ internal sealed partial class CanOpenNode
             case SdoBlockClientPhase.AwaitSubBlockAck:
                 {
                     var (ackseq, nextBlkSize) = SdoBlockFrames.ReadSubBlockAck(data);
-                    // ackseq counts cumulatively from the start of the current sub-block
-                    // (CiA 301 §7.2.4.3.10, Figure 28). Acknowledging more than we sent is a protocol
-                    // violation; acknowledging less asks us to retransmit from ackseq + 1.
+                    // ACK counts only the preceding block (§7.2.4.3.10).
                     if (ackseq > session.SubBlockLastSeqno)
                     {
                         AbortBlockClient(session, SdoAbortCode.General);
@@ -300,15 +299,8 @@ internal sealed partial class CanOpenNode
                     }
                     if (ackseq < session.SubBlockLastSeqno)
                     {
-                        // Partial ACK: rewind to the first unconfirmed segment and retransmit
-                        // from there with the ORIGINAL sub-block seqnos, instead of aborting.
-                        // The advertised blksize is for "the following block" (§7.2.4.3.10): the
-                        // current sub-block keeps its bound through the retransmission, or a
-                        // size below ackseq + 1 would leave nothing to resend and the transfer
-                        // waiting for a confirm that cannot come (#134). The peer restates the
-                        // size with the confirm that completes this sub-block.
-                        // Bounded by CanOpenNodeOptions.SdoBlockMaxRetransmissions against
-                        // peers that never confirm progress (0 restores the old abort behavior).
+                        // Only the confirmed prefix survives (§7.2.4.2.10). Even ACK 0
+                        // for the single empty segment must retry before sending End.
                         if (++session.Retransmissions > _options.SdoBlockMaxRetransmissions)
                         {
                             AbortBlockClient(session, SdoAbortCode.General);
@@ -317,24 +309,15 @@ internal sealed partial class CanOpenNode
                         // Confirmed segments are always full 7-byte chunks: a short final
                         // segment can only sit at the tail (unconfirmed in a partial ACK).
                         session.Offset = session.SubBlockStartOffset + ackseq * 7;
-                        session.ResumeSeqno = (byte)(ackseq + 1);
-                        session.Phase = SdoBlockClientPhase.SendingSegments;
-                        SendNextBlockDownloadSubBlock(session);
-                        return true;
                     }
-                    // Full confirmation of the current sub-block: the next one restarts at 1
-                    // and is the first to use the advertised size.
-                    session.NegotiatedBlockSize = nextBlkSize;
-                    session.ResumeSeqno = 1;
-                    if (session.Offset >= session.Payload!.Length)
+                    else if (session.Offset >= session.Payload!.Length)
                     {
                         SendBlockDownloadEnd(session);
+                        return true;
                     }
-                    else
-                    {
-                        session.Phase = SdoBlockClientPhase.SendingSegments;
-                        SendNextBlockDownloadSubBlock(session);
-                    }
+                    session.NegotiatedBlockSize = nextBlkSize;
+                    session.Phase = SdoBlockClientPhase.SendingSegments;
+                    SendNextBlockDownloadSubBlock(session);
                 }
                 return true;
 
@@ -517,11 +500,7 @@ internal sealed partial class CanOpenNode
         }
         else
         {
-            // A lost or reordered segment: ignore the rest of the sub-block and let the one
-            // confirm at its end carry ackseq, "sequence number of last segment that was received
-            // successfully during the last block upload" (§7.2.4.3.14); the server resumes at
-            // ackseq + 1 (#39). Answering each further segment with its own confirm was the same
-            // storm as on the download server.
+            // Confirm the contiguous prefix once at the block boundary (#39).
             session.SubBlockDamaged = true;
         }
 
@@ -533,18 +512,11 @@ internal sealed partial class CanOpenNode
                 lastAckedSeq: (byte)(session.NextExpectedSeq - 1),
                 nextBlockSize: session.LocalBlockSize);
             SendSdoBlockClientRequest(session, ack);
-            if (session.SubBlockDamaged)
-            {
-                // Partial confirm: NextExpectedSeq stays where the gap was; the server resends
-                // from there with the original numbering (as this package's upload server does).
-                session.SubBlockDamaged = false;
-                return true;
-            }
+            // The prefix stays in the buffer, but every ACK starts fresh numbering
+            // (§7.2.4.2.14). A last flag beyond a gap cannot finish the transfer.
+            if (last && !session.SubBlockDamaged) session.Phase = SdoBlockClientPhase.AwaitEnd;
             session.NextExpectedSeq = 1;
-            if (last)
-            {
-                session.Phase = SdoBlockClientPhase.AwaitEnd;
-            }
+            session.SubBlockDamaged = false;
         }
         return true;
     }
@@ -559,11 +531,8 @@ internal sealed partial class CanOpenNode
         // any reordering aborts the whole transfer with SdoAbortCode.General.
         var frames = new List<(uint CobId, byte[] Payload)>(session.NegotiatedBlockSize);
         uint cobId = CanOpenCobId.SdoRx(session.ServerNodeId);
-        // A fresh sub-block (seqno restarts at 1) anchors the rewind offset; a resumed
-        // sub-block (after a partial ACK) keeps the original anchor and seqno numbering.
-        if (session.ResumeSeqno == 1)
-            session.SubBlockStartOffset = session.Offset;
-        var seqno = session.ResumeSeqno;
+        session.SubBlockStartOffset = session.Offset;
+        byte seqno = 1;
         if (session.Payload!.Length == 0)
         {
             // An empty value still needs its one segment, as the server's block upload sends
@@ -596,21 +565,22 @@ internal sealed partial class CanOpenNode
                 break;
             }
         }
-        session.ResumeSeqno = seqno;
         session.Phase = SdoBlockClientPhase.AwaitSubBlockAck;
         // Every way the transfer ends completes its task (abort, peer abort, cancel, timeout,
         // dispose), and that is readable from the sending task; the session tables are not.
         var completed = TrackSdoBlockClientSend(session);
         var sendId = session.LatestSendId;
-        // The request timer measures how long the server has been silent, and while a sub-block
-        // is still going out the server has nothing to answer yet: it is restarted at every
+        // The request timer measures how long the server has been silent. Restart it at every
         // confirmed segment, so a long sub-block on a slow bus (127 segments at 10 kbit/s is
         // over a second) does not use up the timer before the ACK it waits for can be sent (C12).
         // After the last segment the timer runs for the ACK alone. A confirmation that is only the
         // driver accepting the frame (no echo on the bus, TxConfirmation.IsApproximated) says
         // nothing about when the frame reaches the wire, so a driver queue holding more than
         // SdoTimeout of bus time still outlasts the timer; SdoTimeout is the remedy there.
-        _ = SendOrderedControlFrames(completed, () => session.Tcs.Task.IsCompleted,
+        // An early partial ACK can start a retry while the old batch still awaits
+        // a local confirmation. Drop its unsent tail before the next handoff (#730).
+        _ = SendOrderedControlFrames(session.HandoffGate, completed,
+            () => session.Tcs.Task.IsCompleted || session.LatestSendId != sendId,
             () => PostSdoClientSendOutcome(() =>
             {
                 if (IsLiveBlockSend(session, sendId))
@@ -898,16 +868,10 @@ internal sealed partial class CanOpenNode
                 lastAckedSeq: (byte)(session.NextExpectedSeq - 1),
                 nextBlockSize: session.NegotiatedBlockSize);
             _ = SendControlFrame(CanOpenCobId.SdoTx(_nodeId), ack);
-            if (session.SubBlockDamaged)
-            {
-                // Partial confirm: the client resumes at ackseq + 1 with the original numbering
-                // (this package's own client does, see SdoBlockClientSession.ResumeSeqno), so
-                // NextExpectedSeq stays where the gap was and the sub-block continues.
-                session.SubBlockDamaged = false;
-                return;
-            }
+            // A retry starts a new block at sequence one (§7.2.4.2.10).
+            if (last && !session.SubBlockDamaged) session.Phase = SdoBlockServerPhase.AwaitEnd;
             session.NextExpectedSeq = 1;
-            if (last) session.Phase = SdoBlockServerPhase.AwaitEnd;
+            session.SubBlockDamaged = false;
         }
     }
 
@@ -1072,12 +1036,8 @@ internal sealed partial class CanOpenNode
     {
         RearmBlockServer(session);
         var (ackseq, nextBlkSize) = SdoBlockFrames.ReadSubBlockAck(data);
-        // ackseq counts cumulatively from the start of the current sub-block
-        // (CiA 301 §7.2.4.3.14, Figure 32). More than sent is a protocol violation; less asks for
-        // retransmission from ackseq + 1 with the original seqnos. "Sent" is what the batch has
-        // handed to the bus, not what it was given: an ack that arrives while the batch is
-        // still going cannot confirm a segment that never left (Codex on #392), and taking it
-        // would stop the batch and move on past data the client was never sent.
+        // A confirm may only cover segments handed to the bus in this batch,
+        // even if the previous batch sent higher sequence numbers (#378).
         int handedOver;
         lock (session.SendGate) handedOver = session.HighestSeqnoHandedOver;
         if (ackseq > handedOver)
@@ -1098,37 +1058,22 @@ internal sealed partial class CanOpenNode
         }
         if (ackseq < session.SubBlockLastSeqno)
         {
-            // Partial ACK: rewind to the first unconfirmed segment and retransmit from there
-            // with the original sub-block seqnos (CiA 301 §7.2.4.3.14), bounded by
-            // CanOpenNodeOptions.SdoBlockMaxRetransmissions (0 restores the old abort behavior).
-            // The advertised blksize is for the following sub-block, not this retransmission
-            // (#134, see the download client).
+            // Retry the missing bytes in the next block (§7.2.4.2.14).
             if (++session.Retransmissions > _options.SdoBlockMaxRetransmissions)
             {
-                _ = SendControlFrame(CanOpenCobId.SdoTx(_nodeId),
-                    SdoFrames.BuildAbort(session.Index, session.Subindex, (uint)SdoAbortCode.General));
-                _sdoBlockServer = null;
-                session.Deadline?.Dispose();
+                AbortBlockServer(session, SdoAbortCode.General);
                 return;
             }
             // Confirmed segments are always full 7-byte chunks (a short final segment can
             // only sit at the tail, which is unconfirmed in a partial ACK).
             session.Offset = session.SubBlockStartOffset + ackseq * 7;
-            session.ResumeSeqno = (byte)(ackseq + 1);
-            session.Phase = SdoBlockServerPhase.SendingSegments;
-            SendNextBlockUploadSubBlock(session);
-            return;
         }
-
-        // Full confirmation of the current sub-block: the next one restarts at seqno 1 and is
-        // the first to use the advertised size.
-        session.NegotiatedBlockSize = nextBlkSize;
-        session.ResumeSeqno = 1;
-        if (session.Offset >= session.Buffer.Length)
+        else if (session.Offset >= session.Buffer.Length)
         {
             SendBlockUploadEnd(session);
             return;
         }
+        session.NegotiatedBlockSize = nextBlkSize;
         session.Phase = SdoBlockServerPhase.SendingSegments;
         SendNextBlockUploadSubBlock(session);
     }
@@ -1142,12 +1087,8 @@ internal sealed partial class CanOpenNode
         // through SendOrderedControlFrames so seqnos arrive at the peer in order.
         var frames = new List<(uint CobId, byte[] Payload)>(session.NegotiatedBlockSize);
         uint cobId = CanOpenCobId.SdoTx(_nodeId);
-        // A fresh sub-block (seqno restarts at 1) anchors the rewind offset; a resumed
-        // sub-block (after a partial ACK) keeps the original anchor and seqno numbering.
-        if (session.ResumeSeqno == 1)
-            session.SubBlockStartOffset = session.Offset;
-        var seqno = session.ResumeSeqno;
-        byte firstSeqno = seqno;
+        session.SubBlockStartOffset = session.Offset;
+        byte seqno = 1;
         if (session.Buffer.Length == 0)
         {
             // An empty object still needs its one segment: the block encoding carries zero data
@@ -1178,7 +1119,6 @@ internal sealed partial class CanOpenNode
                 break;
             }
         }
-        session.ResumeSeqno = seqno;
         session.Phase = SdoBlockServerPhase.AwaitSubBlockAck;
         // The batch is asked before every frame whether this session is still the open one
         // (#341, the server-side mirror of the download client's check at the C9 fix above).
@@ -1200,21 +1140,20 @@ internal sealed partial class CanOpenNode
         lock (session.SendGate)
         {
             generation = ++session.SendGeneration;
-            if (firstSeqno == 1) session.HighestSeqnoHandedOver = 0;
+            session.HighestSeqnoHandedOver = 0;
         }
-        int next = firstSeqno;
-        session.UploadBatch = SendOrderedControlFrames(onSendCompleted: null,
+        session.UploadBatch = SendOrderedControlFrames(session.HandoffGate, onSendCompleted: null,
             shouldStop: () =>
             {
                 lock (session.SendGate)
                 {
                     if (!ReferenceEquals(_sdoBlockServer, session) || session.SendGeneration != generation)
                         return true;
-                    session.HighestSeqnoHandedOver = Math.Max(session.HighestSeqnoHandedOver, next++);
+                    session.HighestSeqnoHandedOver++;
                     return false;
                 }
             },
-            frames.ToArray());
+            onFrameConfirmed: null, frames.ToArray());
     }
 
     private void SendBlockUploadEnd(SdoBlockServerSession session)
@@ -1362,8 +1301,10 @@ internal sealed partial class CanOpenNode
         public bool IsDownload { get; }
         public byte[]? Payload { get; set; }
 
+        public readonly SemaphoreSlim HandoffGate = new(1, 1);
+
         /// <summary>Numbers this transfer's sends; only the latest can still decide it (#197).</summary>
-        public int LatestSendId { get; set; }
+        public volatile int LatestSendId; // single writer (actor), also read by the sending task
 
         /// <summary>The latest send has not ended yet.</summary>
         public bool LatestSendPending { get; set; }
@@ -1386,12 +1327,9 @@ internal sealed partial class CanOpenNode
         public byte NegotiatedBlockSize;
         public byte LastSegmentUnusedBytes;
 
-        // Retransmission state (CiA 301 §7.2.4.3.10): the sub-block sequence numbering is
-        // cumulative per sub-block and must survive a partial-ACK rewind — resending with a
-        // fresh seqno=1 would make the peer NACK forever.
-        public int SubBlockStartOffset;      // payload offset where the current sub-block began
-        public byte ResumeSeqno = 1;         // next seqno (1-based) to use within the sub-block
-        public byte SubBlockLastSeqno;       // highest seqno sent so far in the current sub-block
+        // Each ACK is relative to the most recently sent block, including retries.
+        public int SubBlockStartOffset;
+        public byte SubBlockLastSeqno;
         public int Retransmissions;
 
         // Upload progress.
@@ -1438,14 +1376,12 @@ internal sealed partial class CanOpenNode
         public bool SizeIndicated { get; set; }
         public IDeadline? Deadline { get; set; }
 
-        // Retransmission state (CiA 301 §7.2.4.3.14) for the upload-server send path: the
-        // sub-block sequence numbering is cumulative per sub-block and must survive a
-        // partial-ACK rewind (the download-server receive path counts via NextExpectedSeq /
-        // SegmentsInSubBlock above instead).
+        // Upload sender. Rewind from the latest block's byte offset on partial ACK.
         public int SubBlockStartOffset { get; set; }
-        public byte ResumeSeqno { get; set; } = 1;
         public byte SubBlockLastSeqno { get; set; }
         public int Retransmissions { get; set; }
+
+        public readonly SemaphoreSlim HandoffGate = new(1, 1);
 
         /// <summary>Guards <see cref="SendGeneration"/> and <see cref="HighestSeqnoHandedOver"/>,
         /// written on the actor and on the batch's sending task.</summary>

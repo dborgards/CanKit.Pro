@@ -1162,8 +1162,11 @@ force — the expedited/segmented split is not selectable. The block size advert
 downward). CRC-16/XMODEM is exchanged when both endpoints set the "cc" / "sc" bit
 (`SdoBlockCrcSupported`, default `true`). Classic segmented transfers carry a server-side idle
 timeout (`CanOpenNodeOptions.SdoServerTimeout`, default 5 s) matching the block transfer guard,
-and block transfer retransmits from the first unconfirmed segment on a partial sub-block ACK
-(bounded by `CanOpenNodeOptions.SdoBlockMaxRetransmissions`, default 3).
+and a partial block ACK retains only the confirmed bytes. Both senders retry from the
+first unconfirmed byte in a new block, starting at sequence 1 with the size from the ACK.
+Both receivers expect the same restart. ACK 0 retries the entire unconfirmed block.
+`CanOpenNodeOptions.SdoBlockMaxRetransmissions` bounds sender retries per transfer (default 3).
+Peers that continue the old sequence numbers after a partial ACK may need updating (#730).
 
 **Cancelling a block download.** The caller's task ends as cancelled without waiting for the
 abort (`0800 0000h`) to be on the wire, and the sub-block being sent stops before its next segment. The abort and
