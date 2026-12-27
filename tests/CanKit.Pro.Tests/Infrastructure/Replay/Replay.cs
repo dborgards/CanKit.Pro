@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Threading;
@@ -15,9 +16,21 @@ internal interface IReplayAdapter<TInput, TObservation> : IDisposable
     Task<TObservation[]> ApplyAsync(TInput input, CancellationToken stop);
 }
 
+// What a step contributes as evidence for the rule its vector names (#700).
+internal enum ReplayPhase { When, Act, Expect }
+
 [DataContract]
 internal sealed record ReplayStep<TInput, TObservation>(
-    [property: DataMember] TInput Input, [property: DataMember] params TObservation[] Expected);
+    [property: DataMember] TInput Input, [property: DataMember] params TObservation[] Expected)
+{
+    // Steps establish the precondition unless marked. Every step is compared, whatever its phase.
+    [DataMember]
+    internal ReplayPhase Phase { get; init; }
+
+    internal ReplayStep<TInput, TObservation> Act() => this with { Phase = ReplayPhase.Act };
+
+    internal ReplayStep<TInput, TObservation> Check() => this with { Phase = ReplayPhase.Expect };
+}
 
 [DataContract]
 internal sealed record ReplayFailure<TInput, TObservation>(
@@ -38,9 +51,6 @@ internal sealed record ReplayFailure<TInput, TObservation>(
 // Fixed segments below one root, joined as in PublicApiSurfaceTests.
 internal static class ReplayPaths
 {
-    // CI uploads artifacts/test-results from every leg, also when a test has failed.
-    internal static string Failures => Under(Repository(), "artifacts", "test-results", "replay");
-
     internal static string Under(string root, params string[] segments) =>
         string.Join(Path.DirectorySeparatorChar.ToString(), new[]
         {
@@ -63,10 +73,22 @@ internal static class ReplayRunner
 
     internal static async Task RunAsync<TInput, TObservation>(ReplayRegister register, string rule, string vector,
         Func<IReplayAdapter<TInput, TObservation>> create, ReplayStep<TInput, TObservation>[] steps,
-        string? failureDirectory = null, TimeSpan? watchdog = null)
+        ReplayLog? log = null, TimeSpan? watchdog = null)
     {
-        _ = register[rule];
+        if (register[rule].Excluded is { } reason)
+            throw new ArgumentException($"{rule} is excluded from {register.Scope}: {reason}");
         if (string.IsNullOrWhiteSpace(vector) || steps.Length == 0) throw new ArgumentException("Empty replay.");
+        if (steps.Zip(steps.Skip(1), (earlier, later) => earlier.Phase > later.Phase).Any(backwards => backwards))
+            throw new ArgumentException("Expected the precondition steps, then the action, then the checks.");
+        log ??= ReplayLog.Shared;
+
+        // A vector exercises its rule once the action has been applied and compared. A difference
+        // before that only shows that the precondition was never established.
+        int act = Array.FindIndex(steps, s => s.Phase == ReplayPhase.Act);
+        void Record(string outcome, int? at, int? observation, string? difference) => log.Record(new ReplayEvidence(
+            register.Scope, register.Version, rule, vector, outcome, steps.Count(s => s.Phase == ReplayPhase.When),
+            steps.Count(s => s.Phase == ReplayPhase.Act), steps.Count(s => s.Phase == ReplayPhase.Expect),
+            at, observation, difference, RuntimeInformation.FrameworkDescription));
 
         // Released by the worker's continuation below, never before the adapter has let go of the token.
         var stop = new CancellationTokenSource();
@@ -116,6 +138,7 @@ internal static class ReplayRunner
             for (int i = 0; i < prefix.Length - 1; i++)
             {
                 token.ThrowIfCancellationRequested();
+                if (prefix[i].Phase == ReplayPhase.Act) continue; // Without its action a vector is no evidence.
                 var candidate = prefix.Where((_, index) => index != i).ToArray();
                 ReplayFailure<TInput, TObservation>? retry;
                 try
@@ -150,22 +173,25 @@ internal static class ReplayRunner
         var failure = Volatile.Read(ref best);
         if (failure == null)
         {
+            int at = Volatile.Read(ref step);
             if (timedOut)
-                throw new TimeoutException($"{id}: watchdog at step {Volatile.Read(ref step)}" +
+            {
+                Record(ReplayEvidence.Error, at, null, "watchdog");
+                throw new TimeoutException($"{id}: watchdog at step {at}" +
                     (running ? ". The adapter ignored cancellation and is still running." : "."));
+            }
             if (await settled is Exception error)
-                throw new InvalidOperationException($"{id} step {Volatile.Read(ref step)}: {error.Message}", error);
+            {
+                Record(ReplayEvidence.Error, at, null, error.Message);
+                throw new InvalidOperationException($"{id} step {at}: {error.Message}", error);
+            }
+            Record(act < 0 ? ReplayEvidence.Unestablished : ReplayEvidence.Passed, null, null, null);
             return;
         }
         // A timed-out reduction must never hide the original disagreement.
-        string folder = failureDirectory ?? ReplayPaths.Failures;
-        Directory.CreateDirectory(folder);
-        string name = new string($"{register.Scope}.v{register.Version}.{id}".Select(c =>
-            char.IsLetterOrDigit(c) || c is '.' or '-' ? c : '_').ToArray());
-        string file = ReplayPaths.Under(folder, $"{name}.{Guid.NewGuid():N}.json");
-        using (var stream = File.Create(file))
-            new DataContractJsonSerializer(failure.GetType()).WriteObject(stream, failure);
+        Record(act >= 0 && failure.OriginalStep > act ? ReplayEvidence.Failed : ReplayEvidence.Unestablished,
+            failure.OriginalStep, failure.Observation, failure.Difference);
         throw new InvalidOperationException($"{id} step {failure.OriginalStep}, observation " +
-            $"{failure.Observation}: {failure.Difference}. Replay: {file}");
+            $"{failure.Observation}: {failure.Difference}. Replay: {log.Save(failure)}");
     }
 }
