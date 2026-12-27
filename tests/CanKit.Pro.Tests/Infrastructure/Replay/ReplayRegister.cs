@@ -27,11 +27,7 @@ internal sealed class ReplayRegister
         Scope = scope;
         Version = version;
 
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "CanKit.Pro.sln")))
-            directory = directory.Parent;
-        if (directory == null) throw new InvalidOperationException("Cannot locate the repository SRS.");
-        string file = Path.Combine(directory.FullName, "docs", "requirements", "SRS-CanKit.Pro-en.md");
+        string file = ReplayPaths.Under(ReplayPaths.Repository(), "docs", "requirements", "SRS-CanKit.Pro-en.md");
         var ids = new HashSet<string>(File.ReadLines(file)
             .Where(line => line.StartsWith("| FR-", StringComparison.Ordinal) || line.StartsWith("| NFR-", StringComparison.Ordinal))
             .Select(line => line.Split('|')[1].Trim()).Where(id => !id.Contains("..")), StringComparer.Ordinal);

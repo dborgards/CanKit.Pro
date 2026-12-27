@@ -23,7 +23,11 @@ internal sealed partial class SdoReplay : IReplayAdapter<SdoReplay.Input, SdoRep
     [DataContract, KnownType(typeof(Wire)), KnownType(typeof(Domain))]
     internal abstract record Observation;
     [DataContract]
-    internal sealed record Wire([property: DataMember] uint Id, [property: DataMember] string Data) : Observation;
+    internal sealed record Wire([property: DataMember] uint Id, [property: DataMember] string Data) : Observation
+    {
+        // Diagnostics of every SDO replay suite read as a trace line, 5AA 60..., as before the contract.
+        public override string ToString() => $"{Id:X3} {Data}";
+    }
     [DataContract]
     internal sealed record Domain([property: DataMember] string Data) : Observation;
 

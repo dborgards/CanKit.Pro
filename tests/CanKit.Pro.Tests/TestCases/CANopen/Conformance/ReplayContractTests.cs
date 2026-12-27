@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -12,6 +13,7 @@ using static CanKit.Pro.CANopen.Safety.ForeignSrdoStatus;
 using static CanKit.Pro.Tests.TestCases.CANopen.Conformance.SrdoReplay;
 using SdoStep = CanKit.Pro.Tests.Infrastructure.Replay.ReplayStep<CanKit.Pro.Tests.TestCases.CANopen.Conformance.SdoReplay.Input, CanKit.Pro.Tests.TestCases.CANopen.Conformance.SdoReplay.Observation>;
 using SrdoStep = CanKit.Pro.Tests.Infrastructure.Replay.ReplayStep<CanKit.Pro.Tests.TestCases.CANopen.Conformance.SrdoReplay.Input, CanKit.Pro.Tests.TestCases.CANopen.Conformance.SrdoReplay.Observation>;
+using Step = CanKit.Pro.Tests.Infrastructure.Replay.ReplayStep<int, int>;
 
 namespace CanKit.Pro.Tests.TestCases.CANopen.Conformance;
 
@@ -54,6 +56,9 @@ public class ReplayContractTests
     private static SrdoReplay Monitor(int batch) => new(batch, 8,
         new ForeignSrdoConfiguration(5, 1, 0x101, 0x102, [new PdoMappingEntry(0x2000, 1, 8)],
             TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(30), "DCF 2000"));
+
+    private static string Scratch() =>
+        Directory.CreateDirectory(ReplayPaths.Under(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
 
     [Fact]
     public async Task Server_Replays_Wire_Silence_Timeout_And_Dictionary_From_Clean_State()
@@ -122,7 +127,7 @@ public class ReplayContractTests
         };
         SdoStep[] vector = [new(new SdoReplay.Advance(0)), new(Initiate().Input, wrong),
             new(new SdoReplay.ReadDomain(0x2235, 3))];
-        string directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+        string directory = Scratch();
         try
         {
             Task Run(SdoStep[] steps) => ReplayRunner.RunAsync(CanOpenRules.Sdo, "DL-INIT", "bad-ack", Server, steps, directory);
@@ -131,7 +136,8 @@ public class ReplayContractTests
             Assert.Equal(2, failure.OriginalStep);
             Assert.Single(failure.Prefix);
             Assert.Equal(difference == "missing" ? 2 : 1, failure.Observation);
-            Assert.StartsWith(difference, failure.Difference);
+            Assert.Equal(difference == "expected" ? "expected 5AB 6035220300000000, got 5AA 6035220300000000" :
+                $"{difference} 5AA 6035220300000000", failure.Difference);
             Assert.Equal(ack, Assert.Single(failure.Actual));
             var repeated = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(failure.Prefix));
             Assert.Contains(failure.Difference, repeated.Message);
@@ -146,7 +152,7 @@ public class ReplayContractTests
             new(new PollAt(3 * Ms), new Item(2 * Ms, 1, Valid, 2, 0x11, Contiguous),
                 new Item(Ms, 1, WaitingForInverted, 1, null, Contiguous),
                 new Snapshot(3 * Ms, 1, Valid, 2 * Ms, true, 0x11, Contiguous), new Summary(0, 0, Contiguous))];
-        string directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+        string directory = Scratch();
         try
         {
             Task Run(SrdoStep[] steps) => ReplayRunner.RunAsync(CanOpenRules.Srdo, "INV.MATCH", "reversed-1",
@@ -162,19 +168,146 @@ public class ReplayContractTests
         finally { Directory.Delete(directory, true); }
     }
 
-    private sealed class Stalled : IReplayAdapter<int, int>
-    {
-        public async Task<int[]> ApplyAsync(int input, CancellationToken stop)
-        {
-            await Task.Delay(Timeout.Infinite, stop);
-            return [];
-        }
+    // Runner behaviour that no healthy adapter shows. The rule is a stand-in with real metadata.
+    private static readonly ReplayRegister Probes = new("test.probe", 1, [CanOpenRules.Sdo["DL-INIT"] with { Id = "PROBE" }]);
 
-        public void Dispose() { }
+    private sealed class Probe(Func<int, CancellationToken, Task<int[]>> apply, Action? dispose = null) : IReplayAdapter<int, int>
+    {
+        public Task<int[]> ApplyAsync(int input, CancellationToken stop) => apply(input, stop);
+
+        public void Dispose() => dispose?.Invoke();
+    }
+
+    private static Task Run(string vector, Func<Probe> create, string? directory, params Step[] steps) =>
+        ReplayRunner.RunAsync(Probes, "PROBE", vector, create, steps, directory, TimeSpan.FromMilliseconds(100));
+
+    private static Probe Echo() => new((x, _) => Task.FromResult(new[] { x }));
+
+    private static TaskCompletionSource<bool> Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    [Fact]
+    public async Task Watchdog_Waits_For_A_Cancelled_Adapter_To_Unwind()
+    {
+        var cancelled = Signal();
+        var release = Signal();
+        int disposed = 0;
+        var run = Run("stalled", () => new Probe(async (_, stop) =>
+        {
+            try
+            {
+                await Task.Delay(Timeout.Infinite, stop);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled.SetResult(true);
+                await release.Task;
+                throw;
+            }
+            return [];
+        }, () => Volatile.Write(ref disposed, 1)), null, new Step(1));
+
+        await cancelled.Task.WithTimeoutAsync(SdoReplay.Guard);
+        Assert.False(run.IsCompleted);
+        release.SetResult(true);
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => run);
+        Assert.Equal("PROBE/stalled: watchdog at step 1.", error.Message);
+        Assert.Equal(1, Volatile.Read(ref disposed));
+    }
+
+    // Costs the unwind budget once: the adapter returns only after the runner has given up on it.
+    [Fact]
+    public async Task Watchdog_Names_An_Adapter_That_Ignores_Cancellation_And_Leaves_Its_Token_Usable()
+    {
+        var release = Signal();
+        var late = Signal();
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => Run("deaf", () => new Probe(async (_, stop) =>
+        {
+            await release.Task;
+            try
+            {
+                late.SetResult(stop.WaitHandle.WaitOne(0)); // The handle throws once the source is disposed.
+            }
+            catch (ObjectDisposedException e)
+            {
+                late.SetException(e);
+            }
+            return [];
+        }), null, new Step(1)));
+
+        Assert.EndsWith("still running.", error.Message);
+        release.SetResult(true);
+        Assert.True(await late.Task.WithTimeoutAsync(SdoReplay.Guard));
     }
 
     [Fact]
-    public async Task Watchdog_Bounds_A_Stalled_Adapter() =>
-        await Assert.ThrowsAsync<TimeoutException>(() => ReplayRunner.RunAsync(CanOpenRules.Sdo, "DL-INIT",
-            "stalled", () => new Stalled(), new[] { new ReplayStep<int, int>(1) }, watchdog: TimeSpan.FromMilliseconds(100)));
+    public async Task Disposal_Failure_Yields_To_A_Step_Difference_And_Fails_A_Matching_Replay()
+    {
+        Probe Transmitting() => new((x, _) => Task.FromResult(new[] { x }), () => throw new InvalidDataException("transmitted"));
+        string directory = Scratch();
+        try
+        {
+            var mismatch = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => Run("dispose", Transmitting, directory, new Step(1, 2)));
+            Assert.StartsWith("PROBE/dispose step 1, observation 1: expected 2, got 1.", mismatch.Message);
+            string file = Assert.Single(Directory.GetFiles(directory));
+
+            var matching = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => Run("dispose", Transmitting, directory, new Step(1, 1)));
+            Assert.Equal("PROBE/dispose step 1: transmitted", matching.Message);
+            Assert.IsType<InvalidDataException>(matching.InnerException);
+            Assert.Equal(file, Assert.Single(Directory.GetFiles(directory)));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task Reduction_Skips_Shorter_Scripts_The_Adapter_Rejects()
+    {
+        // 2 needs 1 before it. 9 answers 7 only after 2. 5 changes nothing.
+        Probe Ordered()
+        {
+            var seen = new HashSet<int>();
+            return new Probe((x, _) =>
+            {
+                if (x == 2 && !seen.Contains(1)) throw new InvalidDataException("2 before 1");
+                seen.Add(x);
+                return Task.FromResult(new[] { x == 9 && seen.Contains(2) ? 7 : x });
+            });
+        }
+        string directory = Scratch();
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Run("order", Ordered, directory,
+                new Step(1, 1), new Step(2, 2), new Step(5, 5), new Step(9, 9)));
+            var failure = ReplayFailure<int, int>.Load(Assert.Single(Directory.GetFiles(directory)));
+            Assert.Equal([1, 2, 9], failure.Prefix.Select(step => step.Input));
+            Assert.Equal(4, failure.OriginalStep);
+            Assert.Equal("expected 9, got 7", failure.Difference);
+
+            // 1 can go only once 2 has gone, so the search starts over after each deletion.
+            File.Delete(Assert.Single(Directory.GetFiles(directory)));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Run("restart", Ordered, directory,
+                new Step(1, 1), new Step(2, 2), new Step(5, 6)));
+            failure = ReplayFailure<int, int>.Load(Assert.Single(Directory.GetFiles(directory)));
+            Assert.Equal(5, Assert.Single(failure.Prefix).Input);
+            Assert.Equal(3, failure.OriginalStep);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    // The folder is the one ci.yml uploads as test results. A vector left in bin/ is lost with the runner.
+    [Fact]
+    public async Task Failure_Lands_In_The_Uploaded_Test_Results_By_Default()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Run("ci", Echo, null, new Step(1, 2)));
+        string file = error.Message.Substring(error.Message.IndexOf("Replay: ", StringComparison.Ordinal) + 8);
+        try
+        {
+            Assert.Equal(ReplayPaths.Under(ReplayPaths.Repository(), "artifacts", "test-results", "replay"),
+                Path.GetDirectoryName(file));
+            Assert.StartsWith("test.probe.v1.PROBE_ci.", Path.GetFileName(file));
+            Assert.Equal("ci", ReplayFailure<int, int>.Load(file).Vector);
+        }
+        finally { File.Delete(file); }
+    }
 }
