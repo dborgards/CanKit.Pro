@@ -194,6 +194,7 @@ nav:
       - CANopen conformance strategy: testing/canopen-conformance-strategy.md
       - CiA 302 support by role: testing/cia302-applicability.md
       - DS312 coverage plan: testing/ds312-coverage-plan.md
+      - Specification coverage: testing/specification-coverage.md
       - Release process: release-process.md
       - Supply chain (SBOM): supply-chain.md
       - Versioning and API stability: decisions/0001-versioning-and-api-stability.md
