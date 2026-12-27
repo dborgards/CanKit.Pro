@@ -175,6 +175,22 @@ jobs:
         if: always() && runner.os == 'Linux'
         run: python3 eng/coverage-summary.py artifacts/test-results >> "$GITHUB_STEP_SUMMARY"
 
+      # Which written-down obligations of each replay register a vector exercised (#700,
+      # docs/testing/specification-coverage.md). The test run publishes the registers and one
+      # evidence line per vector; this turns them into a table and into specification.json, which
+      # rides along in the test-results artifact below. Linux only, for the reason above.
+      #
+      # The figures are informational, like line coverage. What fails this step is evidence that
+      # cannot be attributed -- an unknown scope or rule, a stale register version -- and a run
+      # that published no register at all, which is what a build failure above looks like here.
+      # The file name avoids the word "coverage": the Codecov upload below searches this directory
+      # for coverage reports by name.
+      - name: Specification coverage summary
+        if: always() && runner.os == 'Linux'
+        run: >
+          python3 eng/spec-coverage.py artifacts/test-results/replay
+          --json artifacts/test-results/replay/specification.json >> "$GITHUB_STEP_SUMMARY"
+
       # Linux only, for the same reason as the summary above: all three legs measure the same
       # net10.0 code, so three uploads would be three copies of one number.
       #
