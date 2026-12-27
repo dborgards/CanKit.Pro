@@ -10,7 +10,7 @@ namespace CanKit.Pro.Tests.TestCases.CANopen.Conformance;
 // FR-CO-002, FR-CO-003. Vectors for the cia301.sdo.server register. Every frame is written out
 // from the bit layouts of CiA 301 v4.2.0 §7.2.4.3 and Table 22. None comes from a CanKit.Pro codec
 // or from recorded output. The server is node 2Ah: requests on 62Ah, responses on 5AAh.
-public class Cia301SdoServerRegisterTests
+public class Cia301SdoServerReplayTests
 {
     private static SdoReplay Server()
     {
