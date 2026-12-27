@@ -17,31 +17,6 @@ using Step = CanKit.Pro.Tests.Infrastructure.Replay.ReplayStep<int, int>;
 
 namespace CanKit.Pro.Tests.TestCases.CANopen.Conformance;
 
-// Strict subsets of cia301-download-replay.md, cia301-sdo-replay.md and cia304-srdo-replay.md.
-// Identifiers are stable within each scope. Change the version when obligations change.
-[ReplayCatalog]
-internal static class CanOpenRules
-{
-    internal static readonly ReplayRegister Sdo = new("cia301.server.segmented", 1,
-    [
-        new("DL-INIT", RuleKind.Normative, "CiA 301", "4.2.0", "7.2.4.3.3", "SDO server",
-            "Idle writable DOMAIN 2235h:03h", "Initiate an eight-byte download",
-            "60h with the same multiplexer and four zero bytes", "None", "FR-CO-003"),
-        new("P-IDLE.SERVER", RuleKind.Policy, "CiA 301", "4.2.0", "7.2.4.3.17 / SdoServerTimeout", "SDO server",
-            "Segmented download open, timeout 100 ms", "Advance to 99 ms, then 100 ms without progress",
-            "Silent at 99 ms, abort 05040000h at 100 ms, old value intact", "None", "FR-CO-003")
-    ]);
-
-    internal static readonly ReplayRegister Srdo = new("cia304.passive.single", 1,
-    [
-        new("INV.MATCH", RuleKind.Normative, "EN 50325-5", "2010", "7.1.1", "Passive SRDO observer",
-            "11h pending, both windows open", "Capture EEh", "Pair decodes to 11h", "None", "FR-CO-061"),
-        new("P-RACE.SRVT", RuleKind.Policy, "EN 50325-5", "2010", "7.1.2 / ForeignSrdoMonitor", "Passive SRDO observer",
-            "11h pending, SRVT 10 ms, SCT 30 ms", "Capture EEh exactly at SRVT",
-            "Validation expires before the inverse, out of order, no current value", "None", "FR-CO-061")
-    ]);
-}
-
 public class ReplayContractTests
 {
     private static SdoReplay Server()
@@ -80,8 +55,8 @@ public class ReplayContractTests
             new SdoStep(new SdoReplay.ReadDomain(0x2235, 3), new SdoReplay.Domain("ABCD")).Check()];
         for (int run = 0; run < 2; run++)
         {
-            await ReplayRunner.RunAsync(CanOpenRules.Sdo, "DL-INIT", "accept", Server, new[] { Initiate().Act() });
-            await ReplayRunner.RunAsync(CanOpenRules.Sdo, "P-IDLE.SERVER", "idle-100", Server, steps);
+            await ReplayRunner.RunAsync(CanOpenRules.SdoServer, "DL-INIT", "accept", Server, new[] { Initiate().Act() });
+            await ReplayRunner.RunAsync(CanOpenRules.SdoServer, "P-IDLE.SERVER", "idle-100", Server, steps);
         }
     }
 
@@ -111,7 +86,7 @@ public class ReplayContractTests
     [Fact]
     public void Register_Rejects_Duplicates_Incomplete_Metadata_And_Broken_Links()
     {
-        var rule = CanOpenRules.Sdo["DL-INIT"];
+        var rule = CanOpenRules.SdoServer["DL-INIT"];
         Assert.Throws<ArgumentException>(() => new ReplayRegister("test", 0, [rule]));
         Assert.Throws<ArgumentException>(() => new ReplayRegister("test", 1, [rule, rule]));
         ReplayRule[] invalid = [rule with { Id = "" }, rule with { Specification = " " }, rule with { Edition = "" },
@@ -122,8 +97,8 @@ public class ReplayContractTests
             Assert.Throws<ArgumentException>(() => new ReplayRegister("test", 1, [bad]));
         foreach (string scope in new[] { "", "Test", "a b", "a/b" }) // The scope names the published file.
             Assert.Throws<ArgumentException>(() => new ReplayRegister(scope, 1, [rule]));
-        Assert.Single(CanOpenRules.Sdo.Rules, r => r.Kind == RuleKind.Normative);
-        Assert.Single(CanOpenRules.Srdo.Rules, r => r.Kind == RuleKind.Policy);
+        Assert.Equal(RuleKind.Normative, CanOpenRules.SdoServer["DL-INIT"].Kind);
+        Assert.Equal(RuleKind.Policy, CanOpenRules.Srdo["P-RACE.SRVT"].Kind);
     }
 
     [Theory]
@@ -142,7 +117,7 @@ public class ReplayContractTests
         SdoStep[] vector = [new(new SdoReplay.Advance(0)), new SdoStep(Initiate().Input, wrong).Act(),
             new SdoStep(new SdoReplay.ReadDomain(0x2235, 3)).Check()];
         using var scratch = new Scratch();
-        Task Run(SdoStep[] steps) => ReplayRunner.RunAsync(CanOpenRules.Sdo, "DL-INIT", "bad-ack", Server, steps, scratch.Log);
+        Task Run(SdoStep[] steps) => ReplayRunner.RunAsync(CanOpenRules.SdoServer, "DL-INIT", "bad-ack", Server, steps, scratch.Log);
         await Assert.ThrowsAsync<InvalidOperationException>(() => Run(vector));
         var failure = ReplayFailure<SdoReplay.Input, SdoReplay.Observation>.Load(Assert.Single(scratch.Saved));
         Assert.Equal(2, failure.OriginalStep);
@@ -177,7 +152,7 @@ public class ReplayContractTests
     }
 
     // Runner behaviour that no healthy adapter shows. The rule is a stand-in with real metadata.
-    private static readonly ReplayRegister Probes = new("test.probe", 1, [CanOpenRules.Sdo["DL-INIT"] with { Id = "PROBE" }]);
+    private static readonly ReplayRegister Probes = new("test.probe", 1, [CanOpenRules.SdoServer["DL-INIT"] with { Id = "PROBE" }]);
 
     private sealed class Probe(Func<int, CancellationToken, Task<int[]>> apply, Action? dispose = null) : IReplayAdapter<int, int>
     {
@@ -354,7 +329,7 @@ public class ReplayContractTests
     [Fact]
     public async Task Excluded_Rules_Are_Published_With_Their_Reason_And_Take_No_Vectors()
     {
-        var rule = CanOpenRules.Sdo["DL-INIT"];
+        var rule = CanOpenRules.SdoServer["DL-INIT"];
         var register = new ReplayRegister("test.excluded", 3,
             [rule, rule with { Id = "P-LATER", Kind = RuleKind.Policy, Excluded = "Not implemented." }]);
         using var scratch = new Scratch();
@@ -381,7 +356,7 @@ public class ReplayContractTests
     [Fact]
     public async Task Uploaded_Log_Holds_Every_Catalogued_Register_And_The_Evidence_Of_Default_Runs()
     {
-        Assert.Contains(CanOpenRules.Sdo, ReplayCatalog.Registers);
+        Assert.Contains(CanOpenRules.SdoServer, ReplayCatalog.Registers);
         Assert.Contains(CanOpenRules.Srdo, ReplayCatalog.Registers);
         Assert.Equal(Probes, Assert.Single(ReplayCatalog.In(typeof(ReplayContractTests))));
         Assert.Throws<InvalidOperationException>(() => ReplayCatalog.In(typeof(Twice)));
@@ -394,8 +369,8 @@ public class ReplayContractTests
             Assert.All(register.Rules, rule => Assert.Contains($"\"id\":\"{rule.Id}\"", json));
         }
 
-        await ReplayRunner.RunAsync(CanOpenRules.Sdo, "DL-INIT", "uploaded", Server, [Initiate().Act()]);
+        await ReplayRunner.RunAsync(CanOpenRules.SdoServer, "DL-INIT", "uploaded", Server, [Initiate().Act()]);
         Assert.Contains(log.Evidence(), e => (e.Scope, e.Version, e.Rule, e.Vector, e.Outcome, e.When, e.Act, e.Expect) ==
-            ("cia301.server.segmented", 1, "DL-INIT", "uploaded", ReplayEvidence.Passed, 0, 1, 0));
+            ("cia301.sdo.server", 1, "DL-INIT", "uploaded", ReplayEvidence.Passed, 0, 1, 0));
     }
 }
