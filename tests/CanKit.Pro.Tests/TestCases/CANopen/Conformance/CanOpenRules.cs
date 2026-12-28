@@ -222,6 +222,75 @@ internal static class CanOpenRules
             "Silent and pending at 99 ms, abort 0504 0000h at 100 ms, the transfer has failed at the client", Seg),
     ]);
 
+    private static ReplayRule M(string id, string clause, string when, string act, string expect, string srs, string alternatives = "None", string? excluded = null) =>
+        new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "NMT slave", when, act, expect, alternatives, srs, excluded);
+
+    private static ReplayRule MP(string id, string clause, string when, string act, string expect, string srs) =>
+        new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, "NMT slave", when, act, expect, "None", srs);
+
+    private const string Nmt = "FR-CO-007", Hb = "FR-CO-008", Guard = "FR-CO-009";
+
+    // What CiA 301 v4.2.0 clause 7.2.8 and the state machine of clause 7.3.2 ask of an NMT slave:
+    // node control, boot-up, heartbeat production and the response of node guarding. The NMT
+    // master, the heartbeat consumer and the guarding master are roles of their own.
+    internal static readonly ReplayRegister NmtSlave = new("cia301.nmt.slave", 1,
+    [
+        // State machine, clause 7.3.2 with Figure 48, and node control, clause 7.2.8.3.1.
+        M("NMT.BOOT", "7.3.2.1, 7.2.8.3.3", "Power-on", "Observe the device",
+            "One message on 700h + node-ID with one byte of value 0, and the state Pre-operational", Nmt),
+        M("NMT.START", "7.2.8.3.1.1, 7.3.2.1 Figure 48", "Pre-operational or Stopped", "Receive cs = 1 for the node-ID", "Operational. Nothing is sent", Nmt),
+        M("NMT.STOP", "7.2.8.3.1.2, 7.3.2.1 Figure 48", "Pre-operational or Operational", "Receive cs = 2 for the node-ID", "Stopped. Nothing is sent", Nmt),
+        M("NMT.PREOP", "7.2.8.3.1.3, 7.3.2.1 Figure 48", "Operational or Stopped", "Receive cs = 128 for the node-ID", "Pre-operational. Nothing is sent", Nmt),
+        M("NMT.RESET.NODE", "7.2.8.3.1.4, 7.3.2.2.1", "Pre-operational, Operational or Stopped", "Receive cs = 129 for the node-ID",
+            "The device passes through Initialisation: a boot-up message, then Pre-operational", Nmt),
+        M("NMT.RESET.COMM", "7.2.8.3.1.5, 7.3.2.2.1", "Pre-operational, Operational or Stopped", "Receive cs = 130 for the node-ID",
+            "The device passes through Initialisation: a boot-up message, then Pre-operational", Nmt),
+        M("NMT.ADDRESS", "7.2.8.2.1, 7.3.3", "Any state", "Receive a node control command for node-ID 0, or for another node-ID",
+            "Node-ID 0 addresses every device. A command for another node-ID changes nothing", Nmt),
+        M("NMT.RESET.VALUES", "7.3.2.2.1", "A communication parameter changed by SDO", "Reset communication, or reset node",
+            "The parameter has its power-on value again", Nmt),
+
+        // Table 37, clause 7.3.2.2.5.
+        M("STATE.SDO", "7.3.2.2.2 to 7.3.2.2.5 Table 37", "Pre-operational, Operational or Stopped", "Send an SDO request",
+            "Served in Pre-operational and Operational. In Stopped nothing is answered", Nmt),
+        M("STATE.CONTROL", "7.3.2.2.4, 7.3.2.2.5 Table 37", "Stopped", "Send node control commands, wait for a heartbeat, poll the guarding",
+            "Node control and error control work as in the other states", Nmt),
+        M("STATE.OBJECTS", "7.3.2.2.5 Table 37", "Pre-operational, Operational or Stopped", "Use PDO, SYNC, TIME or EMCY",
+            "PDO in Operational only. SYNC, TIME and EMCY in Pre-operational and Operational", Nmt,
+            excluded: "These rows of Table 37 are replayed with the registers of those objects, which do not exist yet"),
+
+        // Heartbeat, clause 7.2.8.3.2.2.
+        M("HB.FORMAT", "7.2.8.3.2.2", "Heartbeat producer time set", "Observe a heartbeat in each state",
+            "700h + node-ID with one byte: bit 7 zero, state 127 in Pre-operational, 5 in Operational, 4 in Stopped", Hb),
+        M("HB.CYCLE", "7.2.8.3.2.2, 7.5.2.20", "Heartbeat producer time set to a value in milliseconds", "Let that time pass, repeatedly",
+            "One heartbeat per producer time", Hb),
+        M("HB.OFF", "7.5.2.20", "Heartbeat producer time 0, or set back to 0", "Let time pass", "No heartbeat", Hb),
+        M("HB.START", "7.2.8.3.2.2", "A device that starts with a heartbeat producer time other than 0", "Power-on",
+            "The boot-up message counts as the first heartbeat", Hb,
+            excluded: "The adapter opens the node with the default dictionary, where 1017h is 0"),
+
+        // Node guarding, clause 7.2.8.3.2.1.
+        M("GUARD.RESPONSE", "7.2.8.3.2.1", "Heartbeat producer time 0", "Send a remote frame on 700h + node-ID",
+            "A data frame on that CAN-ID with one byte: the state in bits 0 to 6", Guard),
+        M("GUARD.TOGGLE", "7.2.8.3.2.1", "Guarding polled repeatedly", "Observe bit 7 of the responses",
+            "0 in the first response, then alternating. Back to 0 after reset communication and after no other change of state", Guard),
+        M("GUARD.EXCLUSIVE", "7.2.8.3.2.2", "Heartbeat producer time other than 0", "Send the remote frame of node guarding",
+            "Not answered: with a producer time other than 0 the heartbeat protocol is the one in use", Guard),
+        M("GUARD.LIFE", "7.2.8.2.2.2, 7.2.8.3.2.1", "Guard time and life time factor set", "Stop polling",
+            "The life guarding event is indicated after the node life time", Guard,
+            excluded: "A local indication to the application with no frame of its own in this clause. CanOpenLifeGuardingAndNmtStateTests covers it"),
+
+        // CanKit.Pro's choices where the specification leaves one.
+        MP("P-NMT.CS", "7.2.8.3.1 / HandleNmtCommand", "Pre-operational", "Receive a command specifier other than 1, 2, 128, 129 and 130",
+            "Nothing changes and nothing is sent", Nmt),
+        MP("P-NMT.LENGTH", "7.2.8.3.1 / HandleNmtCommand", "Pre-operational", "Receive a node control frame with one byte, or with three",
+            "One byte is ignored. Of a longer frame the first two bytes are taken", Nmt),
+        MP("P-HB.FIRST", "7.2.8.3.2.2 / 1017h", "Heartbeat producer time written by SDO", "Observe when the first heartbeat leaves",
+            "One producer time after the write, not with it", Hb),
+        MP("P-HB.CHANGE", "7.2.8.3.2.2 / ApplyNmtTransition", "Heartbeat producer time set, or 0", "Change the state by node control",
+            "With the producer on a heartbeat with the new state leaves at once and the cycle does not move. With the producer off nothing is sent", Hb),
+    ]);
+
     private const string Lss = "FR-CO-048";
 
     private static ReplayRule L(string id, string clause, string when, string act, string expect, string alternatives = "None", string? excluded = null) =>

@@ -90,4 +90,26 @@ internal static class CanOpenTransmitBarrier
         }
         await DrainAsync(node);
     }
+
+    /// <summary>
+    /// The barrier before asserting which boot-up and heartbeat messages were sent.
+    /// <see cref="DrainAsync"/> does not cover them: they leave through a chain of their own. As in
+    /// <see cref="DrainEmcyAsync"/> the chain is read on the actor and awaited until it is the same
+    /// task twice.
+    /// </summary>
+    internal static async Task DrainHeartbeatAsync(CanOpenNode node)
+    {
+        await DrainAsync(node);
+        Task? last = null;
+        while (true)
+        {
+            Task? current = null;
+            await node.PostToActorAsync(() => current = node.HeartbeatSendChain);
+            if (await Task.WhenAny(current!, Task.Delay(HangGuard)) != current)
+                throw new TimeoutException("Timed out waiting for the heartbeat chain.");
+            if (ReferenceEquals(current, last)) break;
+            last = current;
+        }
+        await DrainAsync(node);
+    }
 }
