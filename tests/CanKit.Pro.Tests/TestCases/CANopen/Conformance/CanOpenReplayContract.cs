@@ -48,6 +48,15 @@ internal sealed partial class SdoReplay : IReplayAdapter<SdoReplay.Input, SdoRep
                 throw new ArgumentOutOfRangeException(nameof(input));
         }
         await CanOpenTransmitBarrier.DrainAsync(Node);
+        // A block upload sends its sub-block from a task of its own, which the drain does not
+        // see. The step is complete once that task has run out and its last frame has left.
+        Task? batch = null;
+        await Node.PostToActorAsync(() => batch = Node.SdoBlockUploadBatchForTests);
+        if (batch != null)
+        {
+            await batch.WithTimeoutAsync(Guard);
+            await CanOpenTransmitBarrier.DrainAsync(Node);
+        }
         var result = new List<Observation>();
         while (_wire.Reader.TryRead(out var frame)) result.Add(frame);
         if (input is ReadDomain read)
