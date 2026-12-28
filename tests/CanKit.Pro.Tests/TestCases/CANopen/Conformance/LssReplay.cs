@@ -106,7 +106,7 @@ internal sealed class LssReplay : IReplayAdapter<LssReplay.Input, LssReplay.Obse
         {
             // A configured slave announces itself when it is opened. That boot-up is not part of any vector.
             _started = true;
-            await SettleAsync();
+            await CanOpenTransmitBarrier.DrainHeartbeatAsync(Node);
             while (_wire.Reader.TryRead(out _)) { }
         }
         if (input is Master or Nmt)
@@ -120,7 +120,7 @@ internal sealed class LssReplay : IReplayAdapter<LssReplay.Input, LssReplay.Obse
             _bus.RaiseObserved(witness, isEcho: false);
             await _fence.WaitAsync(stop).WithTimeoutAsync(SdoReplay.Guard);
         }
-        await SettleAsync();
+        await CanOpenTransmitBarrier.DrainHeartbeatAsync(Node);
         var sent = new List<Wire>();
         while (_wire.Reader.TryRead(out var frame)) sent.Add(frame);
         // A boot-up message and the other frames of one step leave through independent paths and
@@ -142,21 +142,4 @@ internal sealed class LssReplay : IReplayAdapter<LssReplay.Input, LssReplay.Obse
     }
 
     private static bool IsBootUp(Wire frame) => frame.Id is > 0x700 and <= 0x77F && frame.Data == "00";
-
-    // Boot-up messages leave through a chain of their own that the transmit barrier does not see.
-    // It is read on the actor and awaited until it is the same task twice.
-    private async Task SettleAsync()
-    {
-        await CanOpenTransmitBarrier.DrainAsync(Node);
-        Task? last = null;
-        while (true)
-        {
-            Task? current = null;
-            await Node.PostToActorAsync(() => current = Node.HeartbeatSendChain);
-            await current!.WithTimeoutAsync(SdoReplay.Guard);
-            if (ReferenceEquals(current, last)) break;
-            last = current;
-        }
-        await CanOpenTransmitBarrier.DrainAsync(Node);
-    }
 }
