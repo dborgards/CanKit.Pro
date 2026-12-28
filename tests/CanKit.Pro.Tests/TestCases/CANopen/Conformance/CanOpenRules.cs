@@ -222,6 +222,100 @@ internal static class CanOpenRules
             "Silent and pending at 99 ms, abort 0504 0000h at 100 ms, the transfer has failed at the client", Seg),
     ]);
 
+    private const string Lss = "FR-CO-048";
+
+    private static ReplayRule L(string id, string clause, string when, string act, string expect, string alternatives = "None", string? excluded = null) =>
+        new(id, RuleKind.Normative, "CiA 305", "3.0.0", clause, "LSS slave", when, act, expect, alternatives, Lss, excluded);
+
+    private static ReplayRule LP(string id, string clause, string when, string act, string expect) =>
+        new(id, RuleKind.Policy, "CiA 305", "3.0.0", clause, "LSS slave", when, act, expect, "None", Lss);
+
+    // What CiA 305 v3.0.0 asks of an LSS slave, written from the specification. The LSS master
+    // has its own role and is not in this scope.
+    internal static readonly ReplayRegister LssSlave = new("cia305.lss.slave", 1,
+    [
+        // Messages, clauses 4.5, 4.6 and 7.3.
+        L("MSG.FORMAT", "7.3", "Any service the slave answers", "Observe the response",
+            "CAN-ID 7E4h with eight bytes, the command specifier first and every reserved byte zero"),
+        L("MSG.INVALID", "4.5, 7.3", "Any state", "Receive a message on 7E5h with a reserved command specifier, an invalid mode or a length other than eight",
+            "Nothing is sent and the state does not change"),
+        L("MSG.UNSUPPORTED", "4.6", "The slave does not support configuring the node-ID or the bit timing", "Request that service in LSS configuration state",
+            "Nothing is sent"),
+
+        // Finite state automaton, clause 5.2 with Table 3 and Figure 8.
+        L("FSA.INITIAL", "5.2", "Start-up with a valid or an invalid node-ID", "Inspect the slave", "LSS waiting"),
+        L("FSA.GLOBAL", "5.2, 6.3.2, 7.4.1", "LSS waiting or LSS configuration", "Switch state global with mode 1, or with mode 0",
+            "LSS configuration after mode 1 and LSS waiting after mode 0. The service is not confirmed"),
+        L("FSA.SELECTIVE", "6.3.3, 7.4.2", "LSS waiting", "Switch state selective with the four parts of the slave's own LSS address",
+            "The response with cs = 44h after the serial number, and LSS configuration"),
+        L("FSA.SELECTIVE.OTHER", "6.3.3, 7.4.2", "LSS waiting", "Switch state selective with an address that differs in one part",
+            "Nothing is sent and the slave stays in LSS waiting"),
+        L("FSA.SELECTIVE.STATE", "5.2 Table 3", "LSS configuration", "Switch state selective with the slave's own address", "Nothing is sent"),
+        L("FSA.NMT", "5.2 Figure 8, 8.3.1.1", "LSS configuration", "Reset communication or reset node by NMT",
+            "The slave is still in LSS configuration afterwards"),
+
+        // Node-ID, clauses 4.2, 6.4.2, 7.5.1 and 8.3.
+        L("NID.CONFIGURE", "6.4.2, 7.5.1", "LSS configuration", "Configure a node-ID of 01h to 7Fh, or FFh",
+            "The response with cs = 11h and error code 0"),
+        L("NID.RANGE", "7.5.1", "LSS configuration", "Configure node-ID 00h or one of 80h to FEh",
+            "The response with error code 1, and the pending node-ID keeps its value"),
+        L("NID.PENDING", "4.2 Table 1, 8.3.2.1", "A slave with an active node-ID, a different node-ID configured", "Inquire the node-ID, then reset communication by NMT",
+            "The slave keeps its active node-ID until the reset and boots with the configured one after it"),
+        L("NID.PERSISTENT", "4.2 Table 1, 8.3.1.1", "A node-ID configured, stored or not stored", "Reset node by NMT",
+            "The slave boots with the configured node-ID if it was stored and with the previous one if it was not"),
+        L("NID.BOOT", "8.3.1.1, 8.3.1.2", "A slave without an active node-ID in LSS configuration", "Configure a node-ID of 01h to 7Fh",
+            "The slave takes it as active node-ID without a reset, sends its boot-up message and stays in LSS configuration"),
+        L("NID.INVALID", "4.2, 8.3.1.1", "A slave with an active node-ID, FFh configured", "Reset communication by NMT",
+            "No boot-up message. The slave has no active node-ID and identifies as non-configured"),
+
+        // Bit timing, clauses 4.3, 6.4.3 to 6.4.5 and 7.5.2 to 7.5.4.
+        L("BIT.CONFIGURE", "6.4.3, 7.5.2", "LSS configuration", "Configure a bit timing of table 0 the slave supports",
+            "The response with cs = 13h and error code 0"),
+        L("BIT.UNSUPPORTED", "7.5.2", "LSS configuration", "Configure a reserved index of table 0, or a table the slave does not have",
+            "The response with error code 1"),
+        L("BIT.ACTIVATE", "6.4.4, 7.5.3", "LSS configuration, a bit timing configured", "Activate the bit timing with a switch delay",
+            "No response. The slave stops sending after the delay, switches, and sends again after a second delay",
+            excluded: "Needs a driver that switches its bit rate and two real delays. LssSlaveTests covers it with a clocked bench"),
+        L("STORE", "6.4.5, 7.5.4", "LSS configuration", "Store the configuration",
+            "The response with cs = 17h and error code 0, 1 if storing is not supported, 2 if the storage media cannot be accessed"),
+
+        // Inquiry, clauses 6.5 and 7.6.
+        L("INQ.ADDRESS", "6.5.2, 7.6.1", "LSS configuration", "Inquire vendor-ID, product code, revision number and serial number",
+            "Each response repeats the command specifier and carries the value of 1018h, least significant byte first"),
+        L("INQ.NODEID", "6.5.3, 7.6.2", "LSS configuration", "Inquire the node-ID",
+            "The active node-ID, or the pending node-ID while the slave is in NMT initialisation"),
+
+        // Services by state, clause 5.2 Table 3.
+        L("STATE.WAITING", "5.2 Table 3", "LSS waiting", "Request configure node-ID, configure bit timing, store or an inquiry",
+            "Nothing is sent and nothing is configured"),
+
+        // Identification, clauses 6.6 and 7.7.1 to 7.7.4.
+        L("ID.REMOTE", "6.6.2, 6.6.3, 7.7.1, 7.7.2", "LSS waiting or LSS configuration", "Identify remote slave with the slave's vendor-ID and product code and ranges that include its revision and serial number",
+            "LSS identify slave with cs = 4Fh after the sixth message. The bounds of a range belong to it"),
+        L("ID.REMOTE.OTHER", "6.6.2, 7.7.1", "LSS waiting", "Identify remote slave with another vendor-ID or product code, or a range that excludes the slave",
+            "Nothing is sent"),
+        L("ID.NONCONFIGURED", "6.6.4, 6.6.5, 7.7.3, 7.7.4", "A slave with or without an active node-ID", "Identify non-configured remote slave",
+            "cs = 50h from the slave whose pending node-ID is FFh and which has no active node-ID. Nothing from any other"),
+
+        // Fastscan, clauses 6.7 and 7.7.5 with Figure 25.
+        L("FS.RESET", "6.7.3 Figure 25", "A slave without an active node-ID in LSS waiting, at any position", "Fastscan with BitCheck = 80h",
+            "LSS identify slave, and the slave expects the vendor-ID next"),
+        L("FS.MATCH", "6.7.2, 6.7.3 Figure 25", "Fastscan reset", "Fastscan for the expected part with bits BitCheck to 31 equal to the slave's, or not equal",
+            "LSS identify slave if they are equal, nothing if they are not"),
+        L("FS.POSITION", "6.7.3 Figure 25", "Fastscan reset", "Fastscan for a part other than the expected one, then follow LSSNext",
+            "Nothing for the other part. After a match the slave expects the part LSSNext names"),
+        L("FS.DONE", "6.7.3 Figure 25, 5.2 Figure 8", "The first three parts matched", "Fastscan the serial number with BitCheck = 0 and LSSNext = 0",
+            "LSS identify slave and LSS configuration. With BitCheck above 0 the slave stays in LSS waiting"),
+        L("FS.PARTICIPANT", "6.7.3, 5.2 Table 3", "A slave with an active node-ID, or a slave in LSS configuration", "Fastscan with BitCheck = 80h",
+            "Nothing is sent"),
+
+        // CanKit.Pro's choices where the specification leaves one.
+        LP("P-ID.CONFIGURED", "6.6.2 / 7.7.1 Table 16", "A slave with an active node-ID", "Identify remote slave with a matching selection",
+            "The slave answers. Clause 6.6.2 addresses all slaves, Table 16 words the inquiry for unconfigured ones"),
+        LP("P-ID.SEQUENCE", "7.7.1 / IdentifyLssRemote", "LSS waiting", "Send the six identify remote slave messages out of order",
+            "Nothing is sent. Only the sequence 46h to 4Bh is taken as one request"),
+    ]);
+
     // A strict subset of cia304-srdo-replay.md, not yet checked against the text of EN 50325-5.
     internal static readonly ReplayRegister Srdo = new("cia304.passive.single", 1,
     [
