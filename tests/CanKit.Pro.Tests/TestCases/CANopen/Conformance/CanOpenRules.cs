@@ -123,6 +123,58 @@ internal static class CanOpenRules
             "Abort 0504 0003h naming the object, previous value retained", Blk),
     ]);
 
+    private static ReplayRule C(string id, string clause, string when, string act, string expect, string alternatives, string srs) =>
+        new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "SDO client", when, act, expect, alternatives, srs);
+
+    private static ReplayRule CP(string id, string clause, string when, string act, string expect, string srs) =>
+        new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, "SDO client", when, act, expect, "None", srs);
+
+    // What CiA 301 v4.2.0 §7.2.4 asks of an SDO client in expedited and segmented transfers, written
+    // from the specification like the server register. Block transfer from the client side is
+    // not in this scope yet.
+    internal static readonly ReplayRegister SdoClient = new("cia301.sdo.client", 1,
+    [
+        C("DL-EXP", "7.2.4.3.3", "Idle channel", "Download one to four bytes",
+            "ccs = 1 with e = 1, s = 1, n = 4 minus the length, the multiplexer and the data", "A segmented download of the same bytes", Exp),
+        C("DL-INIT", "7.2.4.3.3", "Idle channel", "Download more than four bytes",
+            "ccs = 1 with e = 0, the multiplexer and, with s = 1, the byte count, least significant byte first", "s = 0 with d zero", Seg),
+        C("DL-WAIT", "7.2.4.2.3, 7.2.4.2.4", "A request is on the wire", "Wait without a response",
+            "No further request: one confirmed service is outstanding at a time", "None", Seg),
+        C("DL-SEG", "7.2.4.3.4", "Initiate confirmed with scs = 3", "Receive each response",
+            "Segments with ccs = 0, toggle zero first and alternating, seven bytes each until the last", "None", Seg),
+        C("DL-LAST", "7.2.4.3.4", "All but the last bytes confirmed", "Receive that response",
+            "A segment with c = 1 and n counting its unused bytes", "None", Seg),
+        C("DL-DONE", "7.2.4.3.2", "Expedited initiate or last segment sent", "Receive its response",
+            "The download has succeeded and nothing more is sent", "None", Seg),
+        C("UL-INIT", "7.2.4.3.6", "Idle channel", "Upload an object", "ccs = 2 with the multiplexer, every other bit and byte zero", "None", Exp),
+        C("UL-EXP", "7.2.4.3.5, 7.2.4.3.6", "Upload initiated", "Receive scs = 2 with e = 1",
+            "The upload has succeeded with 4 - n bytes for s = 1 and nothing more is sent", "None", Exp),
+        C("UL-EXP.UNSIZED", "7.2.4.3.6", "Upload initiated", "Receive scs = 2 with e = 1 and s = 0",
+            "The upload has succeeded with the data field as the server sent it", "None", Exp),
+        C("UL-SEG", "7.2.4.3.7", "Upload initiate answered with e = 0", "Receive that response and each segment without c",
+            "Requests with ccs = 3, toggle zero first and alternating, every other bit and byte zero", "None", Seg),
+        C("UL-END", "7.2.4.3.5, 7.2.4.3.7", "Segmented upload open", "Receive a segment with c = 1",
+            "The upload has succeeded with the 7 - n bytes of every segment in order, and nothing more is sent", "None", Seg),
+        C("UL-TOGGLE", "7.2.4.3.5", "A segment was received", "Receive the next segment with the same toggle",
+            "Its content is not part of the uploaded value", "The application may abort the upload", Seg),
+        C("ABORT.RX", "7.2.4.2.16", "A confirmed service is outstanding", "Receive an abort for the transfer",
+            "The transfer has failed with the server's code and nothing is answered", "None", Exp),
+        C("ABORT.FORMAT", "7.2.4.3.17", "Any transfer the client gives up", "Observe the abort frame",
+            "cs = 4 with the multiplexer of the transfer and a code of Table 22 as UNSIGNED32, least significant byte first", "None", Exp),
+
+        // CanKit.Pro's choices where the specification leaves one.
+        CP("P-EXP", "7.2.4.3.3 / FR-CO-002", "Idle channel", "Download one to four bytes, or more",
+            "Expedited up to four bytes, segmented with the size indicated above", Exp),
+        CP("P-TOGGLE.ABORT", "7.2.4.3.2, 7.2.4.3.5 / Table 22", "A segment is outstanding", "Receive a response with the other toggle",
+            "Abort 0503 0000h, the transfer has failed at the client", Seg),
+        CP("P-CS", "7.2.4.3.17 / HandleSdoClientResponse", "A request is outstanding", "Receive a response of another service for the same object",
+            "Nothing is sent and the transfer stays open for the right response", Exp),
+        CP("P-MUX", "7.2.4.3.3 / cia301-sdo-replay.md", "A request is outstanding", "Receive a response naming another sub-index",
+            "Nothing is sent and the transfer stays open for the right response", Exp),
+        CP("P-IDLE.CLIENT", "7.2.4.3.17 / SdoTimeout", "A request is outstanding, timeout 100 ms", "Advance to 99 ms, then 100 ms without a response",
+            "Silent and pending at 99 ms, abort 0504 0000h at 100 ms, the transfer has failed at the client", Seg),
+    ]);
+
     // A strict subset of cia304-srdo-replay.md, not yet checked against the text of EN 50325-5.
     internal static readonly ReplayRegister Srdo = new("cia304.passive.single", 1,
     [
