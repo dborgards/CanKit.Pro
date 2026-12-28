@@ -90,9 +90,8 @@ internal sealed partial class SdoReplay : IReplayAdapter<SdoReplay.Input, SdoRep
             served = Node.SdoBlockUploadBatchForTests;
             sent = Node.SdoBlockDownloadBatchForTests(0x11);
         });
-        foreach (var batch in new[] { served, sent })
+        foreach (var batch in new[] { served, sent }.OfType<Task>())
         {
-            if (batch == null) continue;
             await batch.WithTimeoutAsync(Guard);
             await CanOpenTransmitBarrier.DrainAsync(Node);
         }
