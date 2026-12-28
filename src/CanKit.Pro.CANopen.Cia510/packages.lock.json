@@ -52,7 +52,7 @@
           "CanKit.Pro.Actor": "[0.0.0, )",
           "CanKit.Pro.RawCan": "[0.0.0, )",
           "CanKit.Pro.Reliability": "[0.0.0, )",
-          "EdsDcfNet": "[1.21.0, )",
+          "EdsDcfNet": "[1.24.0, )",
           "Microsoft.Bcl.AsyncInterfaces": "[11.0.1, )",
           "System.Memory": "[4.6.3, )",
           "System.Threading.Channels": "[11.0.1, )"
@@ -115,9 +115,9 @@
       },
       "EdsDcfNet": {
         "type": "CentralTransitive",
-        "requested": "[1.21.0, )",
-        "resolved": "1.21.0",
-        "contentHash": "8cEnffrjsjESfzAm7qxd5kigWJ3X8LgRuxRRAj6D+ESPVfIVKSLLyjhnFb0QKNxrVBAlJQT/3aHjypPWcL/HXg=="
+        "requested": "[1.24.0, )",
+        "resolved": "1.24.0",
+        "contentHash": "SC6Ho2DEyPdRIV6blemufCGuRPoEADCmhYoy0tPPMEFlZ+FgFZRuaAVkRvHYRA6JyUk7obR5LKO7IXkwWyeX5g=="
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "CentralTransitive",
@@ -164,7 +164,7 @@
           "CanKit.Pro.Actor": "[0.0.0, )",
           "CanKit.Pro.RawCan": "[0.0.0, )",
           "CanKit.Pro.Reliability": "[0.0.0, )",
-          "EdsDcfNet": "[1.21.0, )"
+          "EdsDcfNet": "[1.24.0, )"
         }
       },
       "cankit.pro.j1939": {
@@ -210,9 +210,9 @@
       },
       "EdsDcfNet": {
         "type": "CentralTransitive",
-        "requested": "[1.21.0, )",
-        "resolved": "1.21.0",
-        "contentHash": "8cEnffrjsjESfzAm7qxd5kigWJ3X8LgRuxRRAj6D+ESPVfIVKSLLyjhnFb0QKNxrVBAlJQT/3aHjypPWcL/HXg=="
+        "requested": "[1.24.0, )",
+        "resolved": "1.24.0",
+        "contentHash": "SC6Ho2DEyPdRIV6blemufCGuRPoEADCmhYoy0tPPMEFlZ+FgFZRuaAVkRvHYRA6JyUk7obR5LKO7IXkwWyeX5g=="
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "CentralTransitive",
