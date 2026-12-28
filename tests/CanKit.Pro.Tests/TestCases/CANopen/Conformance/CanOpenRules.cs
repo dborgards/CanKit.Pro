@@ -18,13 +18,15 @@ internal static class CanOpenRules
     // Every obligation CiA 301 v4.2.0 §7.2.4 places on an SDO server, in this repository's words, with
     // the library's own choices as policy rows. Written from the specification, not from the tests:
     // a rule without a vector stays in the denominator and is reported as untested.
-    internal static readonly ReplayRegister SdoServer = new("cia301.sdo.server", 1,
+    internal static readonly ReplayRegister SdoServer = new("cia301.sdo.server", 2,
     [
         // Expedited and segmented download, §7.2.4.3.2 to 7.2.4.3.4.
         N("DL-INIT", "7.2.4.3.3", "Idle channel, writable object larger than four bytes",
             "Initiate a download with e = 0", "scs = 3 with the same multiplexer, every other bit and byte zero", "None", Seg),
         N("DL-INIT.SIZE", "7.2.4.3.3", "Idle channel", "Initiate with e = 0, s = 1 and the byte count in d, least significant byte first",
             "The count applies to the whole value transferred in the following segments", "s = 0 leaves the size open", Seg),
+        N("DL-INIT.UNSIZED", "7.2.4.3.3, 7.2.4.3.4", "Idle channel, writable object larger than four bytes",
+            "Initiate with e = 0 and s = 0, then send the segments", "The value is every byte received up to the segment with c = 1", "None", Seg),
         N("DL-EXP", "7.2.4.3.2, 7.2.4.3.3", "Idle channel, writable object of one to four bytes",
             "Initiate with e = 1, s = 1 and n = 4 minus the length", "scs = 3 completes the download, the object holds exactly 4 - n bytes", "None", Exp),
         N("DL-EXP.UNSIZED", "7.2.4.3.3", "Idle channel, writable object of one to four bytes",
@@ -65,6 +67,8 @@ internal static class CanOpenRules
         // Block download, §7.2.4.3.8 to 7.2.4.3.11. The server receives.
         N("BD-INIT", "7.2.4.3.9", "Idle channel, writable object", "Initiate a block download with ccs = 6, cs = 0",
             "scs = 5, ss = 0 with the same multiplexer, the server's CRC support and a block size from 1 to 127, reserved bytes zero", "None", Blk),
+        N("BD-INIT.UNSIZED", "7.2.4.3.9", "Idle channel, writable object", "Initiate a block download with s = 0 and the size field zero",
+            "The same response, and the value is every byte received up to the end request", "None", Blk),
         N("BD-ACK", "7.2.4.2.10, 7.2.4.3.10", "Block download in its sub-block phase", "Send a block with sequence numbers from 1 to the block size",
             "scs = 5, ss = 2 with ackseq naming the last segment received in sequence and a block size from 1 to 127 for the next block", "None", Blk),
         N("BD-GAP", "7.2.4.2.10, 7.2.4.3.10", "Block download in its sub-block phase", "Omit or reorder a segment within a block",
@@ -113,6 +117,10 @@ internal static class CanOpenRules
             "The previous value. The new one is visible only after the final response", Seg),
         P("P-IDLE.SERVER", "7.2.4.3.17 / SdoServerTimeout", "Segmented download open, timeout 100 ms", "Advance to 99 ms, then 100 ms without progress",
             "Silent at 99 ms, abort 0504 0000h at 100 ms, old value intact", Seg),
+        P("P-CS", "7.2.4.3.17 / Table 22", "Idle channel", "Send a request with a command specifier the server does not know",
+            "Abort 0504 0001h naming no object", Exp),
+        P("P-SEQNO", "7.2.4.3.10 / Table 22", "Block download in its sub-block phase, block size three", "Send sequence number 4",
+            "Abort 0504 0003h naming the object, previous value retained", Blk),
     ]);
 
     // A strict subset of cia304-srdo-replay.md, not yet checked against the text of EN 50325-5.

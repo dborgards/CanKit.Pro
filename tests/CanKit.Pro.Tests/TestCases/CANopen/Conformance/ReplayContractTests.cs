@@ -371,6 +371,6 @@ public class ReplayContractTests
 
         await ReplayRunner.RunAsync(CanOpenRules.SdoServer, "DL-INIT", "uploaded", Server, [Initiate().Act()]);
         Assert.Contains(log.Evidence(), e => (e.Scope, e.Version, e.Rule, e.Vector, e.Outcome, e.When, e.Act, e.Expect) ==
-            ("cia301.sdo.server", 1, "DL-INIT", "uploaded", ReplayEvidence.Passed, 0, 1, 0));
+            ("cia301.sdo.server", CanOpenRules.SdoServer.Version, "DL-INIT", "uploaded", ReplayEvidence.Passed, 0, 1, 0));
     }
 }

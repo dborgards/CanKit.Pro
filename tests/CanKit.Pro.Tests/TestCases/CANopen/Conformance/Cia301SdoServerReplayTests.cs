@@ -23,6 +23,9 @@ public class Cia301SdoServerReplayTests
         od.AddDomain(0x2243, 0, SdoReplay.Bytes("0102030405060708"));
         od.AddU32(0x2244, 0, 1, OdAccess.ReadOnly);
         od.AddU32(0x2245, 0, 1, OdAccess.WriteOnly);
+        od.AddDomain(0x2247, 0, SdoReplay.Bytes(Fifteen));
+        od.AddDomain(0x2248, 0, SdoReplay.Bytes("ABCD"));
+        od.AddDomain(0x2249, 0, SdoReplay.Bytes("313233343536373839"));
         return replay;
     }
 
@@ -144,4 +147,120 @@ public class Cia301SdoServerReplayTests
     [Fact]
     public Task Repeated_Upload_Toggle_Is_Aborted() =>
         Run("P-TOGGLE.ABORT", "upload", Open, Seven, Rx("6000000000000000", "8043220000000305").Act());
+
+    // Block transfer, §7.2.4.3.8 to 7.2.4.3.16. Fifteen bytes are two full segments and one byte,
+    // so the last segment and the end frame carry n = 6. The fixture's server announces CRC
+    // support and a block size of three. 513Dh is the CRC of the fifteen bytes, computed
+    // outside CanKit.Pro from the polynomial of §7.2.4.3.16.
+    private const string Fifteen = "0102030405060708090A0B0C0D0E0F";
+    private const string One = "0101020304050607";
+    private const string Two = "0208090A0B0C0D0E";
+    private const string Three = "830F000000000000";
+    private const string Crc = "D93D510000000000";
+
+    // Download to 2248h:00h: client and server with CRC, size indicated.
+    private static SdoStep Offer => Rx("C64822000F000000", "A448220003000000");
+    private static SdoStep[] Block => [Rx(One), Rx(Two), Rx(Three, "A203030000000000")];
+    private static SdoStep Stored => Value(0x2248, 0, Fifteen);
+    private static SdoStep Kept => Value(0x2248, 0, "ABCD");
+
+    // Upload of 2247h:00h: client block size three, CRC, no protocol switch.
+    private static SdoStep Ask => Rx("A447220003000000", "C64722000F000000");
+    private static SdoStep Begin => Rx("A300000000000000", One, Two, Three);
+
+    [Fact]
+    public async Task Block_Download_Acknowledges_The_Block_And_Stores_The_Value_On_End()
+    {
+        await Run("BD-INIT", "crc-sized-15", Offer.Act());
+        await Run("BD-ACK", "full-block", [Offer, .. Block.Select(step => step.Act())]);
+        await Run("BD-LAST", "c-in-third", [Offer, Rx(One), Rx(Two), Rx(Three, "A203030000000000").Act(),
+            Rx(Crc, "A100000000000000").Check(), Stored]);
+        await Run("BD-END", "n-6", [Offer, .. Block, Rx(Crc, "A100000000000000").Act(), Stored]);
+        await Run("P-COMMIT", "block-15", [Offer, .. Block.Select(step => step.Act()), Kept,
+            Rx(Crc, "A100000000000000").Check(), Stored]);
+    }
+
+    [Theory]
+    [InlineData("first-lost", "A200030000000000", "0101020304050607|0208090A0B0C0D0E|830F000000000000")]
+    [InlineData("second-lost", "A201030000000000", "0108090A0B0C0D0E|820F000000000000")]
+    public Task Block_Download_Acknowledges_Up_To_The_Gap_And_Takes_The_Rest_Again(string vector, string ack, string again)
+    {
+        // The block arrives without segment 1, or without segment 2. The retry numbers from 1.
+        string[] retry = again.Split('|');
+        SdoStep[] lossy = vector == "first-lost" ? [Rx(Two), Rx(Three, ack).Act()] : [Rx(One), Rx(Three, ack).Act()];
+        string full = $"A2{retry.Length:X2}030000000000";
+        return Run("BD-GAP", vector, [Offer, .. lossy,
+            .. retry.Select((segment, i) => (i == retry.Length - 1 ? Rx(segment, full) : Rx(segment)).Check()),
+            Rx(Crc, "A100000000000000").Check(), Stored]);
+    }
+
+    [Fact]
+    public async Task Block_Download_Compares_The_Checksum_Only_When_Both_Sides_Announced_It()
+    {
+        await Run("BD-CRC", "wrong", [Offer, .. Block, Rx("D900000000000000", "8048220004000405").Act(), Kept]);
+        // cc = 0: the client announces no CRC and sends zero.
+        await Run("BD-NOCRC", "client-without", [Rx("C24822000F000000", "A448220003000000"), .. Block,
+            Rx("D900000000000000", "A100000000000000").Act(), Stored]);
+    }
+
+    // 80h is no segment: sequence number zero does not exist. The frame after it finds no transfer.
+    [Fact]
+    public Task Client_Abort_Ends_The_Block_Download_Without_An_Answer() =>
+        Run("BD-ABORT.RX", "after-one-segment", Offer, Rx(One), Rx("8048220000000008").Act(), Rx(Two, Stray).Check(), Kept);
+
+    [Theory]
+    [InlineData("missing-object", "C6FF2F000F000000", "80FF2F0000000206")]
+    [InlineData("read-only", "C644220004000000", "8044220002000106")]
+    public Task Block_Download_That_Cannot_Be_Served_Is_Aborted(string vector, string request, string abort) =>
+        Run("BD-FAIL", vector, Rx(request, abort).Act());
+
+    [Fact]
+    public async Task Block_Upload_Sends_Numbered_Segments_And_Ends_With_Unused_Bytes_And_Checksum()
+    {
+        await Run("BU-INIT", "crc-sized-15", Ask.Act());
+        await Run("BU-SEQ", "block-of-three", Ask, Begin.Act());
+        await Run("BU-END", "n-6", Ask, Begin, Rx("A203030000000000", Crc).Act());
+        await Run("BU-CLOSE", "end-confirmed", Ask, Begin, Rx("A203030000000000", Crc), Rx("A100000000000000").Act(),
+            Rx("A300000000000000", Stray).Check());
+    }
+
+    [Theory]
+    [InlineData("none", "A200030000000000", "0101020304050607|0208090A0B0C0D0E|830F000000000000")]
+    [InlineData("one", "A201030000000000", "0108090A0B0C0D0E|820F000000000000")]
+    [InlineData("one-window-1", "A201010000000000", "0108090A0B0C0D0E")]
+    public Task Block_Upload_Resends_From_The_First_Unacknowledged_Byte_In_The_New_Block_Size(string vector, string ack, string again) =>
+        Run("BU-RETRANSMIT", vector, Ask, Begin, Rx(ack, again.Split('|')).Act());
+
+    [Theory]
+    [InlineData("zero", "A447220000000000")]
+    [InlineData("above-127", "A447220080000000")]
+    public Task Block_Upload_Refuses_A_Block_Size_Outside_1_To_127(string vector, string request) =>
+        Run("BU-BLKSIZE", vector, Rx(request, "8047220002000405").Act());
+
+    [Fact]
+    public Task Client_Abort_Ends_The_Block_Upload() =>
+        Run("BU-ABORT.RX", "after-first-block", Ask, Begin, Rx("8047220000000008").Act(), Rx("A203030000000000", Stray).Check());
+
+    // The check value of §7.2.4.3.16: the nine characters 123456789 give 31C3h. Two segments, the
+    // second with two bytes, so n = 5 in it and in the end frame.
+    [Fact]
+    public Task Block_Upload_Checksum_Matches_The_Check_Value_Of_The_Specification() =>
+        Run("CRC.POLY", "123456789", Rx("A449220003000000", "C649220009000000"),
+            Rx("A300000000000000", "0131323334353637", "8238390000000000"),
+            Rx("A202030000000000", "D5C3310000000000").Act());
+
+    [Fact]
+    public async Task Downloads_Without_An_Indicated_Size_Store_What_Arrives()
+    {
+        await Run("DL-INIT.UNSIZED", "8-bytes", Rx("2035220300000000", "6035220300000000").Act(), First.Act(), Last.Act(), Written);
+        await Run("BD-INIT.UNSIZED", "15-bytes", [Rx("C448220000000000", "A448220003000000").Act(), .. Block.Select(step => step.Act()),
+            Rx(Crc, "A100000000000000").Act(), Stored]);
+    }
+
+    [Fact]
+    public async Task Frames_Outside_The_Protocol_Are_Refused_With_Their_Own_Code()
+    {
+        await Run("P-CS", "ccs-7", Rx("E035220300000000", Stray).Act());
+        await Run("P-SEQNO", "4-of-3", Offer, Rx(One), Rx("0408090A0B0C0D0E", "8048220003000405").Act(), Kept);
+    }
 }
