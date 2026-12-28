@@ -579,7 +579,7 @@ internal sealed partial class CanOpenNode
         // SdoTimeout of bus time still outlasts the timer; SdoTimeout is the remedy there.
         // An early partial ACK can start a retry while the old batch still awaits
         // a local confirmation. Drop its unsent tail before the next handoff (#730).
-        _ = SendOrderedControlFrames(session.HandoffGate, completed,
+        session.DownloadBatch = SendOrderedControlFrames(session.HandoffGate, completed,
             () => session.Tcs.Task.IsCompleted || session.LatestSendId != sendId,
             () => PostSdoClientSendOutcome(() =>
             {
@@ -1079,6 +1079,10 @@ internal sealed partial class CanOpenNode
     // Actor-only snapshot: capture before a session ends to observe that batch's completion.
     internal Task? SdoBlockUploadBatchForTests => _sdoBlockServer?.UploadBatch;
 
+    // The same for the sub-block a block download to that server is sending as client.
+    internal Task? SdoBlockDownloadBatchForTests(byte serverNodeId)
+        => _sdoBlockClients.TryGetValue(serverNodeId, out var session) ? session.DownloadBatch : null;
+
     private void SendNextBlockUploadSubBlock(SdoBlockServerSession session)
     {
         // Same ordering caveat as SendNextBlockDownloadSubBlock: send the whole sub-block
@@ -1271,6 +1275,8 @@ internal sealed partial class CanOpenNode
 
     private sealed class SdoBlockClientSession
     {
+        public Task? DownloadBatch;
+
         public SdoBlockClientSession(byte serverNodeId, ushort index, byte subindex,
             bool isDownload, byte[]? payload, TaskCompletionSource<byte[]> tcs, bool localCrcSupported)
         {
