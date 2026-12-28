@@ -129,10 +129,9 @@ internal static class CanOpenRules
     private static ReplayRule CP(string id, string clause, string when, string act, string expect, string srs) =>
         new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, "SDO client", when, act, expect, "None", srs);
 
-    // What CiA 301 v4.2.0 §7.2.4 asks of an SDO client in expedited and segmented transfers, written
-    // from the specification like the server register. Block transfer from the client side is
-    // not in this scope yet.
-    internal static readonly ReplayRegister SdoClient = new("cia301.sdo.client", 1,
+    // What CiA 301 v4.2.0 §7.2.4 asks of an SDO client in expedited, segmented and block transfers,
+    // written from the specification like the server register.
+    internal static readonly ReplayRegister SdoClient = new("cia301.sdo.client", 2,
     [
         C("DL-EXP", "7.2.4.3.3", "Idle channel", "Download one to four bytes",
             "ccs = 1 with e = 1, s = 1, n = 4 minus the length, the multiplexer and the data", "A segmented download of the same bytes", Exp),
@@ -157,6 +156,44 @@ internal static class CanOpenRules
             "The upload has succeeded with the 7 - n bytes of every segment in order, and nothing more is sent", "None", Seg),
         C("UL-TOGGLE", "7.2.4.3.5", "A segment was received", "Receive the next segment with the same toggle",
             "Its content is not part of the uploaded value", "The application may abort the upload", Seg),
+        // Block download, §7.2.4.3.8 to 7.2.4.3.11. The client sends.
+        C("BD-INIT", "7.2.4.3.9", "Idle channel", "Download an object in block mode",
+            "ccs = 6, cs = 0 with the multiplexer and the client's CRC support. With s = 1 the size field holds the byte count",
+            "s = 0 with a size field of zero", Blk),
+        C("BD-SEG", "7.2.4.2.10, 7.2.4.3.10", "Initiate confirmed with a block size", "Receive that response",
+            "Segments of seven bytes numbered from 1 without waiting in between, c = 1 on the last segment of the object", "None", Blk),
+        C("BD-BLKSIZE", "7.2.4.2.10, 7.2.4.3.10", "A block size was announced by the initiate response or by an acknowledgement", "Send the next block",
+            "At most that many segments, numbered from 1 again", "None", Blk),
+        C("BD-RETRANSMIT", "7.2.4.2.10, 7.2.4.3.10", "A block was sent", "Receive an acknowledgement of fewer segments, or of none with ackseq = 0",
+            "The next block starts with the data after the last acknowledged segment", "The application may abort the transfer", Blk),
+        C("BD-END", "7.2.4.3.11", "Last block of the object sent", "Receive its acknowledgement in full",
+            "ccs = 6, cs = 1 with n unused bytes of the last segment and the CRC of the object", "None", Blk),
+        C("BD-NOCRC", "7.2.4.3.11", "Client or server announced no CRC support", "End the block download",
+            "The crc field is zero", "None", Blk),
+        C("BD-DONE", "7.2.4.2.11, 7.2.4.3.11", "End request sent", "Receive scs = 5, ss = 1",
+            "The download has succeeded and nothing more is sent. Until then it is outstanding", "None", Blk),
+
+        // Block upload, §7.2.4.3.12 to 7.2.4.3.15. The client receives.
+        C("BU-INIT", "7.2.4.3.13", "Idle channel", "Upload an object in block mode",
+            "ccs = 5, cs = 0 with the multiplexer, the client's CRC support, a block size of 1 to 127 and pst",
+            "pst > 0 allows the server to answer with the SDO upload protocol", Blk),
+        C("BU-START", "7.2.4.3.13", "Block upload initiated", "Receive scs = 6, ss = 0 for the multiplexer",
+            "ccs = 5, cs = 3, every other bit and byte zero", "None", Blk),
+        C("BU-ACK", "7.2.4.2.14, 7.2.4.3.14", "Upload started", "Receive a full block, or a segment with c = 1",
+            "ccs = 5, cs = 2 with the sequence number of the last segment received and the block size for the next block. Nothing before that",
+            "The client may change the block size with each acknowledgement", Blk),
+        C("BU-GAP", "7.2.4.2.14, 7.2.4.3.14", "Upload started", "Receive a block with a segment missing",
+            "ackseq names the last segment received in sequence, zero if the first is missing. Later segments of that block are not part of the value",
+            "None", Blk),
+        C("BU-END", "7.2.4.3.15", "Last segment acknowledged", "Receive scs = 6, ss = 1 with n and a matching CRC",
+            "ccs = 5, cs = 1 and the upload has succeeded with the segment data less the last n bytes", "None", Blk),
+        C("BU-CRC", "7.2.4.3.12, 7.2.4.3.16", "Both sides announced CRC support", "Receive an end with a CRC that differs from the received data",
+            "An abort transfer and the upload has failed", "None", Blk),
+        C("BU-NOCRC", "7.2.4.3.15", "Client or server announced no CRC support", "Receive an end with crc = 0",
+            "The upload succeeds without a checksum comparison", "None", Blk),
+        C("BU-UNSIZED", "7.2.4.3.13", "Block upload initiated", "Receive the initiate response with s = 0",
+            "The upload proceeds and the length follows from the segments and n", "None", Blk),
+
         C("ABORT.RX", "7.2.4.2.16", "A confirmed service is outstanding", "Receive an abort for the transfer",
             "The transfer has failed with the server's code and nothing is answered", "None", Exp),
         C("ABORT.FORMAT", "7.2.4.3.17", "Any transfer the client gives up", "Observe the abort frame",
@@ -171,6 +208,16 @@ internal static class CanOpenRules
             "Nothing is sent and the transfer stays open for the right response", Exp),
         CP("P-MUX", "7.2.4.3.3 / cia301-sdo-replay.md", "A request is outstanding", "Receive a response naming another sub-index",
             "Nothing is sent and the transfer stays open for the right response", Exp),
+        CP("P-PST", "7.2.4.3.13 / BeginSdoBlockUpload", "Idle channel", "Upload in block mode, then receive an SDO upload response",
+            "pst = 0 in the request. The response of the other protocol is not taken and the upload stays open", Blk),
+        CP("P-BLKSIZE", "7.2.4.3.9, 7.2.4.3.10 / Table 22", "Block download open", "Receive a block size of 0 or above 127",
+            "Abort 0504 0002h, the transfer has failed at the client", Blk),
+        CP("P-ACKSEQ", "7.2.4.3.10 / SdoBlockMaxRetransmissions", "A block of three segments was sent", "Receive ackseq = 4, or a fourth request to retransmit",
+            "Abort 0800 0000h, the transfer has failed at the client", Blk),
+        CP("P-SEQNO", "7.2.4.3.14 / Table 22", "Upload started with block size three", "Receive sequence number 0 or 4",
+            "Abort 0504 0003h, the transfer has failed at the client", Blk),
+        CP("P-SIZE", "7.2.4.3.13 / Table 22", "Upload started with a size of 14 or 16 bytes", "Receive 15 bytes and the end",
+            "Abort 0607 0012h for too many bytes and 0607 0013h for too few", Blk),
         CP("P-IDLE.CLIENT", "7.2.4.3.17 / SdoTimeout", "A request is outstanding, timeout 100 ms", "Advance to 99 ms, then 100 ms without a response",
             "Silent and pending at 99 ms, abort 0504 0000h at 100 ms, the transfer has failed at the client", Seg),
     ]);

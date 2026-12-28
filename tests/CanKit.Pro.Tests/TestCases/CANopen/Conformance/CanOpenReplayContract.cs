@@ -25,9 +25,10 @@ internal sealed partial class SdoReplay : IReplayAdapter<SdoReplay.Input, SdoRep
     // The node as SDO client of node 11h: requests leave on 611h, the script answers on 591h.
     [DataContract]
     internal sealed record Download([property: DataMember] ushort Index, [property: DataMember] byte Subindex,
-        [property: DataMember] string Data) : Input;
+        [property: DataMember] string Data, [property: DataMember] bool Block = false) : Input;
     [DataContract]
-    internal sealed record Upload([property: DataMember] ushort Index, [property: DataMember] byte Subindex) : Input;
+    internal sealed record Upload([property: DataMember] ushort Index, [property: DataMember] byte Subindex,
+        [property: DataMember] bool Block = false) : Input;
     [DataContract]
     internal sealed record Result : Input;
 
@@ -67,10 +68,12 @@ internal sealed partial class SdoReplay : IReplayAdapter<SdoReplay.Input, SdoRep
             case ReadDomain:
                 break;
             case Download download:
-                _transfer = Node.SdoDownloadAsync(0x11, download.Index, download.Subindex, Bytes(download.Data), SdoTransferMode.Auto);
+                _transfer = Node.SdoDownloadAsync(0x11, download.Index, download.Subindex, Bytes(download.Data),
+                    download.Block ? SdoTransferMode.Block : SdoTransferMode.Auto);
                 break;
             case Upload upload:
-                _transfer = _upload = Node.SdoUploadAsync(0x11, upload.Index, upload.Subindex, SdoTransferMode.Auto);
+                _transfer = _upload = Node.SdoUploadAsync(0x11, upload.Index, upload.Subindex,
+                    upload.Block ? SdoTransferMode.Block : SdoTransferMode.Auto);
                 break;
             case Result:
                 break;
@@ -78,12 +81,18 @@ internal sealed partial class SdoReplay : IReplayAdapter<SdoReplay.Input, SdoRep
                 throw new ArgumentOutOfRangeException(nameof(input));
         }
         await CanOpenTransmitBarrier.DrainAsync(Node);
-        // A block upload sends its sub-block from a task of its own, which the drain does not
-        // see. The step is complete once that task has run out and its last frame has left.
-        Task? batch = null;
-        await Node.PostToActorAsync(() => batch = Node.SdoBlockUploadBatchForTests);
-        if (batch != null)
+        // A sub-block is sent by a task of its own, which the drain does not see: the server's in a
+        // block upload, the client's in a block download. The step is complete once that task has
+        // run out and its last frame has left.
+        Task? served = null, sent = null;
+        await Node.PostToActorAsync(() =>
         {
+            served = Node.SdoBlockUploadBatchForTests;
+            sent = Node.SdoBlockDownloadBatchForTests(0x11);
+        });
+        foreach (var batch in new[] { served, sent })
+        {
+            if (batch == null) continue;
             await batch.WithTimeoutAsync(Guard);
             await CanOpenTransmitBarrier.DrainAsync(Node);
         }
