@@ -5,13 +5,15 @@ using System.Runtime.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using CanKit.Pro.CANopen.Safety;
+using CanKit.Pro.CANopen.Sdo;
 using CanKit.Pro.Tests.Infrastructure.Replay;
 
 namespace CanKit.Pro.Tests.TestCases.CANopen.Conformance;
 
 internal sealed partial class SdoReplay : IReplayAdapter<SdoReplay.Input, SdoReplay.Observation>
 {
-    [DataContract, KnownType(typeof(Receive)), KnownType(typeof(Advance)), KnownType(typeof(ReadDomain))]
+    [DataContract, KnownType(typeof(Receive)), KnownType(typeof(Advance)), KnownType(typeof(ReadDomain)),
+        KnownType(typeof(Download)), KnownType(typeof(Upload)), KnownType(typeof(Result))]
     internal abstract record Input;
     [DataContract]
     internal sealed record Receive([property: DataMember] int Id, [property: DataMember] string Data) : Input;
@@ -20,7 +22,16 @@ internal sealed partial class SdoReplay : IReplayAdapter<SdoReplay.Input, SdoRep
     [DataContract]
     internal sealed record ReadDomain([property: DataMember] ushort Index, [property: DataMember] byte Subindex) : Input;
 
-    [DataContract, KnownType(typeof(Wire)), KnownType(typeof(Domain))]
+    // The node as SDO client of node 11h: requests leave on 611h, the script answers on 591h.
+    [DataContract]
+    internal sealed record Download([property: DataMember] ushort Index, [property: DataMember] byte Subindex,
+        [property: DataMember] string Data) : Input;
+    [DataContract]
+    internal sealed record Upload([property: DataMember] ushort Index, [property: DataMember] byte Subindex) : Input;
+    [DataContract]
+    internal sealed record Result : Input;
+
+    [DataContract, KnownType(typeof(Wire)), KnownType(typeof(Domain)), KnownType(typeof(Outcome))]
     internal abstract record Observation;
     [DataContract]
     internal sealed record Wire([property: DataMember] uint Id, [property: DataMember] string Data) : Observation
@@ -30,6 +41,17 @@ internal sealed partial class SdoReplay : IReplayAdapter<SdoReplay.Input, SdoRep
     }
     [DataContract]
     internal sealed record Domain([property: DataMember] string Data) : Observation;
+
+    // How the client transfer stands: pending, done with the uploaded bytes, or aborted with the
+    // code and whether the client or the server sent it.
+    [DataContract]
+    internal sealed record Outcome([property: DataMember] string State, [property: DataMember] string? Data = null,
+        [property: DataMember] uint? Code = null) : Observation
+    {
+        internal const string Pending = "pending", Done = "done", AbortedHere = "aborted by the client", AbortedThere = "aborted by the server";
+
+        public override string ToString() => Code is { } code ? $"{State} {code:X8}h" : Data == null ? State : $"{State} {Data}";
+    }
 
     // Fence every scripted receive, including the ones that turn out to be silent.
     async Task<Observation[]> IReplayAdapter<Input, Observation>.ApplyAsync(Input input, CancellationToken stop)
@@ -43,6 +65,14 @@ internal sealed partial class SdoReplay : IReplayAdapter<SdoReplay.Input, SdoRep
                 _clock.Advance(TimeSpan.FromTicks(advance.Ticks));
                 break;
             case ReadDomain:
+                break;
+            case Download download:
+                _transfer = Node.SdoDownloadAsync(0x11, download.Index, download.Subindex, Bytes(download.Data), SdoTransferMode.Auto);
+                break;
+            case Upload upload:
+                _transfer = _upload = Node.SdoUploadAsync(0x11, upload.Index, upload.Subindex, SdoTransferMode.Auto);
+                break;
+            case Result:
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(input));
@@ -61,7 +91,32 @@ internal sealed partial class SdoReplay : IReplayAdapter<SdoReplay.Input, SdoRep
         while (_wire.Reader.TryRead(out var frame)) result.Add(frame);
         if (input is ReadDomain read)
             result.Add(new Domain(Hex(Node.ObjectDictionary.ReadRaw(read.Index, read.Subindex))));
+        if (input is Result)
+            result.Add(await OutcomeAsync());
         return result.ToArray();
+    }
+}
+
+internal sealed partial class SdoReplay
+{
+    private Task? _transfer;
+    private Task<byte[]>? _upload;
+
+    // The transfer's task is completed on the actor, so after the drain it has settled or it is
+    // waiting for the next frame of the script.
+    private async Task<Outcome> OutcomeAsync()
+    {
+        if (_transfer is not { } transfer) throw new InvalidOperationException("No client transfer was started.");
+        if (!transfer.IsCompleted) return new Outcome(Outcome.Pending);
+        try
+        {
+            await transfer;
+            return new Outcome(Outcome.Done, ReferenceEquals(transfer, _upload) ? Hex(await _upload!) : null);
+        }
+        catch (SdoAbortException abort)
+        {
+            return new Outcome(abort.Origin == SdoAbortOrigin.Local ? Outcome.AbortedHere : Outcome.AbortedThere, null, abort.AbortCode);
+        }
     }
 }
 
