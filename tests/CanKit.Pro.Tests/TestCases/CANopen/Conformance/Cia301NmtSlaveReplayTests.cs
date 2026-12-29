@@ -142,6 +142,23 @@ public class Cia301NmtSlaveReplayTests
         await Run("P-HB.CHANGE", "producer-off", PowerOn, Cmd(Start).Act(), Cmd(Stop).Act(), Cmd(PreOperational).Act());
     }
 
+    // #753. The clock steps past one tick or several in one go, which is what a callback that runs
+    // late looks like. Producer time 100 ms, written at 0 ms, first heartbeat at 100 ms.
+    [Theory]
+    [InlineData("half-a-period", 150, 50)]        // the tick of 200 ms runs at 250 ms, the next is due at 300 ms
+    [InlineData("three-ticks-overdue", 350, 50)]  // 450 ms: one heartbeat, the next at 500 ms
+    [InlineData("exactly-on-the-next-tick", 200, 100)]
+    [InlineData("long-stall", 60_050, 50)]
+    public Task A_Heartbeat_Tick_Handled_Late_Does_Not_Move_The_Cycle(string vector, int step, int untilNext) =>
+        Run("P-HB.LATE", vector, PowerOn, Heartbeat(100), Tick(100, InPreOperational), Tick(step, InPreOperational).Act(),
+            Tick(untilNext - 1).Check(), Tick(1, InPreOperational).Check(), Tick(100, InPreOperational).Check());
+
+    // A heartbeat that announces a change of state between two late ticks leaves the grid alone too.
+    [Fact]
+    public Task A_Late_Heartbeat_Tick_And_A_Change_Of_State_Leave_The_Grid() =>
+        Run("P-HB.LATE", "with-a-change-of-state", PowerOn, Heartbeat(100), Tick(100, InPreOperational), Tick(150, InPreOperational).Act(),
+            Cmd(Start, On72A(InOperational)).Act(), Tick(49).Check(), Tick(1, InOperational).Check());
+
     [Fact]
     public async Task Heartbeat_Is_Off_At_Producer_Time_Zero()
     {
