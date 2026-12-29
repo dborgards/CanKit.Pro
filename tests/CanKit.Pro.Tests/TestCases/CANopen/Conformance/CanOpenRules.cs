@@ -369,7 +369,7 @@ internal static class CanOpenRules
 
     // What CiA 301 v4.2.0 clause 7.2.5 asks of the device that generates the SYNC, with the objects
     // that configure it: 1005h, 1006h and 1019h.
-    internal static readonly ReplayRegister SyncProducerRules = new("cia301.sync.producer", 1,
+    internal static readonly ReplayRegister SyncProducerRules = new("cia301.sync.producer", 2,
     [
         Y(SyncProducer, "SYNC.OFF", "7.5.2.5 Table 55, 7.5.2.6", "Power-on, or bit 30 of 1005h clear, or 1006h zero", "Let time pass",
             "No SYNC. A device generates it only with bit 30 set and a cycle period other than 0"),
@@ -401,6 +401,8 @@ internal static class CanOpenRules
             "One full period after the write, not earlier"),
         YP(SyncProducer, "P-RESUME", "7.3.2.2.5 Table 37 / ScheduleSyncProducerTick", "Generating, then Stopped for a while", "Leave Stopped",
             "The cycle went on in Stopped: the next SYNC leaves at its next tick, not one period after the state change"),
+        YP(SyncProducer, "P-LATE", "7.2.5.1, 7.5.2.6 / ArmSyncProducerTick", "Generating", "Handle a tick late, by less than a period or by several",
+            "The cycle keeps its grid: the late SYNC leaves at once and the next one at its own time. Of several ticks overdue one SYNC is sent and the others are skipped, and the counter counts SYNCs, not ticks"),
         YP(SyncProducer, "P-COUNTER.RESERVED", "7.5.2.22 / ValidateSyncCounterOverflow", "A cycle period of 0", "Write 1, or 241 to 255, to 1019h",
             "Abort 0609 0030h", SyncCounter),
         YP(SyncProducer, "P-OWN", "7.2.5.2.2 / HandleSync", "Generating", "Observe the device's own indication",

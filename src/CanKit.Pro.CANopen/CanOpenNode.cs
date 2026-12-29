@@ -1825,10 +1825,25 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
     // =========================================================================================
     // HandleSync lives in CanOpenNode.Pdo.cs: the SYNC is the trigger of every synchronous PDO.
 
+    // The SYNC cycle is a grid of absolute due times, one period apart, that starts one period
+    // after the write that started the producer (#751). A tick is scheduled at its place on that
+    // grid, not one period after the previous tick happened to run, so the time a callback is late
+    // by stays with that one SYNC, as the jitter §7.2.5.1 allows, and is not added to every later
+    // one. Actor thread only.
+    private long _syncProducerDue;
+
     private void ScheduleSyncProducerTick()
     {
         if (_syncProducerInterval <= TimeSpan.Zero) return;
-        _syncProducerHandle = _actor.Schedule(_syncProducerInterval, () =>
+        var time = _actor.TimeSource;
+        _syncProducerDue = TickMath.DueAt(time.GetTimestamp(), _syncProducerInterval, time.Frequency);
+        ArmSyncProducerTick();
+    }
+
+    private void ArmSyncProducerTick()
+    {
+        long due = _syncProducerDue;
+        _syncProducerHandle = _actor.ScheduleAt(due, () =>
         {
             try
             {
@@ -1841,7 +1856,17 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
             finally
             {
                 if (_disposed == 0 && _syncProducerInterval > TimeSpan.Zero)
-                    ScheduleSyncProducerTick();
+                {
+                    // After a stall of a period or more this one callback stands for the most
+                    // recent place on the grid. The places before it are skipped, not caught up:
+                    // one SYNC has left, late by less than a period, and the next is due at the
+                    // first place after now, so no burst follows a stall.
+                    var time = _actor.TimeSource;
+                    long period = Math.Max(1, TickMath.ToTicks(_syncProducerInterval, time.Frequency));
+                    long skipped = Math.Max(0, time.GetTimestamp() - due) / period;
+                    _syncProducerDue = due + ((skipped + 1) * period);
+                    ArmSyncProducerTick();
+                }
             }
         });
     }

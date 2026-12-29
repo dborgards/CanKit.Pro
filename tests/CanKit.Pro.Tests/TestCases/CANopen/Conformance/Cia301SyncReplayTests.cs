@@ -154,11 +154,45 @@ public class Cia301SyncReplayTests
     {
         await Produce("STATE.STOPPED", "stopped", Seq(Running(), Tick(100, ""), Cmd("022A").Act(), Tick(100).Act(), Tick(1000).Act()));
         await Produce("STATE.STOPPED", "pre-operational-again", Seq(Running(), Tick(100, ""), Cmd("022A"), Tick(100), Cmd("802A").Act(), Tick(100, "").Act()));
-        // Stopped at 100 ms, left at 250 ms: the next tick of the cycle is at 300 ms. The clock
-        // steps onto the tick at 200 ms, because a tick handled late moves the ones after it (#751).
+        // Stopped at 100 ms, left at 250 ms: the next tick of the cycle is at 300 ms.
         await Produce("P-RESUME", "mid-cycle", Seq(Running(), Tick(100, ""), Cmd("022A"), Tick(100), Tick(50), Cmd("802A").Act(), Tick(49).Check(),
             Tick(1, "").Check(), Tick(100, "").Check()));
     }
+
+    // #751. The clock steps past one tick or several in one go, which is what a callback that runs
+    // late looks like. Period 100 ms, first SYNC at 100 ms.
+
+    // The tick due at 200 ms runs at 250 ms. The next one is still due at 300 ms.
+    [Fact]
+    public Task A_Tick_Handled_Late_Does_Not_Move_The_Cycle() =>
+        Produce("P-LATE", "half-a-period", Seq(Running(), Tick(100, ""), Tick(150, "").Act(), Tick(49).Check(), Tick(1, "").Check(), Tick(100, "").Check()));
+
+    // At 450 ms the ticks of 200, 300 and 400 ms are overdue: one SYNC, the next at 500 ms.
+    [Fact]
+    public Task Overdue_Ticks_Are_Skipped_Not_Caught_Up() =>
+        Produce("P-LATE", "three-ticks-overdue", Seq(Running(), Tick(100, ""), Tick(350, "").Act(), Tick(49).Check(), Tick(1, "").Check(),
+            Tick(100, "").Check()));
+
+    // At 300 ms the tick of 200 ms is a whole period late and the one of 300 ms is due: one SYNC.
+    [Fact]
+    public Task A_Tick_A_Whole_Period_Late_Gives_Way_To_The_One_That_Is_Due() =>
+        Produce("P-LATE", "exactly-on-the-next-tick", Seq(Running(), Tick(100, ""), Tick(200, "").Act(), Tick(99).Check(), Tick(1, "").Check()));
+
+    [Fact]
+    public Task Skipped_Ticks_Take_No_Counter_Value() =>
+        Produce("P-LATE", "counter-over-a-stall", Seq(Running(3), Tick(100, "01"), Tick(350, "02").Act(), Tick(50, "03").Check(), Tick(100, "01").Check()));
+
+    // 60 s without a tick handled: still one SYNC and the grid.
+    [Fact]
+    public Task A_Long_Stall_Ends_With_One_Sync_On_The_Grid() =>
+        Produce("P-LATE", "long-stall", Seq(Running(), Tick(100, ""), Tick(60_050, "").Act(), Tick(49).Check(), Tick(1, "").Check()));
+
+    [Theory]
+    [InlineData("late-tick-in-stopped", 150)] // the tick at 200 ms handled 50 ms late
+    [InlineData("stall-in-stopped", 450)]     // four ticks overdue
+    public Task A_Tick_Late_In_Stopped_Does_Not_Move_The_Cycle(string vector, int stopped) =>
+        Produce("P-RESUME", vector, Seq(Running(), Tick(100, ""), Cmd("022A"), Tick(stopped), Cmd("802A").Act(), Tick(49).Check(), Tick(1, "").Check(),
+            Tick(100, "").Check()));
 
     [Fact]
     public async Task Sync_Is_Indicated_On_The_Can_Id_Of_1005h()
