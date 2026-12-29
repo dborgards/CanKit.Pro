@@ -2,8 +2,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using CanKit.Pro.Tests.Infrastructure.Replay;
 using Xunit;
-using NmtStep = CanKit.Pro.Tests.Infrastructure.Replay.ReplayStep<CanKit.Pro.Tests.TestCases.CANopen.Conformance.NmtReplay.Input, CanKit.Pro.Tests.TestCases.CANopen.Conformance.NmtReplay.Observation>;
-using State = CanKit.Pro.Tests.TestCases.CANopen.Conformance.NmtReplay.State;
+using NmtStep = CanKit.Pro.Tests.Infrastructure.Replay.ReplayStep<CanKit.Pro.Tests.TestCases.CANopen.Conformance.NodeReplay.Input, CanKit.Pro.Tests.TestCases.CANopen.Conformance.NodeReplay.Observation>;
+using State = CanKit.Pro.Tests.TestCases.CANopen.Conformance.NodeReplay.State;
 
 namespace CanKit.Pro.Tests.TestCases.CANopen.Conformance;
 
@@ -19,32 +19,32 @@ public class Cia301NmtSlaveReplayTests
     private const string InPreOperational = "7F", InOperational = "05", InStopped = "04";
 
     private static Task Run(string rule, string vector, params NmtStep[] steps) =>
-        ReplayRunner.RunAsync(CanOpenRules.NmtSlave, rule, vector, () => new NmtReplay(), steps);
+        ReplayRunner.RunAsync(CanOpenRules.NmtSlave, rule, vector, () => new NodeReplay(), steps);
 
-    private static NmtReplay.Observation On72A(string data) => new NmtReplay.Wire(0x72A, data);
+    private static NodeReplay.Observation On72A(string data) => new NodeReplay.Wire(0x72A, data);
 
-    private static NmtReplay.Observation BootUp => On72A("00");
+    private static NodeReplay.Observation BootUp => On72A("00");
 
     // Power-on: the boot-up message, and the device is in Pre-operational.
-    private static NmtStep PowerOn => new(new NmtReplay.Inspect(), BootUp, new State(State.PreOperational));
+    private static NmtStep PowerOn => new(new NodeReplay.Inspect(), BootUp, new State(State.PreOperational));
 
-    private static NmtStep Cmd(string data, params NmtReplay.Observation[] sent) => new(new NmtReplay.Command(data), sent);
+    private static NmtStep Cmd(string data, params NodeReplay.Observation[] sent) => new(new NodeReplay.Command(data), sent);
 
-    private static NmtStep Is(string state) => new NmtStep(new NmtReplay.Inspect(), new State(state)).Check();
+    private static NmtStep Is(string state) => new NmtStep(new NodeReplay.Inspect(), new State(state)).Check();
 
     private static NmtStep Tick(int ms, params string[] heartbeats) =>
-        new(new NmtReplay.Advance(ms), heartbeats.Select(On72A).ToArray());
+        new(new NodeReplay.Advance(ms), heartbeats.Select(On72A).ToArray());
 
-    private static NmtStep Guard(params string[] responses) => new(new NmtReplay.Poll(0x72A), responses.Select(On72A).ToArray());
+    private static NmtStep Guard(params string[] responses) => new(new NodeReplay.Poll(0x72A), responses.Select(On72A).ToArray());
 
     // Expedited download of two bytes to 1017h:00h and its response.
     private static NmtStep Heartbeat(ushort ms) =>
-        new(new NmtReplay.Receive(0x62A, $"2B171000{ms & 0xFF:X2}{ms >> 8:X2}0000"), new NmtReplay.Wire(0x5AA, "6017100000000000"));
+        new(new NodeReplay.Receive(0x62A, $"2B171000{ms & 0xFF:X2}{ms >> 8:X2}0000"), new NodeReplay.Wire(0x5AA, "6017100000000000"));
 
     // Upload of 1017h:00h. The expedited response carries two bytes.
     private static NmtStep ReadHeartbeat(ushort? ms) => ms is { } value
-        ? new(new NmtReplay.Receive(0x62A, "4017100000000000"), new NmtReplay.Wire(0x5AA, $"4B171000{value & 0xFF:X2}{value >> 8:X2}0000"))
-        : new(new NmtReplay.Receive(0x62A, "4017100000000000"));
+        ? new(new NodeReplay.Receive(0x62A, "4017100000000000"), new NodeReplay.Wire(0x5AA, $"4B171000{value & 0xFF:X2}{value >> 8:X2}0000"))
+        : new(new NodeReplay.Receive(0x62A, "4017100000000000"));
 
     private static NmtStep[] Seq(params object[] parts) =>
         parts.SelectMany(part => part as NmtStep[] ?? [(NmtStep)part]).ToArray();
@@ -108,7 +108,7 @@ public class Cia301NmtSlaveReplayTests
         await Run("STATE.SDO", "pre-operational", PowerOn, ReadHeartbeat(0).Act());
         await Run("STATE.SDO", "operational", PowerOn, Cmd(Start), ReadHeartbeat(0).Act());
         await Run("STATE.SDO", "stopped", PowerOn, Cmd(Stop), ReadHeartbeat(null).Act(), Cmd(PreOperational).Check(), ReadHeartbeat(0).Check());
-        await Run("STATE.SDO", "stopped-download", PowerOn, Cmd(Stop), new NmtStep(new NmtReplay.Receive(0x62A, "2B17100064000000")).Act(),
+        await Run("STATE.SDO", "stopped-download", PowerOn, Cmd(Stop), new NmtStep(new NodeReplay.Receive(0x62A, "2B17100064000000")).Act(),
             Tick(1000).Check(), Cmd(PreOperational).Check(), ReadHeartbeat(0).Check());
     }
 
@@ -161,7 +161,7 @@ public class Cia301NmtSlaveReplayTests
             Cmd(PreOperational).Act(), Guard("FF").Act());
         await Run("GUARD.TOGGLE", "reset-communication", PowerOn, Guard("7F"), Cmd(ResetCommunication, BootUp).Act(), Guard("7F").Act(), Guard("FF").Act());
         await Run("GUARD.TOGGLE", "reset-node", PowerOn, Guard("7F"), Cmd(ResetNode, BootUp).Act(), Guard("7F").Act());
-        await Run("GUARD.TOGGLE", "another-node-is-polled", PowerOn, Guard("7F"), new NmtStep(new NmtReplay.Poll(0x72B)).Act(), Guard("FF").Act());
+        await Run("GUARD.TOGGLE", "another-node-is-polled", PowerOn, Guard("7F"), new NmtStep(new NodeReplay.Poll(0x72B)).Act(), Guard("FF").Act());
         await Run("GUARD.EXCLUSIVE", "heartbeat-on", PowerOn, Heartbeat(100), Guard().Act(), Tick(100, InPreOperational).Check());
         await Run("GUARD.EXCLUSIVE", "heartbeat-off-again", PowerOn, Heartbeat(100), Guard(), Heartbeat(0), Guard("7F").Act());
     }

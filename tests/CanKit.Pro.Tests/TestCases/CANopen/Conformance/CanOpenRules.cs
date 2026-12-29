@@ -291,6 +291,74 @@ internal static class CanOpenRules
             "With the producer on a heartbeat with the new state leaves at once and the cycle does not move. With the producer off nothing is sent", Hb),
     ]);
 
+    private static ReplayRule E(string id, string clause, string when, string act, string expect, string srs = Emcy, string alternatives = "None", string? excluded = null) =>
+        new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "EMCY producer", when, act, expect, alternatives, srs, excluded);
+
+    private static ReplayRule EP(string id, string clause, string when, string act, string expect, string srs = Emcy) =>
+        new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, "EMCY producer", when, act, expect, "None", srs);
+
+    private const string Emcy = "FR-CO-011", History = "FR-CO-062", CobId = "FR-CO-018";
+
+    // What CiA 301 v4.2.0 clause 7.2.7 asks of an emergency producer, with the objects it depends
+    // on: 1001h, 1003h, 1014h and 1015h. The application decides what an error is and reports it.
+    // The emergency consumer is a role of its own.
+    internal static readonly ReplayRegister EmcyProducer = new("cia301.emcy.producer", 1,
+    [
+        // Emergency state machine and protocol, clause 7.2.7.
+        E("EMCY.FREE", "7.2.7.1 transition 0", "Power-on without an error", "Observe the device",
+            "No emergency object. The error register is 0 and the error history is empty"),
+        E("EMCY.FORMAT", "7.2.7.2.1, 7.2.7.3.1", "An error is reported", "Observe the emergency object",
+            "CAN-ID 80h + node-ID with eight bytes: the error code least significant byte first, the error register, five bytes of the manufacturer-specific field"),
+        E("EMCY.ERROR", "7.2.7.1 transitions 1 and 3", "Error free, or an error already present", "Report an error",
+            "One emergency object with that error code and the error register"),
+        E("EMCY.ONCE", "7.2.7.1", "An error was reported", "Let time pass", "No further emergency object as long as no new error is reported"),
+        E("EMCY.RESET", "7.2.7.1 transition 4, Table 26", "An error was reported", "Report that all errors are gone",
+            "One emergency object with error code 0000h, and the error register is 0"),
+        E("EMCY.CODES", "7.2.7.1", "Error free", "Report 1000h, then 0000h", "Both error codes are transmitted"),
+        E("EMCY.RTR", "7.2.7.3.1", "Error free, or an error present", "Send a remote frame on the CAN-ID of the emergency object", "Not answered"),
+
+        // Error register, clause 7.5.2.2.
+        E("REGISTER.VALUE", "7.5.2.2", "An error was reported with a set of register bits", "Read 1001h", "The register the emergency object carried"),
+        E("REGISTER.GENERIC", "7.5.2.2 Table 54", "Error free, or an error present", "Report an error whose register names a specific bit only, or none, or an error reset that leaves one",
+            "Bit 0 is set as well: the generic error is signalled at any error situation"),
+        E("REGISTER.RESERVED", "7.5.2.2 Table 54", "Error free", "Report an error with bit 6 of the register set", "Bit 6 is transmitted and read as 0"),
+
+        // Pre-defined error field, clause 7.5.2.4.
+        E("HISTORY.COUNT", "7.5.2.4", "Errors were reported", "Read 1003h:00h", "The number of errors recorded", History),
+        E("HISTORY.ORDER", "7.5.2.4, 7.2.7.1 transition 3", "Errors were reported one after another", "Read 1003h:01h and the following sub-indices",
+            "The newest error at sub-index 01h, older ones at the next higher sub-indices. The error code is in the lower 16 bits", History),
+        E("HISTORY.CLEAR", "7.5.2.4", "Errors were reported", "Write 00h to 1003h:00h", "The history is empty", History),
+        E("HISTORY.WRITE", "7.5.2.4", "Any history", "Write a value other than 00h to 1003h:00h", "Abort 0609 0030h and the history is unchanged", History),
+
+        // COB-ID EMCY, clause 7.5.2.17.
+        E("COBID.DEFAULT", "7.5.2.17, 7.3.3 Table 39", "Power-on", "Read 1014h", "80h + node-ID with bit 31 clear", CobId),
+        E("COBID.VALID", "7.5.2.17 Table 59", "Bit 31 of 1014h set by SDO", "Report an error", "No emergency object is transmitted", CobId),
+        E("COBID.LOCKED", "7.5.2.17", "1014h valid", "Write another CAN-ID with bit 31 clear", "The CAN-ID is not changed", CobId),
+        E("COBID.CHANGE", "7.5.2.17", "1014h set invalid", "Write another CAN-ID with bit 31 set, then clear bit 31, then report an error",
+            "The emergency object leaves on the new CAN-ID", CobId),
+        E("COBID.FRAME", "7.5.2.17", "A device for the CAN base frame format", "Write 1014h with bit 29 set", "Abort 0609 0030h", CobId),
+
+        // NMT states, clause 7.3.2.2.
+        E("STATE.STOPPED", "7.3.2.2.4, 7.3.2.2.5 Table 37", "Stopped", "Report an error", "No emergency object while the device is in Stopped"),
+        E("INHIBIT", "7.2.7.2.1, 7.5.2.18", "1015h set to n", "Report two errors in a row",
+            "At least n times 100 microseconds between the two emergency objects. 0 disables the inhibit time",
+            excluded: "The adapter cannot tell an emergency that waits for its inhibit time from one in flight. CanOpenEmcyInhibitTests covers it"),
+        E("BEHAVIOUR", "7.2.7.1, 7.5.2.32", "A communication error occurs", "Observe the NMT state",
+            "The transition object 1029h names, Pre-operational by default",
+            excluded: "Needs a communication error such as a heartbeat event. It is replayed with the heartbeat consumer"),
+
+        // CanKit.Pro's choices where the specification leaves one.
+        EP("P-PENDING", "7.3.2.2.4 / SendEmcyAsync", "Errors reported in Stopped", "Leave Stopped",
+            "The most recent one is transmitted, the earlier ones are not"),
+        EP("P-DISABLED", "7.5.2.17 / SendEmcyAsync", "Bit 31 of 1014h set", "Report an error", "The application is told that the report was not taken"),
+        EP("P-HISTORY.EMPTY", "7.5.2.4 NOTE", "Empty history", "Read 1003h:01h", "Abort 0800 0024h", History),
+        EP("P-HISTORY.RESET", "7.5.2.4 / 1003h", "An error was reported", "Report that all errors are gone", "The history keeps the error and gains no entry for 0000h", History),
+        EP("P-HISTORY.CAPACITY", "7.5.2.4 / ErrorHistoryCapacity", "A history of four entries, full", "Report a fifth error",
+            "Four entries, the oldest one dropped", History),
+        EP("P-HISTORY.INFO", "7.5.2.4 Figure 53 / 1003h", "Error free", "Report an error with a manufacturer-specific field",
+            "The upper 16 bits of the entry are the first two bytes of that field, least significant byte first", History),
+    ]);
+
     private const string Lss = "FR-CO-048";
 
     private static ReplayRule L(string id, string clause, string when, string act, string expect, string alternatives = "None", string? excluded = null) =>
