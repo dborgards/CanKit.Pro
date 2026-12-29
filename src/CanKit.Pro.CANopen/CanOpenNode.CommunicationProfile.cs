@@ -376,7 +376,7 @@ internal sealed partial class CanOpenNode
         switch (index)
         {
             case Co.ErrorRegister:
-                return ClearReservedErrorRegisterBit(value);
+                return NormalizeErrorRegisterWrite(value);
             case Co.ErrorBehavior when _options.EnableErrorBehavior:
                 return ValidateErrorBehaviorWrite(subindex, value);
             case Co.SyncCobId:

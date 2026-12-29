@@ -62,7 +62,7 @@ public partial class CanOpenPdoEngineTests
         Advance(clock, node, TimeSpan.FromMilliseconds(101));
         await timedOut.Task.WaitAsync(ShortTimeout);
         await node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(wire, 1, 0x1000, 0x01);
         wire.Count(EmcyId).Should().Be(1);
     }
 
@@ -85,8 +85,8 @@ public partial class CanOpenPdoEngineTests
         await node.SendEmcyAsync(0x1000, 0x04);
         await ExpectEmcyAsync(wire, 2, 0x1000, 0x15);
         await Inject(node, CanOpenCobId.Heartbeat(1), (byte)NmtState.PreOperational);
-        await ExpectEmcyAsync(wire, 3, ErrorReset, 0x04);
-        node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x04);
+        await ExpectEmcyAsync(wire, 3, ErrorReset, 0x05);
+        node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x05);
         wire.Count(EmcyId).Should().Be(3);
     }
 
@@ -111,7 +111,7 @@ public partial class CanOpenPdoEngineTests
         await node.SendEmcyAsync(0x1000, 0);
         await ExpectEmcyAsync(wire, 3, 0x1000, Communication);
         await Inject(node, CanOpenCobId.Heartbeat(2), (byte)NmtState.PreOperational);
-        await ExpectEmcyAsync(wire, 4, ErrorReset, 0);
+        await ExpectEmcyAsync(wire, 4, ErrorReset, 0x01);
         wire.Count(EmcyId).Should().Be(4);
     }
 
@@ -132,7 +132,7 @@ public partial class CanOpenPdoEngineTests
         await node.SendEmcyAsync(0x1000, 0);
         await ExpectEmcyAsync(wire, 2, 0x1000, Communication);
         await Inject(node, CanOpenCobId.Heartbeat(1), (byte)NmtState.PreOperational);
-        await ExpectEmcyAsync(wire, 3, ErrorReset, 0);
+        await ExpectEmcyAsync(wire, 3, ErrorReset, 0x01);
         wire.Count(EmcyId).Should().Be(3);
     }
 
@@ -153,15 +153,15 @@ public partial class CanOpenPdoEngineTests
         await ExpectEmcyAsync(wire, 2, 0x1000, Communication);
         node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(200));
         Settle(node);
-        await ExpectEmcyAsync(wire, 3, ErrorReset, 0);
+        await ExpectEmcyAsync(wire, 3, ErrorReset, 0x01);
         Advance(clock, node, TimeSpan.FromMilliseconds(201));
         await ExpectEmcyAsync(wire, 4, 0x8130, Communication);
         node.RemoveHeartbeatConsumer(1);
         Settle(node);
-        await ExpectEmcyAsync(wire, 5, ErrorReset, 0);
+        await ExpectEmcyAsync(wire, 5, ErrorReset, 0x01);
         Advance(clock, node, TimeSpan.FromSeconds(1));
         await node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(wire, 6, 0x1000, 0);
+        await ExpectEmcyAsync(wire, 6, 0x1000, 0x01);
         wire.Count(EmcyId).Should().Be(6);
     }
 
@@ -197,7 +197,7 @@ public partial class CanOpenPdoEngineTests
         if (!recoverWhileDisabled) await ExpectEmcyAsync(wire, 1, 0x8130, Communication);
         await node.SendEmcyAsync(0x1000, 0);
         await ExpectEmcyAsync(wire, recoverWhileDisabled ? 1 : 2, 0x1000,
-            recoverWhileDisabled ? (byte)0 : Communication);
+            recoverWhileDisabled ? (byte)0x01 : Communication);
         if (!recoverWhileDisabled)
         {
             node.ObjectDictionary.WriteUnsigned(0x1014, 0, EmcyId | CanOpenCobId.InvalidBit);
@@ -205,7 +205,7 @@ public partial class CanOpenPdoEngineTests
             Settle(node);
             if (lifeGuarding) await PollLifeGuardingAsync(wire, node);
             else await Inject(node, CanOpenCobId.Heartbeat(1), (byte)NmtState.PreOperational);
-            await ExpectEmcyAsync(wire, 3, ErrorReset, 0); // enabling again did not duplicate the lapse
+            await ExpectEmcyAsync(wire, 3, ErrorReset, 0x01); // enabling again did not duplicate the lapse
         }
         wire.Count(EmcyId).Should().Be(recoverWhileDisabled ? 1 : 3);
     }
@@ -239,7 +239,7 @@ public partial class CanOpenPdoEngineTests
             default: node.StartHeartbeatProducer(TimeSpan.FromMilliseconds(20)); break;
         }
         Settle(node);
-        await ExpectEmcyAsync(wire, 3, ErrorReset, 0);
+        await ExpectEmcyAsync(wire, 3, ErrorReset, 0x01);
         wire.Count(EmcyId).Should().Be(3);
     }
 
@@ -264,7 +264,7 @@ public partial class CanOpenPdoEngineTests
         await wire.WaitForCountAsync(CanOpenCobId.Heartbeat(Device), 3); // boot-up, poll reply, reset boot-up
         Settle(node);
         await node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(wire, 2, 0x1000, 0);
+        await ExpectEmcyAsync(wire, 2, 0x1000, 0x01);
         wire.Count(EmcyId).Should().Be(2);
     }
 
@@ -286,12 +286,12 @@ public partial class CanOpenPdoEngineTests
         await wire.WaitForCountAsync(CanOpenCobId.Heartbeat(Device), 2);
         Settle(node);
         await node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(wire, 2, 0x1000, 0);
+        await ExpectEmcyAsync(wire, 2, 0x1000, 0x01);
         Advance(clock, node, TimeSpan.FromMilliseconds(101));
         await ExpectEmcyAsync(wire, 3, 0x8130, Communication);
         node.RemoveHeartbeatConsumer(1);
         Settle(node);
-        await ExpectEmcyAsync(wire, 4, ErrorReset, 0);
+        await ExpectEmcyAsync(wire, 4, ErrorReset, 0x01);
         wire.Count(EmcyId).Should().Be(4);
     }
 

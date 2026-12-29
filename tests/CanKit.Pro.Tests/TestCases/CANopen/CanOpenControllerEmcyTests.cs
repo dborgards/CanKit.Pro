@@ -118,7 +118,7 @@ public partial class CanOpenPdoEngineTests
         await rig.Wire.WaitForCountAsync(CanOpenCobId.Heartbeat(Device), 1);
         if (passive) await ExpectEmcyAsync(rig.Wire, 1, 0x8120, Communication);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, passive ? 2 : 1, 0x1000, passive ? Communication : (byte)0);
+        await ExpectEmcyAsync(rig.Wire, passive ? 2 : 1, 0x1000, passive ? Communication : (byte)0x01);
         rig.Wire.Count(EmcyId).Should().Be(passive ? 2 : 1);
     }
 
@@ -131,7 +131,7 @@ public partial class CanOpenPdoEngineTests
         rig.Bus.FaultSubscriberCount.Should().Be(rig.BaselineFaults);
         rig.Observe(BusState.ErrPassive);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(1);
     }
 
@@ -143,14 +143,14 @@ public partial class CanOpenPdoEngineTests
     {
         using var rig = new ControllerEmcyRig();
         await rig.Node.SendEmcyAsync(0x1000, 4);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 4);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x05);
         rig.Observe(BusState.ErrPassive);
         await ExpectEmcyAsync(rig.Wire, 2, 0x8120, 0x15);
         rig.Observe(BusState.ErrPassive);
         await rig.Node.SendEmcyAsync(0x1000, 4);
         await ExpectEmcyAsync(rig.Wire, 3, 0x1000, 0x15);
         rig.Observe(recovery);
-        await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 4);
+        await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 0x05);
         rig.Observe(BusState.ErrPassive);
         await ExpectEmcyAsync(rig.Wire, 5, 0x8120, 0x15);
         rig.Wire.Count(EmcyId).Should().Be(5);
@@ -170,7 +170,7 @@ public partial class CanOpenPdoEngineTests
         await rig.Node.SendEmcyAsync(0x1000, 0);
         await ExpectEmcyAsync(rig.Wire, 2, 0x1000, Communication);
         rig.Observe(BusState.ErrActive);
-        await ExpectEmcyAsync(rig.Wire, 3, ErrorReset, 0);
+        await ExpectEmcyAsync(rig.Wire, 3, ErrorReset, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(3);
     }
 
@@ -191,7 +191,7 @@ public partial class CanOpenPdoEngineTests
         await ExpectEmcyAsync(rig.Wire, 3, 0x1000, Communication);
         if (controllerFirst) await Inject(rig.Node, CanOpenCobId.Heartbeat(1), (byte)NmtState.PreOperational);
         else rig.Observe(BusState.ErrActive);
-        await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 0);
+        await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(4);
     }
 
@@ -212,7 +212,7 @@ public partial class CanOpenPdoEngineTests
         rig.Node.ObjectDictionary.WriteUnsigned(0x1014, 0, EmcyId);
         Settle(rig.Node);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, repaired ? 1 : 2, 0x1000, repaired ? (byte)0 : Communication);
+        await ExpectEmcyAsync(rig.Wire, repaired ? 1 : 2, 0x1000, repaired ? (byte)0x01 : Communication);
         rig.Wire.Count(EmcyId).Should().Be(repaired ? 1 : 2);
     }
 
@@ -252,7 +252,7 @@ public partial class CanOpenPdoEngineTests
         await rig.Wire.WaitForCountAsync(CanOpenCobId.Heartbeat(Device), 2);
         rig.Clock.GetTimestamp().Should().Be(beforeReset);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, 0x01);
         // The replacement monitor must also recognize the next passive edge, even if the
         // pre-reset monitor's cached level was already passive.
         rig.Observe(BusState.ErrPassive);
@@ -285,7 +285,7 @@ public partial class CanOpenPdoEngineTests
             return;
         }
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, 0x01);
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(51));
         await ExpectEmcyAsync(rig.Wire, 3, 0x8120, Communication);
         rig.Bus.ErrorFrameSubscriberCount.Should().Be(rig.BaselineErrors + 1);
@@ -307,7 +307,7 @@ public partial class CanOpenPdoEngineTests
         (await reported.Task.WaitAsync(ShortTimeout)).Should().BeOfType<InvalidOperationException>();
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(51));
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(2);
     }
 
@@ -334,7 +334,7 @@ public partial class CanOpenPdoEngineTests
         (await reported.Task.WaitAsync(ShortTimeout)).Should().BeOfType<InvalidOperationException>();
         await Inject(node, CanOpenCobId.NmtCommand, (byte)NmtCommand.ResetCommunication, 0);
         await node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         Volatile.Read(ref resets).Should().Be(1, "the broadcast echo must not apply the self-reset again");
     }
 
@@ -414,7 +414,7 @@ public partial class CanOpenPdoEngineTests
         Settle(node);
         Volatile.Read(ref rig.NodeService.BusReads).Should().Be(reads + 1);
         await node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
     }
 
     [Fact]
@@ -498,12 +498,12 @@ public partial class CanOpenPdoEngineTests
         await ExpectEmcyAsync(rig.Wire, 2, ErrorReset, 0);
         rig.Observe(recovered);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 3, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 3, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(3);
         rig.Observe(BusState.BusOff);
         rig.Observe(recovered);
         await ExpectEmcyAsync(rig.Wire, 4, 0x8140, Communication);
-        await ExpectEmcyAsync(rig.Wire, 5, ErrorReset, 0);
+        await ExpectEmcyAsync(rig.Wire, 5, ErrorReset, 0x01);
     }
 
     [Fact]
@@ -518,11 +518,11 @@ public partial class CanOpenPdoEngineTests
         // told recovery yet. This changes the physical sample, not the actor's cached history.
         rig.Bus.BusState = BusState.ErrActive;
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(1);
         rig.Observe(BusState.ErrActive);
         await ExpectEmcyAsync(rig.Wire, 2, 0x8140, Communication);
-        await ExpectEmcyAsync(rig.Wire, 3, ErrorReset, 0);
+        await ExpectEmcyAsync(rig.Wire, 3, ErrorReset, 0x01);
     }
 
     [Fact]
@@ -530,7 +530,7 @@ public partial class CanOpenPdoEngineTests
     {
         using var rig = new ControllerEmcyRig(recoveryEnabled: true);
         await rig.Node.SendEmcyAsync(0x1000, 4);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 4);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x05);
         rig.Observe(BusState.ErrPassive);
         await ExpectEmcyAsync(rig.Wire, 2, 0x8120, 0x15);
         rig.Observe(BusState.BusOff);
@@ -540,7 +540,7 @@ public partial class CanOpenPdoEngineTests
         await ExpectEmcyAsync(rig.Wire, 4, 0x1000, 0x15);
         rig.Wire.Count(EmcyId).Should().Be(4, "the passive cause still forbids an error-reset EMCY");
         rig.Observe(BusState.ErrActive);
-        await ExpectEmcyAsync(rig.Wire, 5, ErrorReset, 4);
+        await ExpectEmcyAsync(rig.Wire, 5, ErrorReset, 0x05);
     }
 
     [Theory]
@@ -555,7 +555,7 @@ public partial class CanOpenPdoEngineTests
         Settle(rig.Node);
         rig.Observe(BusState.ErrWarning);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(1);
     }
 
@@ -570,7 +570,7 @@ public partial class CanOpenPdoEngineTests
         await ExpectEmcyAsync(rig.Wire, 3, 0x1000, Communication);
         rig.Wire.Count(EmcyId).Should().Be(3);
         rig.Observe(BusState.ErrActive);
-        await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 0);
+        await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 0x01);
     }
 
     [Fact]
@@ -584,7 +584,7 @@ public partial class CanOpenPdoEngineTests
         rig.Node.ObjectDictionary.WriteUnsigned(0x1014, 0, EmcyId);
         Settle(rig.Node);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(1);
     }
 
@@ -616,7 +616,7 @@ public partial class CanOpenPdoEngineTests
             .Invoke(node, new[] { oldMonitor, new CanKit.Pro.Reliability.BusStateChangedEventArgs(BusState.ErrActive, BusState.BusOff) }));
         rig.Observe(BusState.ErrWarning);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(1);
     }
 }

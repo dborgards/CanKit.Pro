@@ -170,7 +170,7 @@ public partial class CanOpenPdoEngineTests
         await ExpectEmcyAsync(wire, 2, ErrorReset, 0x00);
         await node.PostToActorAsync(() => ((ISrdoEngineHost)node).EmcyCauseEnded(1));
         await device.SendEmcyAsync(0xFF00, 0x00);
-        await ExpectEmcyAsync(wire, 3, 0xFF00, 0x00);
+        await ExpectEmcyAsync(wire, 3, 0xFF00, 0x01);
     }
 
     // #434: the SRDO engine must not latch a disabled error before the node can report it.
@@ -207,7 +207,7 @@ public partial class CanOpenPdoEngineTests
         await Receive(shortFrame: true);
         od.WriteUnsigned(0x1014, 0, EmcyId);
         await device.SendEmcyAsync(0xFF00, 0);
-        await ExpectEmcyAsync(wire, 1, 0xFF00, 0);
+        await ExpectEmcyAsync(wire, 1, 0xFF00, 0x01);
         await Receive(shortFrame: true);
         await device.SendEmcyAsync(0xFF01, 0);
         await ExpectEmcyAsync(wire, 2, 0x8210, Communication);
@@ -221,8 +221,8 @@ public partial class CanOpenPdoEngineTests
         await ExpectEmcyAsync(wire, 4, 0xFF02, Communication);
         await Receive(shortFrame: false);
         await device.SendEmcyAsync(0xFF03, 0);
-        await ExpectEmcyAsync(wire, 5, ErrorReset, 0);
-        await ExpectEmcyAsync(wire, 6, 0xFF03, 0);
+        await ExpectEmcyAsync(wire, 5, ErrorReset, 0x01);
+        await ExpectEmcyAsync(wire, 6, 0xFF03, 0x01);
         wire.Count(EmcyId).Should().Be(6, "enabling an already reported run does not report it twice");
     }
 
@@ -301,7 +301,7 @@ public partial class CanOpenPdoEngineTests
         od.WriteUnsigned(0x1014, 0, EmcyId);
         Settle(device);
         await device.SendEmcyAsync(0xFF00, 0x00);
-        await ExpectEmcyAsync(wire, 2, 0xFF00, 0x00);
+        await ExpectEmcyAsync(wire, 2, 0xFF00, 0x01);
     }
 
     // In Stopped an EMCY is held (§7.3.2.2.4), the node's as the application's, and the one that
@@ -326,7 +326,7 @@ public partial class CanOpenPdoEngineTests
         device.ConfigureRpdo(1, new PdoMapping().Add(0x2000, 0, 16).Add(0x2001, 0, 16));
         Settle(device);
         await StartAsync(wire, device);
-        await ExpectEmcyAsync(wire, 3, ErrorReset, 0x00);
+        await ExpectEmcyAsync(wire, 3, ErrorReset, 0x01);
         wire.Count(EmcyId).Should().Be(3);
     }
 
@@ -352,7 +352,7 @@ public partial class CanOpenPdoEngineTests
         od.WriteUnsigned(0x1014, 0, EmcyId);
         Settle(device);
         await device.SendEmcyAsync(0xFF00, 0x00);
-        await ExpectEmcyAsync(wire, 2, 0xFF00, 0x00);
+        await ExpectEmcyAsync(wire, 2, 0xFF00, 0x01);
     }
 
     // Codex on #417: a held 0000h that an application EMCY replaces in Stopped, with the EMCY then
@@ -379,7 +379,7 @@ public partial class CanOpenPdoEngineTests
         od.WriteUnsigned(0x1014, 0, EmcyId);
         Settle(device);
         await device.SendEmcyAsync(0xFF00, 0x00);
-        await ExpectEmcyAsync(wire, 2, 0xFF00, 0x00);
+        await ExpectEmcyAsync(wire, 2, 0xFF00, 0x01);
     }
 
     // Codex on #417: the application's part of the register is the one its last transmitted EMCY
@@ -426,7 +426,7 @@ public partial class CanOpenPdoEngineTests
         od.WriteUnsigned(0x1014, 0, EmcyId);
         Settle(device);
         await device.SendEmcyAsync(0xFF00, 0x00);
-        await ExpectEmcyAsync(wire, 2, 0xFF00, 0x00);
+        await ExpectEmcyAsync(wire, 2, 0xFF00, 0x01);
     }
 
     // Reconfiguring an RPDO ends its own errors only; another active one keeps the bit, and the
@@ -485,16 +485,16 @@ public partial class CanOpenPdoEngineTests
         await Inject(device, Rpdo1, 0x01);
         await ExpectEmcyAsync(wire, 1, 0x8210, 0x15);
         await Inject(device, Rpdo1, 1, 2, 3, 4);
-        await ExpectEmcyAsync(wire, 2, ErrorReset, 0x04);
-        device.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x04u);
+        await ExpectEmcyAsync(wire, 2, ErrorReset, 0x05);
+        device.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x05u);
 
         // A write after the node's own EMCYs is taken as well.
         device.ObjectDictionary.WriteUnsigned(0x1001, 0, 0x08);
         await Inject(device, Rpdo1, 0x02);
         await ExpectEmcyAsync(wire, 3, 0x8210, 0x19);
         await Inject(device, Rpdo1, 1, 2, 3, 4);
-        await ExpectEmcyAsync(wire, 4, ErrorReset, 0x08);
-        device.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x08u);
+        await ExpectEmcyAsync(wire, 4, ErrorReset, 0x09);
+        device.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x09u);
 
         // Codex on #417: a write of exactly the value the node last wrote is the application's
         // too — its own communication error, which the node's error reset does not clear.
@@ -514,8 +514,8 @@ public partial class CanOpenPdoEngineTests
         await device.SendEmcyAsync(0xFF00, 0x00);
         await ExpectEmcyAsync(wire, 8, 0xFF00, Communication);
         await Inject(device, Rpdo1, 1, 2, 3, 4);
-        await ExpectEmcyAsync(wire, 9, ErrorReset, 0x00);
-        device.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0u);
+        await ExpectEmcyAsync(wire, 9, ErrorReset, 0x01);
+        device.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x01u);
     }
 
     // Codex and Bugbot on #417: an application write of 1001h from another thread, racing the
@@ -557,7 +557,7 @@ public partial class CanOpenPdoEngineTests
 
         await ExpectEmcyAsync(wire, 1, 0x8210, 0x15);
         await Inject(device, Rpdo1, 1, 2, 3, 4);
-        await ExpectEmcyAsync(wire, 2, ErrorReset, 0x04);
-        od.ReadUnsigned(0x1001, 0).Should().Be(0x04u);
+        await ExpectEmcyAsync(wire, 2, ErrorReset, 0x05);
+        od.ReadUnsigned(0x1001, 0).Should().Be(0x05u);
     }
 }

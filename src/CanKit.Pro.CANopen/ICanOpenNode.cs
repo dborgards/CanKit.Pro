@@ -345,6 +345,13 @@ public interface ICanOpenNode : IDisposable
     /// §7.5.2.2, Table 54): it is transmitted and recorded in <c>1001h</c> as 0, whatever is passed,
     /// and the call proceeds as it would with the bit clear. A later major version will refuse it.
     /// Bit 7 is manufacturer-specific and is carried as passed.</para>
+    /// <para>Bit 0 of <paramref name="errorRegister"/>, the generic error, is set by the node whenever
+    /// the call reports or leaves an error, because the generic error is signalled at any error
+    /// situation (same table): when the register names any other error, and when
+    /// <paramref name="errorCode"/> lies outside the class <c>00xxh</c> even with a register of 0. An
+    /// error reset (<c>0000h</c>) with a register of 0 passes 0, and one that leaves errors in the
+    /// register keeps bit 0 with them. <paramref name="errorCode"/> is transmitted as passed and no
+    /// further EMCY is produced.</para>
     /// </remarks>
     Task SendEmcyAsync(ushort errorCode, byte errorRegister,
         ReadOnlyMemory<byte> manufacturerSpecific = default,

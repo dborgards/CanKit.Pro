@@ -14,16 +14,17 @@ namespace CanKit.Pro.Tests.TestCases.CANopen;
 // FR-CO-011, #566: bit 6 of the error register is reserved and always 0b (CiA 301 v4.2.0 §7.5.2.2,
 // Table 54). Neither SendEmcyAsync nor a write of 1001h through the dictionary puts it on the wire or
 // into 1001h: the bit is cleared and everything else proceeds as before. Bit 7, manufacturer-specific,
-// stays.
+// stays. Bit 0, the generic error, comes with every other error since #748, which is why the
+// values these tests read back are odd (CanOpenEmcyGenericErrorBitTests).
 public partial class CanOpenPdoEngineTests
 {
     [Theory]
-    [InlineData(0x40, 0x00)]
+    [InlineData(0x40, 0x01)] // an error code with nothing else in the register: the generic error (#748)
     [InlineData(0x3F, 0x3F)]
     [InlineData(0x7F, 0x3F)]
-    [InlineData(0x80, 0x80)]
+    [InlineData(0x80, 0x81)]
     [InlineData(0xBF, 0xBF)]
-    [InlineData(0xC0, 0x80)]
+    [InlineData(0xC0, 0x81)]
     public async Task SendEmcyAsync_Transmits_And_Records_The_Reserved_Bit_6_As_Zero(int passed, int expected)
     {
         using var rig = new EmcyInhibitRig(new CanOpenNodeOptions());
@@ -39,14 +40,14 @@ public partial class CanOpenPdoEngineTests
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.Stop, Device);
         await rig.Node.SendEmcyAsync(0x1000, 0x44).WaitAsync(ShortTimeout);
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.Start, Device);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x04);
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x04);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x05);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x05);
     }
 
     [Theory]
-    [InlineData(0x44, 0x04)]
-    [InlineData(0xC4, 0x84)]
-    [InlineData(0x84, 0x84)]
+    [InlineData(0x44, 0x05)]
+    [InlineData(0xC4, 0x85)]
+    [InlineData(0x84, 0x85)]
     public async Task A_Local_Write_Of_1001h_Records_The_Reserved_Bit_6_As_Zero(int written, int expected)
     {
         using var rig = new EmcyInhibitRig(new CanOpenNodeOptions { EmitControllerOverrunEmcy = true });
@@ -114,7 +115,7 @@ PDOMapping={pdoMapping}
             written[0].Should().Be(0x44, "the caller's array is not changed");
         }
         finally { od.EntryWritten -= observe; }
-        seen.Should().Equal(0x04u);
+        seen.Should().Equal(0x05u);
     }
 
     /// <summary>A writable, PDO-mappable 1001h and RPDO1, whose mapping is 1001h:00 (8 bits).</summary>
@@ -197,7 +198,7 @@ PDOMapping=0
         using var rig = new EmcyInhibitRig(new CanOpenNodeOptions(), ErrorRegisterRpdoDescription());
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.Start, Device);
         await Inject(rig.Node, Rpdo1, 0xC4);
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x84);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x85);
     }
 
     [Fact]
@@ -207,7 +208,7 @@ PDOMapping=0
         rig.Node.Pdo().ConfigureMultiplexedRpdo(1, MpdoAddressMode.Destination, Rpdo1);
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.Start, Device);
         await Inject(rig.Node, Rpdo1, 0x80, 0x01, 0x10, 0x00, 0x44, 0, 0, 0);
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x04);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x05);
         rig.Wire.Count(EmcyId).Should().Be(0, "the destination was written, so no 8230h");
     }
 
@@ -215,7 +216,7 @@ PDOMapping=0
     public void A_Described_1001h_Default_Records_The_Reserved_Bit_6_As_Zero()
     {
         using var rig = new EmcyInhibitRig(new CanOpenNodeOptions(), ErrorRegisterDescription("rw", "0x44"));
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x04, "the described default loses bit 6");
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x05, "the described default loses bit 6");
         var finding = rig.Node.DeviceDescription!.Findings.Should()
             .ContainSingle(f => f.Index == 0x1001, "the correction is reported as other corrected values are").Which;
         finding.Outcome.Should().Be(DeviceDescriptionOutcome.Corrected);
@@ -225,8 +226,8 @@ PDOMapping=0
     [Fact]
     public void A_Described_1001h_Default_Without_Bit_6_Raises_No_Finding()
     {
-        using var rig = new EmcyInhibitRig(new CanOpenNodeOptions(), ErrorRegisterDescription("rw", "0x84"));
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x84);
+        using var rig = new EmcyInhibitRig(new CanOpenNodeOptions(), ErrorRegisterDescription("rw", "0x85"));
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x85);
         rig.Node.DeviceDescription!.Findings.Should().NotContain(f => f.Index == 0x1001);
     }
 
@@ -237,6 +238,6 @@ PDOMapping=0
         await Inject(rig.Node, CanOpenCobId.SdoRx(Device), SdoFrames.BuildDownloadInit(0x1001, 0, new byte[] { 0xC8 }));
         await rig.Wire.WaitForCountAsync(CanOpenCobId.SdoTx(Device), 1);
         rig.Wire.Payloads(CanOpenCobId.SdoTx(Device))[0][0].Should().Be(0x60, "the download is accepted");
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x88);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x89);
     }
 }

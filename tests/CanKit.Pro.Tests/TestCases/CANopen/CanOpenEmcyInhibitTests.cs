@@ -77,13 +77,13 @@ public partial class CanOpenPdoEngineTests
             disabled.Node.ObjectDictionary.ContainsIndex(0x1015).Should().BeFalse();
             await disabled.Node.SendEmcyAsync(0x1000, 0).WaitAsync(ShortTimeout);
             await disabled.Node.SendEmcyAsync(0x1001, 0).WaitAsync(ShortTimeout);
-            await ExpectEmcyAsync(disabled.Wire, 2, 0x1001, 0);
+            await ExpectEmcyAsync(disabled.Wire, 2, 0x1001, 0x01);
         }
         using var rig = new EmcyInhibitRig();
         rig.Node.ObjectDictionary.ReadUnsigned(0x1015, 0).Should().Be(0);
         await rig.Node.SendEmcyAsync(0x1000, 0).WaitAsync(ShortTimeout);
         await rig.Node.SendEmcyAsync(0x1001, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x01);
         rig.Clock.GetTimestamp().Should().Be(0);
         new CanOpenNodeOptions { EnableEmcyInhibit = true }.With().EnableEmcyInhibit.Should().BeTrue();
     }
@@ -98,21 +98,21 @@ public partial class CanOpenPdoEngineTests
         rig.Configure((ushort)units);
         var interval = TimeSpan.FromTicks(units * 1000L);
         await rig.Node.SendEmcyAsync(0x1000, 4).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 4);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x05);
         var second = rig.Node.SendEmcyAsync(0x1001, 8);
         var third = rig.Node.SendEmcyAsync(0x1002, 0);
         await rig.WaitForGapAsync();
         Advance(rig.Clock, rig.Node, interval - TimeSpan.FromTicks(1));
         second.IsCompleted.Should().BeFalse();
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(4);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x05);
         Advance(rig.Clock, rig.Node, TimeSpan.FromTicks(1));
         await second.WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 8);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x09);
         await rig.WaitForGapAsync();
         third.IsCompleted.Should().BeFalse();
         Advance(rig.Clock, rig.Node, interval);
         await third.WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 3, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 3, 0x1002, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(3);
     }
 
@@ -137,7 +137,7 @@ public partial class CanOpenPdoEngineTests
             Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(1));
         }
         await next.WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x01);
     }
 
     [Theory]
@@ -161,7 +161,7 @@ public partial class CanOpenPdoEngineTests
         await rig.WaitForGapAsync();
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(100));
         await next.WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(2);
     }
 
@@ -186,7 +186,7 @@ public partial class CanOpenPdoEngineTests
         await queued.WaitAsync(ShortTimeout);
         rig.Node.ObjectDictionary.ReadUnsigned(0x1015, 0).Should().Be(factory ? 0u : 1000u);
         await rig.Node.SendEmcyAsync(0x1003, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1003, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1003, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(2);
     }
 
@@ -223,10 +223,10 @@ public partial class CanOpenPdoEngineTests
         await rig.Node.SendEmcyAsync(0x1003, 0).WaitAsync(ShortTimeout);
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.Start, Device);
         await waiting.WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x01);
         await rig.WaitForGapAsync();
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(100));
-        await ExpectEmcyAsync(rig.Wire, 3, 0x1003, 0);
+        await ExpectEmcyAsync(rig.Wire, 3, 0x1003, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(3);
     }
 
@@ -241,13 +241,13 @@ public partial class CanOpenPdoEngineTests
         rig.Node.ObjectDictionary.WriteUnsigned(0x1014, 0, EmcyId | CanOpenCobId.InvalidBit);
         Settle(rig.Node);
         await waiting.WaitAsync(ShortTimeout);
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(4);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x05);
         rig.Node.ObjectDictionary.WriteUnsigned(0x1014, 0, EmcyId);
         var next = rig.Node.SendEmcyAsync(0x1002, 0);
         await rig.WaitForGapAsync();
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(100));
         await next.WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0x01);
     }
 
     [Fact]
@@ -281,7 +281,7 @@ public partial class CanOpenPdoEngineTests
         next.IsCompleted.Should().BeFalse();
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(1));
         await next.WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x01);
     }
 
     [Theory]
@@ -331,7 +331,7 @@ public partial class CanOpenPdoEngineTests
         rig.Node.ObjectDictionary.ReadUnsigned(0x1003, 0).Should().Be(2);
         rig.Node.ObjectDictionary.ReadUnsigned(0x1003, 1).Should().Be(0x8110);
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(100));
-        await ExpectEmcyAsync(rig.Wire, 3, 0, 4);
+        await ExpectEmcyAsync(rig.Wire, 3, 0, 0x05);
         rig.Node.ObjectDictionary.ReadUnsigned(0x1003, 0).Should().Be(2);
     }
 
@@ -348,7 +348,7 @@ public partial class CanOpenPdoEngineTests
         // Model an old in-flight send publishing its captured completion after reset.
         await rig.Node.PostToActorAsync(() => field.SetValue(rig.Node, previous));
         await rig.Node.SendEmcyAsync(0x1001, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x01);
     }
 
     [Fact]
@@ -363,7 +363,7 @@ public partial class CanOpenPdoEngineTests
         await rig.WaitForGapAsync();
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(100));
         await retry.WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1001, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1001, 0x01);
     }
 
     [Fact]
@@ -382,7 +382,7 @@ public partial class CanOpenPdoEngineTests
         });
         await FluentActions.Awaiting(() => waiting.WaitAsync(ShortTimeout)).Should().ThrowAsync<OperationCanceledException>();
         await rig.Node.SendEmcyAsync(0x1002, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0x01);
     }
 
     [Theory]
@@ -429,6 +429,6 @@ PDOMapping=0
             Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(100));
         }
         await second.WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x01);
     }
 }

@@ -110,7 +110,7 @@ public partial class CanOpenPdoEngineTests
             order.IndexOf(CanOpenCobId.Heartbeat(Device)).Should().BeLessThan(order.IndexOf(EmcyId));
 
         await Inject(rig.Node, CanOpenCobId.Heartbeat(1), (byte)NmtState.PreOperational);
-        await ExpectEmcyAsync(rig.Wire, 3, ErrorReset, 0);
+        await ExpectEmcyAsync(rig.Wire, 3, ErrorReset, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(3);
     }
 
@@ -147,7 +147,7 @@ public partial class CanOpenPdoEngineTests
         finally { releaseBootUp.Set(); }
 
         await rig.Node.SendEmcyAsync(0x1000, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(1, "neither the 8130h the reset dropped nor its 0000h");
     }
 
@@ -165,7 +165,7 @@ public partial class CanOpenPdoEngineTests
         await ExpectEmcyAsync(rig.Wire, 1, 0x8130, Communication);
         await ExpectEmcyAsync(rig.Wire, 2, 0x1000, Communication);
         await Inject(rig.Node, CanOpenCobId.Heartbeat(2), (byte)NmtState.PreOperational);
-        await ExpectEmcyAsync(rig.Wire, 3, ErrorReset, 0);
+        await ExpectEmcyAsync(rig.Wire, 3, ErrorReset, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(3);
     }
 
@@ -178,9 +178,9 @@ public partial class CanOpenPdoEngineTests
         await ConfigureNodeIdAsync(rig);
 
         await rig.Node.SendEmcyAsync(0x1000, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(1, "neither 8130h nor 0000h for an error the bus never saw");
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x01);
     }
 
     [Theory]
@@ -196,7 +196,7 @@ public partial class CanOpenPdoEngineTests
         await ConfigureNodeIdAsync(rig);
 
         await rig.Node.SendEmcyAsync(0x1000, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(1, "the reset ended the error, and its held EMCY with it");
     }
 }

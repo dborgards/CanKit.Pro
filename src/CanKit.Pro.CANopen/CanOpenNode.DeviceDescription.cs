@@ -1135,10 +1135,14 @@ internal sealed partial class CanOpenNode
             // returned to anyone who could call ObjectDictionary.Remove. The static loader of a safety
             // peer's objects (LoadPeerSafetyConfiguration) applies no 1001h. Should that change, this
             // must become TryReadRaw.
-            // Accepted with reserved bit 6 cleared, as every write of 1001h is (#566): the file said
-            // something the node does not hold.
+            // Accepted as the register of Table 54, as every write of 1001h is: reserved bit 6
+            // cleared (#566), the generic error bit 0 set beside any other error (#748). The file
+            // said something the node does not hold.
+            string reason = (bytes[0] & ReservedErrorRegisterBit) != 0
+                ? "bit 6 of the error register is reserved and always 0"
+                : "bit 0 of the error register, the generic error, is set with any other error";
             findings.Add(new DeviceDescriptionFinding(index, subindex, DeviceDescriptionOutcome.Corrected,
-                $"bit 6 of the error register is reserved and always 0 (CiA 301 v4.2.0 §7.5.2.2, Table 54); stored as {stored[0]:X2}h",
+                $"{reason} (CiA 301 v4.2.0 §7.5.2.2, Table 54); stored as {stored[0]:X2}h",
                 entry.Value));
         }
     }

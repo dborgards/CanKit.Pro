@@ -554,8 +554,9 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        // Bit 6 is reserved: transmitted and recorded as 0, whatever is passed (#566).
-        errorRegister = WithoutReservedErrorRegisterBit(errorRegister);
+        // Table 54: bit 6 is reserved and transmitted and recorded as 0 (#566), and the generic
+        // error, bit 0, goes with every error this call reports or leaves standing (#748).
+        errorRegister = AsApplicationErrorRegister(errorRegister, errorCode);
         var msg = new EmcyMessage(_nodeId, errorCode, errorRegister, manufacturerSpecific.Span);
         return _actor.PostAsync(() =>
         {

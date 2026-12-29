@@ -151,7 +151,7 @@ public partial class CanOpenPdoEngineTests
         await rig.Command(NmtCommand.Start);
         rig.Node.State.Should().Be(NmtState.Operational);
         await rig.Node.SendEmcyAsync(0x1000, 4).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 4);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x05);
         rig.Wire.Count(EmcyId).Should().Be(1);
         rig.Wire.Count(CanOpenCobId.NmtCommand).Should().Be(0, "local reactions do not broadcast NMT commands");
     }
@@ -460,13 +460,13 @@ public partial class CanOpenPdoEngineTests
         await waiting.WaitAsync(ShortTimeout);
         if (ending == 0)
         {
-            await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 8);
+            await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x09);
             await ExpectEmcyAsync(rig.Wire, 3, 0x1002, 0x15);
             rig.Wire.Count(EmcyId).Should().Be(3);
         }
         else
         {
-            await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 4);
+            await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x05);
             rig.Wire.Count(EmcyId).Should().Be(1);
         }
     }
