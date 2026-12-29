@@ -41,7 +41,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     internal sealed record Raise([property: DataMember] ushort Code, [property: DataMember] byte Register,
         [property: DataMember] string Field) : Input;
 
-    [DataContract, KnownType(typeof(Wire)), KnownType(typeof(State)), KnownType(typeof(Refused))]
+    [DataContract, KnownType(typeof(Wire)), KnownType(typeof(State)), KnownType(typeof(Refused)), KnownType(typeof(Sync))]
     internal abstract record Observation;
     [DataContract]
     internal sealed record Wire([property: DataMember] uint Id, [property: DataMember] string Data) : Observation
@@ -64,12 +64,20 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         public override string ToString() => "refused";
     }
 
+    // The node took a SYNC, with the counter it carried if it carried one.
+    [DataContract]
+    internal sealed record Sync([property: DataMember] byte? Counter = null) : Observation
+    {
+        public override string ToString() => Counter is { } counter ? $"SYNC {counter}" : "SYNC";
+    }
+
     // The node whose heartbeat fences the receive path. It is reported in every NMT state, Stopped included.
     private const byte Witness = 0x7E;
 
     private readonly ManualTimeSource _clock = new();
     private readonly ControllableBus _bus = ControllableBus.EchoCapable(VirtualAdapterFixture.NewSession("cia301-node"));
     private readonly Channel<Wire> _wire = Channel.CreateUnbounded<Wire>();
+    private readonly Channel<Sync> _syncs = Channel.CreateUnbounded<Sync>();
     private readonly SemaphoreSlim _fence = new(0);
 
     internal CanOpenNode Node { get; }
@@ -78,6 +86,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     {
         _bus.OnTransmitting = frame => _wire.Writer.TryWrite(new Wire((uint)frame.ID, SdoReplay.Hex(frame.Data.ToArray())));
         Node = new CanOpenNode(new CanBusService(_bus), 0x2A, options ?? new CanOpenNodeOptions(), ownsService: true, timeSource: _clock);
+        Node.SyncReceived += (_, e) => _syncs.Writer.TryWrite(new Sync(e.Counter));
         Node.HeartbeatReceived += (_, e) =>
         {
             if (e.ProducerNodeId == Witness) _fence.Release();
@@ -106,22 +115,29 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
                 }
                 break;
             case Command command:
-                await InjectAsync(CanFrame.Classic(0x000, SdoReplay.Bytes(command.Data)), stop);
+                Inject(CanFrame.Classic(0x000, SdoReplay.Bytes(command.Data)));
                 break;
             case Receive receive:
-                await InjectAsync(CanFrame.Classic(receive.Id, SdoReplay.Bytes(receive.Data)), stop);
+                Inject(CanFrame.Classic(receive.Id, SdoReplay.Bytes(receive.Data)));
                 break;
             case Poll poll:
-                await InjectAsync(CanFrame.Classic(poll.Id, ReadOnlyMemory<byte>.Empty, isRemoteFrame: true), stop);
+                Inject(CanFrame.Classic(poll.Id, ReadOnlyMemory<byte>.Empty, isRemoteFrame: true));
                 break;
             case Advance advance:
                 _clock.Advance(TimeSpan.FromMilliseconds(advance.Milliseconds));
                 break;
         }
-        await CanOpenTransmitBarrier.DrainEmcyAsync(Node);
-        await CanOpenTransmitBarrier.DrainHeartbeatAsync(Node);
+        // What the step made the node send is out once its chains have run. The fence behind it
+        // tells that everything received up to here, the echo of those frames included, has been
+        // handled and its events delivered, and what that handling sent is drained once more.
+        await DrainAsync();
+        await FenceAsync(stop);
+        await DrainAsync();
+        // Frames in wire order, then the SYNCs the node took. The order between a frame and an
+        // indication is not observed.
         var result = new List<Observation>();
         while (_wire.Reader.TryRead(out var sent)) result.Add(sent);
+        while (_syncs.Reader.TryRead(out var sync)) result.Add(sync);
         if (refused) result.Add(new Refused());
         if (input is Inspect)
         {
@@ -137,15 +153,24 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         return result.ToArray();
     }
 
-    private async Task InjectAsync(CanFrame frame, CancellationToken stop)
+    private void Inject(CanFrame frame)
     {
-        using (frame)
-        {
-            _bus.RaiseObserved(frame, isEcho: false);
-            // The bus reader is asynchronous. The heartbeat behind the frame tells when it has been handled.
-            using var witness = CanFrame.Classic(0x700 + Witness, new byte[] { 0x05 });
-            _bus.RaiseObserved(witness, isEcho: false);
-            await _fence.WaitAsync(stop).WithTimeoutAsync(SdoReplay.Guard);
-        }
+        using (frame) _bus.RaiseObserved(frame, isEcho: false);
+    }
+
+    private async Task DrainAsync()
+    {
+        await CanOpenTransmitBarrier.DrainEmcyAsync(Node);
+        await CanOpenTransmitBarrier.DrainHeartbeatAsync(Node);
+        await CanOpenTransmitBarrier.DrainSyncAsync(Node);
+    }
+
+    // The bus reader and the delivery of events are asynchronous, and both keep their order. A
+    // heartbeat of another node, sent last, has been reported once everything before it has.
+    private async Task FenceAsync(CancellationToken stop)
+    {
+        using var witness = CanFrame.Classic(0x700 + Witness, new byte[] { 0x05 });
+        _bus.RaiseObserved(witness, isEcho: false);
+        await _fence.WaitAsync(stop).WithTimeoutAsync(SdoReplay.Guard);
     }
 }
