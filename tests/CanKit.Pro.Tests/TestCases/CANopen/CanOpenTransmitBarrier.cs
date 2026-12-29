@@ -97,16 +97,24 @@ internal static class CanOpenTransmitBarrier
     /// <see cref="DrainEmcyAsync"/> the chain is read on the actor and awaited until it is the same
     /// task twice.
     /// </summary>
-    internal static async Task DrainHeartbeatAsync(CanOpenNode node)
+    internal static Task DrainHeartbeatAsync(CanOpenNode node) => DrainChainAsync(node, () => node.HeartbeatSendChain, "heartbeat");
+
+    /// <summary>
+    /// The same barrier for the SYNC a producer sends: its frames leave through a chain of their own
+    /// as well, started by a clock tick.
+    /// </summary>
+    internal static Task DrainSyncAsync(CanOpenNode node) => DrainChainAsync(node, () => node.SyncSendChainForTests, "SYNC");
+
+    private static async Task DrainChainAsync(CanOpenNode node, Func<Task> chain, string name)
     {
         await DrainAsync(node);
         Task? last = null;
         while (true)
         {
             Task? current = null;
-            await node.PostToActorAsync(() => current = node.HeartbeatSendChain);
+            await node.PostToActorAsync(() => current = chain());
             if (await Task.WhenAny(current!, Task.Delay(HangGuard)) != current)
-                throw new TimeoutException("Timed out waiting for the heartbeat chain.");
+                throw new TimeoutException($"Timed out waiting for the {name} chain.");
             if (ReferenceEquals(current, last)) break;
             last = current;
         }

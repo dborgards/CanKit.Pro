@@ -359,6 +359,75 @@ internal static class CanOpenRules
             "The upper 16 bits of the entry are the first two bytes of that field, least significant byte first", History),
     ]);
 
+    private static ReplayRule Y(string role, string id, string clause, string when, string act, string expect, string srs = Sync, string? excluded = null) =>
+        new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, role, when, act, expect, "None", srs, excluded);
+
+    private static ReplayRule YP(string role, string id, string clause, string when, string act, string expect, string srs = Sync) =>
+        new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, role, when, act, expect, "None", srs);
+
+    private const string Sync = "FR-CO-010", SyncCounter = "FR-CO-052", SyncProducer = "SYNC producer", SyncConsumer = "SYNC consumer";
+
+    // What CiA 301 v4.2.0 clause 7.2.5 asks of the device that generates the SYNC, with the objects
+    // that configure it: 1005h, 1006h and 1019h.
+    internal static readonly ReplayRegister SyncProducerRules = new("cia301.sync.producer", 1,
+    [
+        Y(SyncProducer, "SYNC.OFF", "7.5.2.5 Table 55, 7.5.2.6", "Power-on, or bit 30 of 1005h clear, or 1006h zero", "Let time pass",
+            "No SYNC. A device generates it only with bit 30 set and a cycle period other than 0"),
+        Y(SyncProducer, "SYNC.FORMAT", "7.2.5.3.1, 7.5.2.5, 7.5.2.22", "Generating with 1019h = 0", "Observe the SYNC",
+            "A frame on the CAN-ID of 1005h, 80h by default, with a data length of 0"),
+        Y(SyncProducer, "SYNC.PERIOD", "7.2.5.1, 7.5.2.6", "Generating with a cycle period in microseconds", "Let that period pass, repeatedly",
+            "One SYNC per period"),
+        Y(SyncProducer, "SYNC.START", "7.5.2.5, 7.5.2.6", "Bit 30 set with a period configured, or a period set with bit 30 set", "Let one period pass",
+            "The first SYNC has left within it"),
+        Y(SyncProducer, "SYNC.STOP", "7.5.2.5 Table 55, 7.5.2.6", "Generating", "Clear bit 30, or set the period to 0", "No further SYNC"),
+        Y(SyncProducer, "PERIOD.CHANGE", "7.5.2.6", "Generating", "Write another period",
+            "The next SYNC leaves within one period of the new value, and the following ones at that period"),
+        Y(SyncProducer, "COUNTER.LENGTH", "7.5.2.22", "1019h = 0, or 2 to 240", "Observe the SYNC",
+            "A data length of 0 for 0, of 1 with the counter in the byte otherwise", SyncCounter),
+        Y(SyncProducer, "COUNTER.SEQUENCE", "7.2.5.2.2", "Generating with a counter", "Observe consecutive SYNCs",
+            "The counter grows by 1 with every transmission up to the value of 1019h and is 1 in the one after", SyncCounter),
+        Y(SyncProducer, "COUNTER.START", "7.5.2.5, 7.5.2.6", "A counter that has advanced", "Clear and set bit 30, or set the period to 0 and back",
+            "The first SYNC after it carries 1", SyncCounter),
+        Y(SyncProducer, "COUNTER.STOPPED", "7.2.5.2.2", "A counter that has advanced", "Stop the device, then enter Pre-operational or Operational",
+            "The first SYNC after it carries 1", SyncCounter),
+        Y(SyncProducer, "COUNTER.LOCKED", "7.5.2.22", "A cycle period other than 0", "Write another value to 1019h",
+            "Abort 0800 0022h or 0800 0000h. With a period of 0 the value is taken", SyncCounter),
+        Y(SyncProducer, "COBID.LOCKED", "7.5.2.5", "Bit 30 of 1005h set", "Write another CAN-ID with bit 30 set", "The CAN-ID is not changed", CobId),
+        Y(SyncProducer, "COBID.CHANGE", "7.5.2.5", "Bit 30 clear", "Write another CAN-ID, then set bit 30", "The SYNC leaves on the new CAN-ID", CobId),
+        Y(SyncProducer, "COBID.FRAME", "7.5.2.5", "A device for the CAN base frame format", "Write 1005h with bit 29 set", "Abort 0609 0030h", CobId),
+        Y(SyncProducer, "STATE.STOPPED", "7.3.2.2.5 Table 37", "Generating", "Stop the device", "No SYNC while it is in Stopped. In Pre-operational and Operational it generates"),
+
+        YP(SyncProducer, "P-FIRST", "7.5.2.5, 7.5.2.6 / ApplySyncConfiguration", "Bit 30 set, or a period written", "Observe when the first SYNC leaves",
+            "One full period after the write, not earlier"),
+        YP(SyncProducer, "P-RESUME", "7.3.2.2.5 Table 37 / ScheduleSyncProducerTick", "Generating, then Stopped for a while", "Leave Stopped",
+            "The cycle went on in Stopped: the next SYNC leaves at its next tick, not one period after the state change"),
+        YP(SyncProducer, "P-COUNTER.RESERVED", "7.5.2.22 / ValidateSyncCounterOverflow", "A cycle period of 0", "Write 1, or 241 to 255, to 1019h",
+            "Abort 0609 0030h", SyncCounter),
+        YP(SyncProducer, "P-OWN", "7.2.5.2.2 / HandleSync", "Generating", "Observe the device's own indication",
+            "The device takes the SYNC it generated as a SYNC of its own"),
+    ]);
+
+    // What the same clauses ask of a device that receives the SYNC. What a SYNC does to a PDO is in
+    // the scope of the PDO, and so is the synchronous window 1007h.
+    internal static readonly ReplayRegister SyncConsumerRules = new("cia301.sync.consumer", 1,
+    [
+        Y(SyncConsumer, "RX.INDICATION", "7.2.5.2.2, 7.2.5.3.1", "Pre-operational or Operational, 1019h = 0", "Receive a frame of data length 0 on the CAN-ID of 1005h",
+            "The SYNC is indicated"),
+        Y(SyncConsumer, "RX.COBID", "7.5.2.5", "1005h set to another CAN-ID", "Receive a frame on the old CAN-ID, then on the new one",
+            "Only the one on the CAN-ID of 1005h is a SYNC", CobId),
+        Y(SyncConsumer, "RX.COUNTER", "7.5.2.22", "1019h = 4", "Receive SYNCs with counters out of sequence and above 4",
+            "Each is indicated with its counter. The consumer does not hold the counter against its own overflow value", SyncCounter),
+        Y(SyncConsumer, "RX.STATE", "7.3.2.2.4, 7.3.2.2.5 Table 37", "Stopped", "Receive a SYNC", "Not indicated. After leaving Stopped it is again"),
+        Y(SyncConsumer, "RX.PDO", "7.2.5.1, 7.5.2.7, 7.5.2.37", "Synchronous PDOs configured", "Receive a SYNC",
+            "Synchronous TPDOs are sent and synchronous RPDOs applied, within the synchronous window",
+            excluded: "Belongs to the PDO register, which does not exist yet"),
+
+        YP(SyncConsumer, "P-RX.LENGTH", "7.5.2.22 / TryAcceptSync", "1019h = 0, or 2 to 240", "Receive a SYNC of the other data length, then one of the right length",
+            "Not indicated, and EMCY 8240h with register 11h, once. The right length is indicated again and ends the error with EMCY 0000h", SyncCounter),
+        YP(SyncConsumer, "P-RX.RESERVED", "7.5.2.22 / TryAcceptSync", "1019h = 4", "Receive a SYNC with counter 0, or 241 to 255",
+            "Not indicated and no EMCY: these values are no counter", SyncCounter),
+    ]);
+
     private const string Lss = "FR-CO-048";
 
     private static ReplayRule L(string id, string clause, string when, string act, string expect, string alternatives = "None", string? excluded = null) =>
