@@ -66,6 +66,9 @@ internal sealed class VirtualClock : IDisposable
     /// </summary>
     public TimeSpan Elapsed => TimeSpan.FromTicks(_source.GetTimestamp());
 
+    /// <summary>The time source the actors of this clock run on, for a module that reads the time itself.</summary>
+    internal ITimeSource Source => _source;
+
     /// <summary>
     /// A new actor measuring its timers against this clock, tracked so <see cref="AdvanceAsync"/>
     /// wakes it and <see cref="Dispose"/> tears it down. Hand it to the component under test.

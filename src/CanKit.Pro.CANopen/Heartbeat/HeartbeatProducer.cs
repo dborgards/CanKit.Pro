@@ -32,9 +32,19 @@ internal interface IHeartbeatProducer : IDisposable
 }
 
 /// <summary>Default <see cref="IHeartbeatProducer"/>: one actor timer, rescheduled from its own callback.</summary>
+/// <remarks>
+/// The cycle is a grid of absolute due times one interval apart (#753, as #751 did for the SYNC).
+/// It starts one interval after <see cref="Apply"/> or <see cref="RestartCycle"/>, as it always
+/// did. From then on a tick is armed at its place on that grid, not one interval after the
+/// previous callback happened to run, so the time a callback is late by stays with that one
+/// heartbeat and is not added to every later one. After a stall of an interval or more the one
+/// callback stands for the most recent place on the grid: one heartbeat leaves and the places
+/// before it are skipped, not caught up.
+/// </remarks>
 internal sealed class HeartbeatProducer : IHeartbeatProducer
 {
     private readonly IProtocolActor _actor;
+    private readonly ITimeSource _time;
     private readonly Func<bool> _canEmit;
     private readonly Action _emit;
     private IDisposable? _handle;
@@ -43,10 +53,12 @@ internal sealed class HeartbeatProducer : IHeartbeatProducer
     // A callback already handed to the actor can still run after <see cref="Apply"/> disposes
     // its handle. The generation keeps that callback from emitting and from arming a second tick.
     private int _generation;
+    private long _due;
 
-    public HeartbeatProducer(IProtocolActor actor, Func<bool> canEmit, Action emit)
+    public HeartbeatProducer(IProtocolActor actor, ITimeSource time, Func<bool> canEmit, Action emit)
     {
         _actor = actor ?? throw new ArgumentNullException(nameof(actor));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
         _canEmit = canEmit ?? throw new ArgumentNullException(nameof(canEmit));
         _emit = emit ?? throw new ArgumentNullException(nameof(emit));
     }
@@ -87,10 +99,21 @@ internal sealed class HeartbeatProducer : IHeartbeatProducer
         _interval = TimeSpan.Zero;
     }
 
+    // A new grid: the first tick one interval from now.
     private void Schedule()
     {
+        _due = TickMath.DueAt(_time.GetTimestamp(), _interval, _time.Frequency);
+        Arm();
+    }
+
+    // The tick at _due. The actor takes a delay, so the place on the grid is turned into what is
+    // left until it. Rounding that delay cannot add up: the next place is counted from _due.
+    private void Arm()
+    {
         int generation = _generation;
-        _handle = _actor.Schedule(_interval, () =>
+        long due = _due;
+        long remaining = Math.Max(0, due - _time.GetTimestamp());
+        _handle = _actor.Schedule(TickMath.RemainingFromTicks(remaining, _time.Frequency), () =>
         {
             try
             {
@@ -100,7 +123,12 @@ internal sealed class HeartbeatProducer : IHeartbeatProducer
             finally
             {
                 if (generation == _generation && _canEmit() && _interval > TimeSpan.Zero)
-                    Schedule();
+                {
+                    long period = Math.Max(1, TickMath.ToTicks(_interval, _time.Frequency));
+                    long skipped = Math.Max(0, _time.GetTimestamp() - due) / period;
+                    _due = due + ((skipped + 1) * period);
+                    Arm();
+                }
             }
         });
     }
