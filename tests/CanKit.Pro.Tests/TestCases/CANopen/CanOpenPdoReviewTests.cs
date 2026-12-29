@@ -166,6 +166,126 @@ public partial class CanOpenPdoEngineTests
         finally { release.TrySetResult(true); }
     }
 
+    // #751, the two causes of a missed tick at once: a send path that is blocked and a timer that is
+    // handled late. Period 100 ms with a counter up to 3. The SYNC of the tick at 100 ms is held in
+    // the send path, the clock then moves in one step, and the path is released. What is asserted
+    // is every SYNC the bus accepted, with the time it left at and its counter.
+    private sealed class HeldSyncRig : IDisposable
+    {
+        private readonly StarvedReaderBusService _service = new();
+        private readonly ManualTimeSource _clock = new();
+        private readonly TaskCompletionSource<bool> _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly System.Collections.Generic.List<(int At, byte Counter)> _accepted = new();
+        private int _now;
+
+        internal CanOpenNode Node { get; }
+
+        internal HeldSyncRig()
+        {
+            Node = new CanOpenNode(_service, Device, new CanOpenNodeOptions(), ownsService: false, _clock);
+            Node.ObjectDictionary.WriteUnsigned(0x1019, 0, 3);
+            // The first SYNC that reaches the send path waits there. Every later one passes.
+            Node.BeforeControlFrameSendForTests = id => id == CanOpenCobId.Sync && _entered.TrySetResult(true)
+                ? _release.Task : Task.CompletedTask;
+            _service.ConfirmSendAsync = (frame, ct) =>
+            {
+                if (frame.ID == CanOpenCobId.Sync)
+                    lock (_accepted) _accepted.Add((Volatile.Read(ref _now), frame.Data.Span[0]));
+                return Task.FromResult(new CanKit.Pro.RawCan.TxConfirmation { Confirmed = true });
+            };
+            Node.StartSyncProducer(TimeSpan.FromMilliseconds(100));
+        }
+
+        internal (int At, byte Counter)[] Accepted
+        {
+            get { lock (_accepted) return _accepted.ToArray(); }
+        }
+
+        // One step of the clock. With the send path held the chain cannot be awaited.
+        internal async Task AdvanceAsync(int ms, bool held = false)
+        {
+            Volatile.Write(ref _now, _now + ms);
+            Advance(_clock, Node, TimeSpan.FromMilliseconds(ms));
+            if (!held) await CanOpenTransmitBarrier.DrainSyncAsync(Node);
+        }
+
+        internal Task HeldAsync() => _entered.Task.WithTimeoutAsync(ShortTimeout);
+
+        internal async Task ReleaseAsync()
+        {
+            _release.TrySetResult(true);
+            await CanOpenTransmitBarrier.DrainSyncAsync(Node);
+        }
+
+        public void Dispose()
+        {
+            _release.TrySetResult(true);
+            Node.Dispose();
+            _service.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Ticks_Overdue_Behind_A_Blocked_Send_Are_Not_Sent_When_It_Is_Released()
+    {
+        using var rig = new HeldSyncRig();
+        await rig.AdvanceAsync(100, held: true);
+        await rig.HeldAsync();
+
+        // 450 ms: the ticks of 200, 300 and 400 ms are overdue and handled in one go, behind a
+        // send path that still holds the SYNC of 100 ms.
+        await rig.AdvanceAsync(350, held: true);
+        await rig.ReleaseAsync();
+        rig.Accepted.Should().BeEmpty("the held SYNC is 350 ms old and the overdue ticks were skipped, so nothing is left to send");
+
+        await rig.AdvanceAsync(49);
+        rig.Accepted.Should().BeEmpty("the next place on the grid is 500 ms");
+        await rig.AdvanceAsync(1);
+        rig.Accepted.Should().Equal((500, (byte)1));
+        await rig.AdvanceAsync(100);
+        rig.Accepted.Should().Equal((500, (byte)1), (600, (byte)2));
+    }
+
+    [Fact]
+    public async Task A_Sync_Held_For_Less_Than_A_Period_Leaves_Late_And_The_Cycle_Keeps_Its_Grid()
+    {
+        using var rig = new HeldSyncRig();
+        await rig.AdvanceAsync(100, held: true);
+        await rig.HeldAsync();
+
+        await rig.AdvanceAsync(50, held: true);
+        await rig.ReleaseAsync();
+        rig.Accepted.Should().Equal((150, (byte)1));
+
+        await rig.AdvanceAsync(49);
+        rig.Accepted.Should().Equal((150, (byte)1));
+        await rig.AdvanceAsync(1);
+        rig.Accepted.Should().Equal((150, (byte)1), (200, (byte)2));
+    }
+
+    [Theory]
+    [InlineData(100)] // released exactly one period late, on the tick of 200 ms
+    [InlineData(150)] // the tick of 200 ms handled 50 ms late, behind the blocked send
+    [InlineData(199)]
+    public async Task A_Sync_Held_For_A_Period_Or_More_Is_Dropped_With_The_Tick_It_Blocked(int held)
+    {
+        using var rig = new HeldSyncRig();
+        await rig.AdvanceAsync(100, held: true);
+        await rig.HeldAsync();
+
+        // The tick of 200 ms finds the send path busy and is skipped. The SYNC it was skipped for
+        // is a period old when the path opens and is not sent either.
+        await rig.AdvanceAsync(held, held: true);
+        await rig.ReleaseAsync();
+        rig.Accepted.Should().BeEmpty();
+
+        await rig.AdvanceAsync(200 - held);
+        rig.Accepted.Should().Equal((300, (byte)1));
+        await rig.AdvanceAsync(100);
+        rig.Accepted.Should().Equal((300, (byte)1), (400, (byte)2));
+    }
+
     [Fact]
     public async Task A_Late_Sync_Confirmation_Does_Not_Override_A_Counter_Reset()
     {
