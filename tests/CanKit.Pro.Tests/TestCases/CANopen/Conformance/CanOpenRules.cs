@@ -233,7 +233,7 @@ internal static class CanOpenRules
     // What CiA 301 v4.2.0 clause 7.2.8 and the state machine of clause 7.3.2 ask of an NMT slave:
     // node control, boot-up, heartbeat production and the response of node guarding. The NMT
     // master, the heartbeat consumer and the guarding master are roles of their own.
-    internal static readonly ReplayRegister NmtSlave = new("cia301.nmt.slave", 1,
+    internal static readonly ReplayRegister NmtSlave = new("cia301.nmt.slave", 2,
     [
         // State machine, clause 7.3.2 with Figure 48, and node control, clause 7.2.8.3.1.
         M("NMT.BOOT", "7.3.2.1, 7.2.8.3.3", "Power-on", "Observe the device",
@@ -287,6 +287,8 @@ internal static class CanOpenRules
             "One byte is ignored. Of a longer frame the first two bytes are taken", Nmt),
         MP("P-HB.FIRST", "7.2.8.3.2.2 / 1017h", "Heartbeat producer time written by SDO", "Observe when the first heartbeat leaves",
             "One producer time after the write, not with it", Hb),
+        MP("P-HB.LATE", "7.2.8.3.2.2 / HeartbeatProducer", "Heartbeat producer time set", "Handle a tick late, by less than a producer time or by several",
+            "The cycle keeps its grid: the late heartbeat leaves at once and the next one at its own time. Of several ticks overdue one heartbeat is sent and the others are skipped", Hb),
         MP("P-HB.CHANGE", "7.2.8.3.2.2 / ApplyNmtTransition", "Heartbeat producer time set, or 0", "Change the state by node control",
             "With the producer on a heartbeat with the new state leaves at once and the cycle does not move. With the producer off nothing is sent", Hb),
     ]);
