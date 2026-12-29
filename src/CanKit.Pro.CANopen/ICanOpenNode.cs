@@ -352,6 +352,16 @@ public interface ICanOpenNode : IDisposable
     /// error reset (<c>0000h</c>) with a register of 0 passes 0, and one that leaves errors in the
     /// register keeps bit 0 with them. <paramref name="errorCode"/> is transmitted as passed and no
     /// further EMCY is produced.</para>
+    /// <para>An error reported here stands until the application reports its end. The node cannot
+    /// tell when an application's error is gone, so it never clears the application's part of
+    /// <c>1001h</c> itself: not when its own errors end, and not on an NMT reset. Until then that
+    /// part, bit 0 included, is in <c>1001h</c> and in the register of every later EMCY, the node's own
+    /// <c>0000h</c> among them. To end it, call this method with <c>0000h</c> and the bits that
+    /// remain, 0 when none does (Figure 37, transitions 2 and 4). This holds for an error code
+    /// reported with a register of 0 as well: it set bit 0, and only such a reset clears it. The
+    /// node's own errors are independent of the application's in the same way: an error reset of the
+    /// application leaves them in the register, and they end with their own cause, in either
+    /// order.</para>
     /// </remarks>
     Task SendEmcyAsync(ushort errorCode, byte errorRegister,
         ReadOnlyMemory<byte> manufacturerSpecific = default,
