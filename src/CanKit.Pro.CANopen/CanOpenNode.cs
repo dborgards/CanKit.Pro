@@ -602,6 +602,10 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
     {
         // A timer tick is replaceable. Keep one outstanding periodic send even if a switch
         // or the driver holds it indefinitely, rather than retaining a continuation per tick.
+        // Since the cycle keeps its grid (#753) the tick after a late one can follow it closely.
+        // It is skipped only while that heartbeat is still in the send path, and the heartbeat
+        // then stands for it: a send that finished before the tick fell due has cleared the flag
+        // by then, because the actor runs work posted before a timer's due instant first (#240).
         if (_periodicHeartbeatPending) return;
         _periodicHeartbeatPending = true;
         var send = EmitHeartbeat((byte)_state);
