@@ -101,39 +101,105 @@ public partial class CanOpenPdoEngineTests
         rig.Wire.Count(EmcyId).Should().Be(3);
     }
 
-    [Fact]
-    public async Task An_Error_Reset_Of_The_Application_Leaves_The_Nodes_Own_Error_In_The_Register()
+    // The application's errors and the node's own are independent: each stands until its own reset
+    // and is ended by nothing else, whichever of the two was raised first and whichever is reset
+    // first. The application's register is 00h (an error code alone), 04h, or 10h, the very bit the
+    // node's communication error sets too. The node's error is a controller overrun, 8110h.
+    private static async Task<EmcyInhibitRig> WithBothErrorsAsync(int passed, int applications, bool nodeErrorFirst)
     {
-        using var rig = new EmcyInhibitRig(new CanOpenNodeOptions { EmitControllerOverrunEmcy = true });
-        rig.Bus.RaiseErrorFrame(new StubErrorInfo { ControllerStatus = CanControllerStatus.RxOverflow });
-        await ExpectEmcyAsync(rig.Wire, 1, 0x8110, Communication);
-        await rig.Node.SendEmcyAsync(0x3000, 0x00).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x3000, Communication);
+        var rig = new EmcyInhibitRig(new CanOpenNodeOptions { EmitControllerOverrunEmcy = true });
+        try
+        {
+            if (nodeErrorFirst)
+            {
+                rig.Bus.RaiseErrorFrame(new StubErrorInfo { ControllerStatus = CanControllerStatus.RxOverflow });
+                await ExpectEmcyAsync(rig.Wire, 1, 0x8110, Communication);
+                await rig.Node.SendEmcyAsync(0x3000, (byte)passed).WaitAsync(ShortTimeout);
+                await ExpectEmcyAsync(rig.Wire, 2, 0x3000, (byte)(applications | Communication));
+            }
+            else
+            {
+                await rig.Node.SendEmcyAsync(0x3000, (byte)passed).WaitAsync(ShortTimeout);
+                await ExpectEmcyAsync(rig.Wire, 1, 0x3000, (byte)applications);
+                rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be((uint)applications);
+                rig.Bus.RaiseErrorFrame(new StubErrorInfo { ControllerStatus = CanControllerStatus.RxOverflow });
+                await ExpectEmcyAsync(rig.Wire, 2, 0x8110, (byte)(applications | Communication));
+            }
+            rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be((uint)(applications | Communication));
+            return rig;
+        }
+        catch
+        {
+            rig.Dispose();
+            throw;
+        }
+    }
 
-        // The application's error is gone. The overrun is not, and it carries the generic error itself.
+    [Theory]
+    [InlineData(0x00, 0x01, false)]
+    [InlineData(0x00, 0x01, true)]
+    [InlineData(0x04, 0x05, false)]
+    [InlineData(0x04, 0x05, true)]
+    [InlineData(0x10, 0x11, false)]
+    [InlineData(0x10, 0x11, true)]
+    public async Task The_Applications_Reset_Leaves_The_Nodes_Error_And_The_Nodes_Reset_Then_Clears_The_Register(
+        int passed, int applications, bool nodeErrorFirst)
+    {
+        using var rig = await WithBothErrorsAsync(passed, applications, nodeErrorFirst);
+
+        // The application's error is gone. The overrun is not: Figure 37, transition 2.
         await rig.Node.SendEmcyAsync(ErrorReset, 0x00).WaitAsync(ShortTimeout);
         await ExpectEmcyAsync(rig.Wire, 3, ErrorReset, Communication);
         rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(Communication);
 
+        // Now the node's: transition 4.
         rig.Node.AcknowledgeControllerOverrun();
         await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 0x00);
         rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x00);
+        rig.Wire.Count(EmcyId).Should().Be(4);
     }
 
-    [Fact]
-    public async Task The_Nodes_Error_Reset_Carries_An_Application_Error_Reported_With_An_Empty_Register()
+    [Theory]
+    [InlineData(0x00, 0x01, false)]
+    [InlineData(0x00, 0x01, true)]
+    [InlineData(0x04, 0x05, false)]
+    [InlineData(0x04, 0x05, true)]
+    [InlineData(0x10, 0x11, false)]
+    [InlineData(0x10, 0x11, true)]
+    public async Task The_Nodes_Reset_Leaves_The_Applications_Error_And_The_Applications_Reset_Then_Clears_The_Register(
+        int passed, int applications, bool nodeErrorFirst)
     {
-        using var rig = new EmcyInhibitRig(new CanOpenNodeOptions { EmitControllerOverrunEmcy = true });
+        using var rig = await WithBothErrorsAsync(passed, applications, nodeErrorFirst);
+
+        // The node's error ends while the application's still stands: transition 2, with the
+        // application's part as it was reported, the generic error included.
+        rig.Node.AcknowledgeControllerOverrun();
+        await ExpectEmcyAsync(rig.Wire, 3, ErrorReset, (byte)applications);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be((uint)applications);
+
+        // Only the application ends its own error: transition 4.
+        await rig.Node.SendEmcyAsync(ErrorReset, 0x00).WaitAsync(ShortTimeout);
+        await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 0x00);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x00);
+        rig.Wire.Count(EmcyId).Should().Be(4);
+    }
+
+    [Theory]
+    [InlineData(NmtCommand.ResetNode)]
+    [InlineData(NmtCommand.ResetCommunication)]
+    public async Task An_Application_Error_Stands_Across_An_Nmt_Reset_Until_The_Application_Resets_It(NmtCommand reset)
+    {
+        using var rig = new EmcyInhibitRig(new CanOpenNodeOptions());
         await rig.Node.SendEmcyAsync(0x3000, 0x00).WaitAsync(ShortTimeout);
         await ExpectEmcyAsync(rig.Wire, 1, 0x3000, 0x01);
-        rig.Bus.RaiseErrorFrame(new StubErrorInfo { ControllerStatus = CanControllerStatus.RxOverflow });
-        await ExpectEmcyAsync(rig.Wire, 2, 0x8110, Communication);
 
-        // The node's error ends while the application's still stands: transition 2, not 4.
-        rig.Node.AcknowledgeControllerOverrun();
-        await ExpectEmcyAsync(rig.Wire, 3, ErrorReset, 0x01);
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x01);
-        rig.Wire.Count(EmcyId).Should().Be(3);
+        await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)reset, Device);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x01, "the reset does not know that the application's error has ended");
+        rig.Wire.Count(EmcyId).Should().Be(1, "and it reports nothing");
+
+        await rig.Node.SendEmcyAsync(ErrorReset, 0x00).WaitAsync(ShortTimeout);
+        await ExpectEmcyAsync(rig.Wire, 2, ErrorReset, 0x00);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x00);
     }
 
     [Fact]
