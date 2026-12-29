@@ -33,7 +33,7 @@ public partial class CanOpenPdoEngineTests
         RaiseOverrun(rig, CanControllerStatus.RxOverflow | CanControllerStatus.TxOverflow);
         rig.Node.AcknowledgeControllerOverrun();
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(1);
     }
 
@@ -48,7 +48,7 @@ public partial class CanOpenPdoEngineTests
         rig.Bus.ErrorFrameSubscriberCount.Should().Be(rig.BaselineErrors + 1);
         rig.Bus.FaultSubscriberCount.Should().Be(rig.BaselineFaults, "overruns need no controller-level monitor");
         await rig.Node.SendEmcyAsync(0x1000, 4);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 4);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x05);
         RaiseOverrun(rig, status);
         await ExpectEmcyAsync(rig.Wire, 2, 0x8110, 0x15);
         RaiseOverrun(rig, CanControllerStatus.TxOverflow);
@@ -62,10 +62,10 @@ public partial class CanOpenPdoEngineTests
         await ExpectEmcyAsync(rig.Wire, 3, 0x1000, 0x15);
         rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x15);
         rig.Node.AcknowledgeControllerOverrun();
-        await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 4);
+        await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 0x05);
         rig.Node.AcknowledgeControllerOverrun();
         await rig.Node.SendEmcyAsync(0x1000, 4);
-        await ExpectEmcyAsync(rig.Wire, 5, 0x1000, 4);
+        await ExpectEmcyAsync(rig.Wire, 5, 0x1000, 0x05);
         RaiseOverrun(rig, status);
         await ExpectEmcyAsync(rig.Wire, 6, 0x8110, 0x15);
         rig.Wire.Count(EmcyId).Should().Be(6);
@@ -84,7 +84,7 @@ public partial class CanOpenPdoEngineTests
         Settle(rig.Node);
         rig.Node.AcknowledgeControllerOverrun();
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(1);
     }
 
@@ -95,7 +95,7 @@ public partial class CanOpenPdoEngineTests
     {
         using var rig = new ControllerEmcyRig(overrunEnabled: true);
         await rig.Node.SendEmcyAsync(0x1000, 4);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 4);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x05);
         RaiseOverrun(rig);
         await ExpectEmcyAsync(rig.Wire, 2, 0x8110, 0x15);
         rig.Observe(BusState.ErrPassive);
@@ -106,7 +106,7 @@ public partial class CanOpenPdoEngineTests
         await ExpectEmcyAsync(rig.Wire, 4, 0x1000, 0x15);
         if (acknowledgeFirst) rig.Observe(BusState.ErrActive);
         else rig.Node.AcknowledgeControllerOverrun();
-        await ExpectEmcyAsync(rig.Wire, 5, ErrorReset, 4);
+        await ExpectEmcyAsync(rig.Wire, 5, ErrorReset, 0x05);
         rig.Wire.Count(EmcyId).Should().Be(5);
     }
 
@@ -122,7 +122,7 @@ public partial class CanOpenPdoEngineTests
         await rig.Node.SendEmcyAsync(0x1000, 0);
         await ExpectEmcyAsync(rig.Wire, 3, 0x1000, Communication);
         rig.Node.AcknowledgeControllerOverrun();
-        await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 0);
+        await ExpectEmcyAsync(rig.Wire, 4, ErrorReset, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(4);
     }
 
@@ -144,7 +144,7 @@ public partial class CanOpenPdoEngineTests
         rig.Node.ObjectDictionary.WriteUnsigned(0x1014, 0, EmcyId);
         Settle(rig.Node);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, ++count, 0x1000, acknowledgedWhileDisabled ? (byte)0 : Communication);
+        await ExpectEmcyAsync(rig.Wire, ++count, 0x1000, acknowledgedWhileDisabled ? (byte)0x01 : Communication);
         rig.Wire.Count(EmcyId).Should().Be(count);
     }
 
@@ -162,7 +162,7 @@ public partial class CanOpenPdoEngineTests
         rig.Node.ObjectDictionary.WriteUnsigned(0x1014, 0, EmcyId);
         Settle(rig.Node);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(2);
     }
 
@@ -180,7 +180,7 @@ public partial class CanOpenPdoEngineTests
         await ExpectEmcyAsync(rig.Wire, 1, acknowledgeWhileStopped ? ErrorReset : (ushort)0x8110,
             acknowledgeWhileStopped ? (byte)0 : Communication);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, acknowledgeWhileStopped ? (byte)0 : Communication);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, acknowledgeWhileStopped ? (byte)0x01 : Communication);
         rig.Wire.Count(EmcyId).Should().Be(2);
     }
 
@@ -196,7 +196,7 @@ public partial class CanOpenPdoEngineTests
         Settle(rig.Node);
         rig.Node.AcknowledgeControllerOverrun();
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1000, 0x01);
         RaiseOverrun(rig);
         await ExpectEmcyAsync(rig.Wire, 3, 0x8110, Communication);
         rig.Wire.Count(EmcyId).Should().Be(3);
@@ -216,7 +216,7 @@ public partial class CanOpenPdoEngineTests
         });
         Settle(node);
         await node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         RaiseOverrun(rig);
         await ExpectEmcyAsync(rig.Wire, 2, 0x8110, Communication);
         rig.Wire.Count(EmcyId).Should().Be(2);
@@ -277,7 +277,7 @@ public partial class CanOpenPdoEngineTests
         await Inject(rig.Node, CanOpenCobId.LssMasterMessage, LssCommand.ConfigureNodeId, Device, 0, 0, 0, 0, 0, 0);
         Settle(rig.Node);
         await rig.Node.SendEmcyAsync(0x1000, 0);
-        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0);
+        await ExpectEmcyAsync(rig.Wire, 1, 0x1000, 0x01);
         RaiseOverrun(rig);
         await ExpectEmcyAsync(rig.Wire, 2, 0x8110, Communication);
         rig.Wire.Count(EmcyId).Should().Be(2);

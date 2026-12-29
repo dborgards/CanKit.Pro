@@ -26,7 +26,9 @@ namespace CanKit.Pro.CANopen;
 // application still reports its own. The application's bits are the register its last
 // transmitted SendEmcyAsync passed (a cancelled or discarded one changes nothing), or a value it
 // wrote to 1001h through the dictionary since; the node ORs its own in and never clears what the
-// application set.
+// application set. Table 54 holds for the application's part as it does for the node's: bit 0 goes
+// with every error it names, and with a specific error code reported beside an empty register
+// (AsApplicationErrorRegister, #748).
 // An attached device profile (CanOpenNode.Application.cs) reports errors of its own through the
 // host: those are the node's part of 1001h too, not the application's, and are kept beside the
 // communication errors (NodeErrorBits). A profile error is recorded even while the EMCY is
@@ -382,19 +384,37 @@ internal sealed partial class CanOpenNode
     private static byte WithoutReservedErrorRegisterBit(byte register)
         => (byte)(register & ~ReservedErrorRegisterBit);
 
+    /// <summary>The application's part of the error register as the node takes it, by CiA 301 v4.2.0
+    /// §7.5.2.2, Table 54: bit 6 cleared (<see cref="WithoutReservedErrorRegisterBit"/>), and bit 0
+    /// set whenever there is an error to signal, because "the generic error shall be signaled at any
+    /// error situation" (#748). There is one when the register names any error, and when
+    /// <paramref name="errorCode"/> is given and lies outside the class 00xxh, "error reset or no
+    /// error" (Table 25): a specific error reported with an empty register is still an error. An
+    /// error reset with remaining bits keeps bit 0 with them (Figure 37, transition 2), one with an
+    /// empty register passes 0 (transition 4), and whatever the node itself still holds is ORed in
+    /// where the register is composed and carries bit 0 of its own. The error code is not looked at
+    /// for anything else and is transmitted as passed.</summary>
+    private static byte AsApplicationErrorRegister(byte register, ushort? errorCode = null)
+    {
+        register = WithoutReservedErrorRegisterBit(register);
+        bool error = register != 0 || (errorCode is { } code && (code & 0xFF00) != 0);
+        return error ? (byte)(register | GenericErrorBit) : register;
+    }
+
     /// <summary>Validation of every validated write of <c>1001h</c> — local, an SDO download or an
     /// RPDO or MPDO store where a description made it writable, a described default: a value with
-    /// bit 6 set is accepted and stored with the bit cleared (<see cref="WithoutReservedErrorRegisterBit"/>).
+    /// bit 6 set, or with an error bit and without bit 0, is accepted and stored as the register of
+    /// Table 54 (<see cref="AsApplicationErrorRegister"/>, #566 and #748).
     /// The dictionary stores the replacement in place of the written value, in the write's one store,
     /// so <c>EntryWritten</c> — and through it the application's-part notice, an application's
     /// <c>OnEntriesWritten</c> and the event of a TPDO that maps <c>1001h</c> — is raised once and
-    /// reads the cleared value. The caller's array is not changed. Writing thread, under the
+    /// reads the stored value. The caller's array is not changed. Writing thread, under the
     /// dictionary's write gate.</summary>
-    private static OdWriteDecision ClearReservedErrorRegisterBit(byte[] value)
+    private static OdWriteDecision NormalizeErrorRegisterWrite(byte[] value)
     {
         // 1001h is UNSIGNED8 (§7.5.2.2), and the size was checked before validation.
-        if ((value[0] & ReservedErrorRegisterBit) == 0) return OdWriteDecision.Accept;
-        return OdWriteDecision.AcceptAs(new[] { WithoutReservedErrorRegisterBit(value[0]) });
+        byte register = AsApplicationErrorRegister(value[0]);
+        return register == value[0] ? OdWriteDecision.Accept : OdWriteDecision.AcceptAs(new[] { register });
     }
 
     /// <summary>EntryWritten, on the writer's thread and under the dictionary's write gate: a write of <c>1001h</c> that is not the

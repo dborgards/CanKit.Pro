@@ -963,8 +963,9 @@ public class CanOpenCommunicationProfileTests : IClassFixture<VirtualAdapterFixt
         await bus.DeferredEchoes.WaitForEnqueuedAsync(3, ShortTimeout);
         bus.DeferredEchoes.ReleaseNext().Should().BeTrue();
         await second.WithTimeoutAsync(ShortTimeout);
-        lock (registers) registers.Should().Equal(new byte[] { 0x01, 0x02 }, "the wire order is the order the register was written");
-        slave.ObjectDictionary.ReadUnsigned(0x1001, 0x00).Should().Be(2u, "the last frame on the wire carried the register a master reads");
+        // 02h names the current error. The generic error goes with it (#748).
+        lock (registers) registers.Should().Equal(new byte[] { 0x01, 0x03 }, "the wire order is the order the register was written");
+        slave.ObjectDictionary.ReadUnsigned(0x1001, 0x00).Should().Be(3u, "the last frame on the wire carried the register a master reads");
     }
 
     // FR-CO-018: an EMCY COB-ID a master moved over SDO is where the EMCY goes out. Since bits

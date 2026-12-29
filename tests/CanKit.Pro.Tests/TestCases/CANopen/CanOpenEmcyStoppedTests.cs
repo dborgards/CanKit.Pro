@@ -133,7 +133,7 @@ public partial class CanOpenPdoEngineTests
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)leave, Device);
         rig.Node.State.Should().Be(left);
         await second.WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(2, "the held EMCY goes out once, after the node left Stopped");
     }
 
@@ -149,8 +149,8 @@ public partial class CanOpenPdoEngineTests
 
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.Start, Device);
         await Task.WhenAll(queued).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0);
-        await ExpectEmcyAsync(rig.Wire, 3, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x01);
+        await ExpectEmcyAsync(rig.Wire, 3, 0x1002, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(3);
     }
 
@@ -172,11 +172,11 @@ public partial class CanOpenPdoEngineTests
         cancellation.Cancel();
         await FluentActions.Awaiting(() => held.WaitAsync(ShortTimeout)).Should().ThrowAsync<OperationCanceledException>();
         // Read before anything else writes 1001h: the cancelled EMCY's 04h must not have reached it.
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0, "the cancelled EMCY wrote nothing");
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x01, "the cancelled EMCY wrote nothing");
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.Start, Device);
         // The witness: had the cancelled EMCY gone out, it would be the second frame.
         await rig.Node.SendEmcyAsync(0x1002, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(2);
     }
 
@@ -244,13 +244,13 @@ public partial class CanOpenPdoEngineTests
         cancellation.Cancel();
         await FluentActions.Awaiting(() => waiting.WaitAsync(ShortTimeout)).Should().ThrowAsync<OperationCanceledException>();
         driver.BootUpLeft.Should().BeFalse("the cancellation ended the wait itself, not the boot-up leaving");
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0, "the withdrawn EMCY wrote nothing");
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x01, "the withdrawn EMCY wrote nothing");
         driver.ReleaseBootUp();
         await rig.Wire.WaitForCountAsync(CanOpenCobId.Heartbeat(Device), bootUps + 1);
 
         // The witness: had the withdrawn EMCY gone out, it would be the second frame.
         await rig.Node.SendEmcyAsync(0x1002, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(2);
     }
 
@@ -277,10 +277,10 @@ public partial class CanOpenPdoEngineTests
 
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.ResetCommunication, Device);
         await rig.Node.SendEmcyAsync(0x1002, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(2, "the 8130h of an error the reset ended does not go out");
         rig.Node.ObjectDictionary.ReadUnsigned(0x1003, 0).Should().Be(2u, "1000h and 1002h; nothing for the dropped 8130h");
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x01);
     }
 
     [Fact]
@@ -301,7 +301,7 @@ public partial class CanOpenPdoEngineTests
 
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.ResetCommunication, Device);
         await rig.Node.SendEmcyAsync(0x1002, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(2, "the 8210h of an error the reset ended does not go out");
     }
 
@@ -323,7 +323,7 @@ public partial class CanOpenPdoEngineTests
 
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.ResetCommunication, Device);
         await rig.Node.SendEmcyAsync(0x1002, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 3, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 3, 0x1002, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(3, "8130h, 1000h and 1002h: the reset ended the error without an EMCY, and the 0000h with it");
     }
 }

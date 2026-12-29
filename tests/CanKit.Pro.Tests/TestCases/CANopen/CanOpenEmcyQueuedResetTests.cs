@@ -59,16 +59,16 @@ public partial class CanOpenPdoEngineTests
 
         // The witness is queued behind the 8130h: had that gone out, it would be the second frame.
         await rig.Node.SendEmcyAsync(0x1002, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(2, "the 8130h of an error the reset ended does not go out");
         rig.Node.ObjectDictionary.ReadUnsigned(0x1003, 0).Should().Be(2u, "1000h and 1002h; nothing for the dropped 8130h");
         registers.Should().NotContain(0x11u, "the dropped 8130h never wrote its register to 1001h");
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x01);
 
         // The node is as if the error had never been announced: its cause ending sends no 0000h.
         await Inject(rig.Node, CanOpenCobId.Heartbeat(1), (byte)NmtState.PreOperational);
         await rig.Node.SendEmcyAsync(0x1003, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 3, 0x1003, 0);
+        await ExpectEmcyAsync(rig.Wire, 3, 0x1003, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(3, "no 0000h follows for an error the bus never saw");
     }
 
@@ -90,7 +90,7 @@ public partial class CanOpenPdoEngineTests
         driver.Release();
         await slow.WaitAsync(ShortTimeout);
         await rig.Node.SendEmcyAsync(0x1002, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 3, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 3, 0x1002, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(3, "8130h, 1000h and 1002h: the reset ended the error without an EMCY, and the 0000h with it");
     }
 
@@ -118,8 +118,8 @@ public partial class CanOpenPdoEngineTests
         var decided = await Task.WhenAny(queued, waitsForBootUp.Task).WaitAsync(ShortTimeout);
         decided.Should().BeSameAs(queued, "an EMCY that never waited in Stopped does not wait for the reset's boot-up");
         driver.BootUpLeft.Should().BeFalse("the boot-up is still held");
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x04);
-        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x04u, "the application's EMCY went out and wrote its register");
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x05);
+        rig.Node.ObjectDictionary.ReadUnsigned(0x1001, 0).Should().Be(0x05u, "the application's EMCY went out and wrote its register");
         driver.ReleaseBootUp();
     }
 
@@ -168,7 +168,7 @@ public partial class CanOpenPdoEngineTests
         driver.Release();
         await first.WaitAsync(ShortTimeout);
         await queued.WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x04);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1001, 0x05);
         rig.Wire.Count(EmcyId).Should().Be(2);
     }
 
@@ -215,7 +215,7 @@ public partial class CanOpenPdoEngineTests
         driver.Release();
         await first.WaitAsync(ShortTimeout);
         await rig.Node.SendEmcyAsync(0x1002, 0).WaitAsync(ShortTimeout);
-        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0);
+        await ExpectEmcyAsync(rig.Wire, 2, 0x1002, 0x01);
         rig.Wire.Count(EmcyId).Should().Be(2, "the 8130h of an error the reset ended does not go out");
         rig.Node.ObjectDictionary.ReadUnsigned(0x1003, 0).Should().Be(2u);
     }

@@ -205,7 +205,7 @@ public partial class CanOpenPdoEngineTests
         History(node).Should().BeEmpty("nothing was signaled yet");
 
         await StartAsync(wire, node);
-        await ExpectEmcyAsync(wire, 1, 0xFF02, 0);
+        await ExpectEmcyAsync(wire, 1, 0xFF02, 0x01);
         History(node).Should().Equal(0xFF02u);
     }
 

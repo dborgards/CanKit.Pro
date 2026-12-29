@@ -145,8 +145,9 @@ public partial class CanOpenApplicationSeamTests
         ErrorRegister(rig.Node).Should().Be(0x85);
 
         await ClearAsync(rig.Node, app, 0x5000);
-        rig.Wire.Payloads(SlaveEmcy).Last().Should().Equal(Emcy(0x0000, 0x80));
-        ErrorRegister(rig.Node).Should().Be(0x80, "the application's part of 1001h is not the profile's to clear");
+        // The application's 80h went out with the generic error beside it (#748).
+        rig.Wire.Payloads(SlaveEmcy).Last().Should().Equal(Emcy(0x0000, 0x81));
+        ErrorRegister(rig.Node).Should().Be(0x81, "the application's part of 1001h is not the profile's to clear");
     }
 
     [Fact]
@@ -316,7 +317,10 @@ public partial class CanOpenApplicationSeamTests
         {
             rig.Od.WriteUnsigned(0x1015, 0, 0xFFFF);
             Settle(rig.Node);
-            await rig.Node.SendEmcyAsync(0x1000, 0x00).WithTimeoutAsync(ShortTimeout);
+            // Any EMCY opens the interval. This one is of the class 00xxh, "error reset or no
+            // error", so it leaves no error of the application's in 1001h for the profile's to
+            // be read beside (#748).
+            await rig.Node.SendEmcyAsync(0x00FF, 0x00).WithTimeoutAsync(ShortTimeout);
             await rig.Wire.WaitForCountAsync(SlaveEmcy, 1);
             return rig;
         }
