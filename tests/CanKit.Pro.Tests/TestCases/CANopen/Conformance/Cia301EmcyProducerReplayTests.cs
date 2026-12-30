@@ -169,4 +169,76 @@ public class Cia301EmcyProducerReplayTests
         await Run("P-PENDING", "most-recent-of-two", PowerOn, Cmd("022A"), Raise(0x1000, 0x01), Raise(0x2310, 0x03),
             Cmd("012A", On(0x0AA, "1023030000000000")).Act(), Tick(1000).Check());
     }
+
+    // Clause 7.5.2.32 and the two emergency error codes of Table 26 that concern the CAN
+    // controller. The script sets the state the controller's driver reports; the node reads it
+    // every 50 ms.
+    private static Task RunOn(CanOpenNodeOptions options, string rule, string vector, params EmcyStep[] steps) =>
+        ReplayRunner.RunAsync(CanOpenRules.EmcyProducer, rule, vector, () => new NodeReplay(options), steps);
+
+    private static CanOpenNodeOptions Behaving => new() { EnableErrorBehavior = true };
+
+    private static EmcyStep Controller(string state) => new(new NodeReplay.Controller(state));
+
+    private static EmcyStep Is(string state) => new(new NodeReplay.Inspect(), new State(state));
+
+    private static EmcyStep Class(byte value) => Sdo($"2F291001{value:X2}000000", "6029100100000000");
+
+    private static EmcyStep Wait(int ms, params string[] emergencies) => new(new NodeReplay.Advance(ms), emergencies.Select(data => On(0x0AA, data)).ToArray());
+
+    private const string Start = "012A", BusOff = NodeReplay.Controller.BusOff, ErrorActive = NodeReplay.Controller.ErrorActive,
+        ErrorPassive = NodeReplay.Controller.ErrorPassive;
+
+    [Fact]
+    public async Task A_Bus_Off_In_Operational_Is_Answered_As_1029h_Says()
+    {
+        await RunOn(Behaving, "BEHAVIOUR", "pre-operational", PowerOn, Cmd(Start), Is(State.Operational), Controller(BusOff).Act(), Wait(50).Act(),
+            Is(State.PreOperational).Check());
+        await RunOn(Behaving, "BEHAVIOUR", "no-change", PowerOn, Class(1), Cmd(Start), Controller(BusOff).Act(), Wait(50).Act(), Is(State.Operational).Check());
+        await RunOn(Behaving, "BEHAVIOUR", "stopped", PowerOn, Class(2), Cmd(Start), Controller(BusOff).Act(), Wait(50).Act(), Is(State.Stopped).Check());
+        await RunOn(Behaving, "BEHAVIOUR", "error-passive-is-no-bus-off", PowerOn, Cmd(Start), Controller(ErrorPassive).Act(), Wait(500).Act(),
+            Is(State.Operational).Check());
+    }
+
+    [Fact]
+    public Task A_Bus_Off_Is_Read_At_The_Next_Poll_Of_The_Controller() =>
+        RunOn(Behaving, "P-BUSOFF.POLL", "49-and-1", PowerOn, Cmd(Start), Controller(BusOff).Act(), Wait(49).Act(), Is(State.Operational).Check(),
+            Wait(1).Check(), Is(State.PreOperational).Check());
+
+    [Fact]
+    public async Task A_Recovery_From_Bus_Off_Does_Not_Start_The_Device_Again()
+    {
+        await RunOn(Behaving, "P-BUSOFF.RECOVERY", "pre-operational", PowerOn, Cmd(Start), Controller(BusOff), Wait(50), Is(State.PreOperational),
+            Cmd(Start).Act(), Is(State.PreOperational).Check(), Controller(ErrorActive).Check(), Wait(50).Check(), Is(State.PreOperational).Check(),
+            Cmd(Start).Check(), Is(State.Operational).Check());
+        await RunOn(Behaving, "P-BUSOFF.RECOVERY", "stopped", PowerOn, Class(2), Cmd(Start), Controller(BusOff), Wait(50), Is(State.Stopped),
+            Cmd(Start).Act(), Is(State.Stopped).Check(), Controller(ErrorActive).Check(), Wait(50).Check(), Is(State.Stopped).Check(),
+            Cmd(Start).Check(), Is(State.Operational).Check());
+        await RunOn(Behaving, "P-BUSOFF.RECOVERY", "through-error-passive", PowerOn, Cmd(Start), Controller(BusOff), Wait(50), Controller(ErrorPassive).Act(),
+            Wait(50).Act(), Cmd(Start).Check(), Is(State.Operational).Check());
+    }
+
+    [Fact]
+    public Task Without_The_Option_A_Bus_Off_Leaves_The_State() =>
+        RunOn(new CanOpenNodeOptions(), "P-BUSOFF.OPT-IN", "operational", PowerOn, Cmd(Start), Controller(BusOff).Act(), Wait(500).Act(),
+            Is(State.Operational).Check());
+
+    [Fact]
+    public async Task An_Error_Passive_Controller_Is_Reported_With_8120h()
+    {
+        await RunOn(new CanOpenNodeOptions { EmitControllerErrorEmcy = true }, "P-CONTROLLER.PASSIVE", "passive-and-active-again", PowerOn,
+            Controller(ErrorPassive).Act(), Wait(49).Act(), Wait(1, "2081110000000000").Act(), Read8(0x1001, 0, 0x11).Check(), Wait(500).Check(),
+            Controller(ErrorActive).Check(), Wait(50, NoError).Check(), Read8(0x1001, 0, 0x00).Check());
+        await RunOn(new CanOpenNodeOptions(), "P-CONTROLLER.PASSIVE", "without-the-option", PowerOn, Controller(ErrorPassive).Act(), Wait(500).Act(),
+            Read8(0x1001, 0, 0x00).Check());
+    }
+
+    [Fact]
+    public async Task A_Recovery_From_Bus_Off_Is_Reported_With_8140h()
+    {
+        await RunOn(new CanOpenNodeOptions { EmitBusOffRecoveryEmcy = true }, "P-CONTROLLER.RECOVERED", "bus-off-and-back", PowerOn, Controller(BusOff),
+            Wait(50), Wait(500), Controller(ErrorActive).Act(), Wait(50, "4081110000000000", NoError).Act(), Read8(0x1001, 0, 0x00).Check());
+        await RunOn(new CanOpenNodeOptions(), "P-CONTROLLER.RECOVERED", "without-the-option", PowerOn, Controller(BusOff), Wait(50),
+            Controller(ErrorActive).Act(), Wait(500).Act(), Read8(0x1001, 0, 0x00).Check());
+    }
 }

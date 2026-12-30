@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using CanKit.Abstractions.API.Can.Definitions;
+using CanKit.Abstractions.API.Common.Definitions;
 using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopen.Nmt;
 using CanKit.Pro.RawCan;
@@ -24,7 +25,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     [DataContract, KnownType(typeof(Command)), KnownType(typeof(Receive)), KnownType(typeof(Poll)), KnownType(typeof(Advance)),
         KnownType(typeof(Inspect)), KnownType(typeof(Raise)), KnownType(typeof(Event)), KnownType(typeof(Set)), KnownType(typeof(ReceiveExtended)),
         KnownType(typeof(Control)), KnownType(typeof(Guard)), KnownType(typeof(Unguard)), KnownType(typeof(SendSource)),
-        KnownType(typeof(SendDestination))]
+        KnownType(typeof(SendDestination)), KnownType(typeof(Controller))]
     internal abstract record Input;
     [DataContract]
     internal sealed record Command([property: DataMember] string Data) : Input;
@@ -75,6 +76,14 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     [DataContract]
     internal sealed record SendDestination([property: DataMember] int Pdo, [property: DataMember] int Node, [property: DataMember] int Index,
         [property: DataMember] int Subindex, [property: DataMember] string Data) : Input;
+
+    // The CAN controller of the device takes another state, as its driver reports it. The node
+    // reads that state every 50 ms.
+    [DataContract]
+    internal sealed record Controller([property: DataMember] string State) : Input
+    {
+        internal const string ErrorActive = "error-active", ErrorPassive = "error-passive", BusOff = "bus-off";
+    }
 
     // The application stops guarding a node.
     [DataContract]
@@ -280,6 +289,15 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
                 {
                     refused = true;
                 }
+                break;
+            case Controller controller:
+                _bus.BusState = controller.State switch
+                {
+                    Controller.ErrorActive => BusState.ErrActive,
+                    Controller.ErrorPassive => BusState.ErrPassive,
+                    Controller.BusOff => BusState.BusOff,
+                    var other => throw new ArgumentException($"No controller state '{other}'.")
+                };
                 break;
             case Control control:
                 try
