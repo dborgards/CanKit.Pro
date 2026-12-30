@@ -210,6 +210,9 @@ public interface ICanOpenNode : IDisposable
     /// then follows the boot-up of an active flying master (bit 2 of <c>1F80h</c> clear) or another
     /// master. Do not rely on either.
     /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="command"/> is none of the
+    /// five command specifiers of CiA 301 §7.2.8.3.1, or <paramref name="targetNodeId"/> is above
+    /// 127. Nothing is sent.</exception>
     Task SendNmtCommandAsync(NmtCommand command, byte targetNodeId,
         CancellationToken cancellationToken = default);
 

@@ -159,9 +159,23 @@ public partial class CanOpenBootIdentityTests
         await UntilAsync(rig.Clock, rig.Witness, null, () => rig.Node.PeerSdoChannelIsFreeForTests(Slave), 100, "timed-out update releases its lease");
     }
 
+    // SendNmtCommandAsync refuses a node-ID above 127 since #768, so no application reaches the
+    // send path with one. The observation there still must not take such a frame for one of its
+    // slaves: the frame goes through the send path itself, and leaves as it is.
     [Theory]
     [InlineData(128)]
     [InlineData(255)]
+    public async Task Configuration_Reset_Observation_Leaves_A_Frame_For_No_Slave_Alone(byte target)
+    {
+        using var rig = OpenMaster();
+        (await rig.Node.SendControlFrame(CanOpenCobId.NmtCommand, [(byte)NmtCommand.ResetNode, target])).Should().BeTrue();
+        await QuiesceAsync(rig.Witness, null);
+        rig.Log.Snapshot().Should().Contain(f => IsNmt(f, NmtCommand.ResetNode, target));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(127)]
     public async Task Configuration_Reset_Observation_Does_Not_Change_Manual_Nmt_Targets(byte target)
     {
         using var rig = OpenMaster();
