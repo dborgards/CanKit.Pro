@@ -894,6 +894,7 @@ internal sealed partial class CanOpenNode
         try
         {
             _heartbeatConsumer.Replace(desired);
+            StartWatchOnActiveMaster();
             ReconcileHeartbeatEmcyWatches(desired);
         }
         finally

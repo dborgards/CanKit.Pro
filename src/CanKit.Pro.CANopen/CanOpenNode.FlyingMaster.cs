@@ -549,15 +549,9 @@ internal sealed partial class CanOpenNode
 
     // Standby watches the winner through the consumer module. An application consumer for that
     // node is left in place; its timeout is the same signal.
-    //
-    // The watch's time starts here and not with the winner's first heartbeat, as it would for
-    // a consumer of CiA 301 §7.5.2.19 (#760). This node has just heard the winner claim the
-    // bus, so its state is not unknown, and a winner that fails before its first heartbeat has
-    // to be noticed all the same: nobody else would start the next election.
     private void WatchActiveMaster(byte nodeId)
     {
-        if (_flyingMasterHeartbeatTimeout is not { } timeout) return;
-        if (_flyingMasterInstalledWatch != nodeId)
+        if (_flyingMasterHeartbeatTimeout is { } timeout && _flyingMasterInstalledWatch != nodeId)
         {
             ReleaseInstalledWatch();
             if (!_heartbeatConsumer.IsWatching(nodeId))
@@ -569,7 +563,21 @@ internal sealed partial class CanOpenNode
                 _flyingMasterInstalledWatch = nodeId;
             }
         }
-        _heartbeatConsumer.Start(nodeId);
+        StartWatchOnActiveMaster();
+    }
+
+    // The time of a watch on the master this node stands by for starts at once and not with the
+    // master's first heartbeat, as it would for a consumer of CiA 301 §7.5.2.19 (#760). This
+    // node has heard the master claim the bus, so its state is not unknown, and a master that
+    // fails before its first heartbeat has to be noticed all the same: nobody else would start
+    // the next election. That holds for the watch this node installs, for one the application
+    // registered itself, with or without a timeout of the flying master's own, and for one
+    // that is written anew while this node stands by (Bugbot on #761) — hence the second call,
+    // from the rebuild of the consumers.
+    private void StartWatchOnActiveMaster()
+    {
+        if (_flyingMasterRole == FlyingMasterRole.Standby && _activeFlyingMasterNodeId is { } master)
+            _heartbeatConsumer.Start(master);
     }
 
     private void ReleaseInstalledWatch()
