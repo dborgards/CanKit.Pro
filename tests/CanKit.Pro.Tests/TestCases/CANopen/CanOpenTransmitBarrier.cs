@@ -36,7 +36,11 @@ namespace CanKit.Pro.Tests.TestCases.CANopen;
 /// than returning without it. The wait is bounded by a hang guard, which asserts nothing about time.
 /// </para>
 /// <para>
-/// The EMCY chain is not covered by <see cref="DrainAsync"/>; <see cref="DrainEmcyAsync"/> is the
+/// Each look the barrier takes is pinned by <c>CanOpenTransmitBarrierTests</c>, which holds a send
+/// in the state that look is for.
+/// </para>
+/// <para>
+/// The EMCY chain is not covered by <see cref="DrainAsync(CanOpenNode)"/>; <see cref="DrainEmcyAsync"/> is the
 /// barrier for EMCYs.
 /// </para>
 /// <para>
@@ -49,16 +53,44 @@ internal static class CanOpenTransmitBarrier
 {
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(5);
 
-    internal static async Task DrainAsync(CanOpenNode node)
+    internal static Task DrainAsync(CanOpenNode node) => DrainAsync(node, at: null);
+
+    /// <summary>Where <see cref="DrainAsync(CanOpenNode, Action{Point})"/> stands.</summary>
+    internal enum Point
+    {
+        /// <summary>A round begins: nothing of it has been read yet.</summary>
+        RoundStarts,
+
+        /// <summary>The round found a send in flight or an outcome not yet reported, and waits. Told once a round.</summary>
+        Waiting,
+
+        /// <summary>Nothing is in flight or untold any more; the two jobs behind that come next.</summary>
+        Fencing,
+
+        /// <summary>Those two jobs have run; the look that decides whether to leave comes next.</summary>
+        Fenced,
+    }
+
+    /// <summary>
+    /// <see cref="DrainAsync(CanOpenNode)"/>, telling <paramref name="at"/> where it stands. This is
+    /// for the tests of the barrier itself (<c>CanOpenTransmitBarrierTests</c>): they hold a send's
+    /// outcome back and let the barrier's own progress release it, so that a barrier which does not
+    /// wait where it has to returns with the outcome still held, every time, and no clock decides.
+    /// </summary>
+    internal static async Task DrainAsync(CanOpenNode node, Action<Point>? at)
     {
         var deadline = DateTime.UtcNow + HangGuard;
         while (true)
         {
+            at?.Invoke(Point.RoundStarts);
             long reports = node.SendOutcomeReportsForTests;
             await node.PostToActorAsync(() => { });
             await node.PostToActorAsync(() => { });
+            bool told = false;
             while (node.HasLssTransmitsInFlight || node.HasUnreportedSendOutcomesForTests)
             {
+                if (!told) at?.Invoke(Point.Waiting);
+                told = true;
                 if (DateTime.UtcNow > deadline)
                     throw new TimeoutException("Timed out waiting for the node's sends to drain.");
                 await Task.Delay(1);
@@ -69,8 +101,10 @@ internal static class CanOpenTransmitBarrier
             // enough to leave on. The round is repeated until one has passed in which no send
             // reported at all: then every reaction was posted before the round began and has run
             // ahead of its first two jobs.
+            at?.Invoke(Point.Fencing);
             await node.PostToActorAsync(() => { });
             await node.PostToActorAsync(() => { });
+            at?.Invoke(Point.Fenced);
             if (!node.HasLssTransmitsInFlight && !node.HasUnreportedSendOutcomesForTests
                 && node.SendOutcomeReportsForTests == reports)
                 return;
@@ -81,15 +115,15 @@ internal static class CanOpenTransmitBarrier
 
     /// <summary>
     /// The barrier before asserting what EMCYs were <em>not</em> sent, or exactly how many were:
-    /// <see cref="DrainAsync"/>, so that every job queued before the call has run and ordered its
+    /// <see cref="DrainAsync(CanOpenNode)"/>, so that every job queued before the call has run and ordered its
     /// EMCYs, then a wait until every EMCY ordered so far has been through the node's EMCY chain, and
-    /// <see cref="DrainAsync"/> again. A step of the chain completes once its frame's send has
+    /// <see cref="DrainAsync(CanOpenNode)"/> again. A step of the chain completes once its frame's send has
     /// completed (the driver call has returned, so on the virtual adapter a peer channel has seen it),
     /// or once it decided to send nothing (the EMCY switched off, a reset in between); with the EMCY
     /// switched off it has written <c>1001h</c> by then.
     /// </summary>
     /// <remarks>
-    /// <see cref="DrainAsync"/> alone does not cover the chain: each step goes from a thread-pool
+    /// <see cref="DrainAsync(CanOpenNode)"/> alone does not cover the chain: each step goes from a thread-pool
     /// continuation back to the actor before it reserves its send, so an EMCY ordered in the last job
     /// can still be on its way when the actor is idle and nothing is reserved. The chain is a field
     /// the actor extends, so it is read on the actor and awaited until it is the same task twice. A
@@ -116,7 +150,7 @@ internal static class CanOpenTransmitBarrier
 
     /// <summary>
     /// The barrier before asserting which boot-up and heartbeat messages were sent.
-    /// <see cref="DrainAsync"/> does not cover them: they leave through a chain of their own. As in
+    /// <see cref="DrainAsync(CanOpenNode)"/> does not cover them: they leave through a chain of their own. As in
     /// <see cref="DrainEmcyAsync"/> the chain is read on the actor and awaited until it is the same
     /// task twice.
     /// </summary>
