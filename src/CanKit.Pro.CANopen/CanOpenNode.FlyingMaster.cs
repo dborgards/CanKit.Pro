@@ -576,8 +576,10 @@ internal sealed partial class CanOpenNode
     // from the rebuild of the consumers.
     private void StartWatchOnActiveMaster()
     {
-        if (_flyingMasterRole == FlyingMasterRole.Standby && _activeFlyingMasterNodeId is { } master)
-            _heartbeatConsumer.Start(master);
+        if (_flyingMasterRole != FlyingMasterRole.Standby) return;
+        // A standby always has a master: role and node-ID are set together. The value is taken
+        // without a test for null, as elsewhere here; node-ID 0 is no producer and has no watch.
+        _heartbeatConsumer.Start(_activeFlyingMasterNodeId.GetValueOrDefault());
     }
 
     private void ReleaseInstalledWatch()
