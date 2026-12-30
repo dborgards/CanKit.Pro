@@ -230,7 +230,6 @@ public sealed class CanOpenPdoFrameOrderTests
     public async Task A_Held_Pdo_Frame_Does_Not_Hold_An_Sdo_Response()
     {
         using var rig = await Rig.StartAsync();
-        var responses = new List<string>();
         var answered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var inner = rig.Node.BeforeControlFrameSendForTests!;
         rig.Node.BeforeControlFrameSendForTests = id =>
