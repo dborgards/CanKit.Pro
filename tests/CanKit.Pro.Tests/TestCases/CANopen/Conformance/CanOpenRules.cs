@@ -620,6 +620,41 @@ internal static class CanOpenRules
             "The data are not passed", RxSync),
     ]);
 
+    private static ReplayRule EC(string id, string clause, string when, string act, string expect, string? excluded = null) =>
+        new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "EMCY consumer", when, act, expect, "None", Emcy, excluded);
+
+    private static ReplayRule ECP(string id, string clause, string when, string act, string expect, string alternatives = "None") =>
+        new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, "EMCY consumer", when, act, expect, alternatives, Emcy);
+
+    // What CiA 301 v4.2.0 asks of a device that receives the emergency objects of other devices:
+    // the protocol of clause 7.2.7.3.1. What a consumer does with an emergency is outside the
+    // specification (clause 7.2.7.1); here it is passed on to the application.
+    internal static readonly ReplayRegister EmcyConsumer = new("cia301.emcy.consumer", 1,
+    [
+        EC("INDICATION", "7.2.7.2.1, 7.2.7.3.1 Figure 38", "Any error code, error register and manufacturer-specific field", "Receive an emergency object of another device on 80h + its node-ID",
+            "It is indicated with the node-ID, the emergency error code of bytes 0 and 1, least significant byte first, the error register of byte 2 and the field of bytes 3 to 7"),
+        EC("RESET", "7.2.7.1 Table 26", "An emergency of a device was indicated", "Receive its emergency object with the error code 0000h",
+            "It is indicated like any other, with the error register it carries"),
+        EC("EACH", "7.2.7.2.2", "Several devices", "Receive emergency objects of each of them, and several of one", "Every one is indicated, in the order received"),
+        EC("RTR", "7.2.7.3.1", "Any state", "Receive a remote frame on the CAN-ID of another device's emergency object", "Nothing is indicated and nothing is sent"),
+        EC("OBJECT", "7.5.2.31", "An emergency consumer object 1028h", "Write the CAN-ID of a consumer, bit 31 and bit 29",
+            "The consumers the object names are the ones that exist",
+            excluded: "The object is optional and the device does not have it, see P-ALL"),
+
+        ECP("P-ALL", "7.5.2.31, 7.3.3 Table 39 / HandleIncomingFrame", "No object 1028h", "Read 1028h, and receive emergency objects on 81h and on FFh",
+            "Abort 0602 0000h. The device consumes the emergency object of every node-ID of the pre-defined connection set, 1 to 127",
+            "A device with 1028h consumes the CAN-IDs written there, which need not be those of the pre-defined connection set"),
+        ECP("P-STATE", "7.3.2.2.5 Table 37 / HandleIncomingFrame", "Pre-operational, Operational or Stopped", "Receive an emergency object of another device",
+            "It is indicated in every state, Stopped included",
+            "Table 37 lists the emergency object as not available in Stopped. A device may take that for the consumer too"),
+        ECP("P-SHORT", "7.2.7.3.1 Figure 38 / HandleEmcy", "Any state", "Receive fewer than eight bytes on the CAN-ID of another device's emergency object",
+            "Not indicated: the missing bytes are not made up"),
+        ECP("P-OWN", "7.5.2.17 / HandleIncomingFrame", "The device's own emergency object on 80h + its node-ID", "Receive a message on that CAN-ID",
+            "Not indicated: the device takes it for its own"),
+        ECP("P-EXTENDED", "7.3.3 / CanOpenNode", "Any state", "Receive a message in the extended frame format whose CAN-ID ends in that of an emergency object",
+            "Not indicated: the pre-defined connection set uses the base frame format"),
+    ]);
+
     private static ReplayRule H(string id, string clause, string when, string act, string expect, string alternatives = "None", string? excluded = null) =>
         new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "Heartbeat consumer", when, act, expect, alternatives, HbConsumer, excluded);
 
