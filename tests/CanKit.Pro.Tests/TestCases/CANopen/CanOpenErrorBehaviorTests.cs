@@ -61,7 +61,7 @@ public partial class CanOpenPdoEngineTests
 
         internal async Task Fail(int source)
         {
-            if (source == 0) Node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+            if (source == 0) { Node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100)); Node.HearOnce(1); }
             else if (source == 1)
             {
                 ConfigureLifeGuarding(Node);
@@ -208,6 +208,7 @@ public partial class CanOpenPdoEngineTests
     {
         using var rig = new ErrorBehaviorRig();
         rig.Node.AddHeartbeatConsumer(2, TimeSpan.FromMilliseconds(100));
+        rig.Node.HearOnce(2);
         await rig.Command(NmtCommand.Start);
         await rig.Fail(0);
         rig.Node.RemoveHeartbeatConsumer(1);
@@ -304,6 +305,7 @@ public partial class CanOpenPdoEngineTests
         using var rig = new ErrorBehaviorRig();
         rig.Configure(2);
         rig.Node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        rig.Node.HearOnce(1);
         rig.Node.StoreParameters();
         if (factory) rig.Node.RestoreDefaultParameters();
         rig.Configure(1);
@@ -314,6 +316,7 @@ public partial class CanOpenPdoEngineTests
         await rig.Command(NmtCommand.Start);
         rig.Node.State.Should().Be(NmtState.Operational, "the old timeout is not replayed by Start");
         rig.Node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        rig.Node.HearOnce(1);
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(101));
         rig.Node.State.Should().Be(factory ? NmtState.PreOperational : NmtState.Stopped);
     }

@@ -58,7 +58,7 @@ public partial class CanOpenPdoEngineTests
             ConfigureLifeGuarding(node);
             await PollLifeGuardingAsync(wire, node);
         }
-        else node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        else { node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100)); node.HearOnce(1); }
         Advance(clock, node, TimeSpan.FromMilliseconds(101));
         await timedOut.Task.WaitAsync(ShortTimeout);
         await node.SendEmcyAsync(0x1000, 0);
@@ -78,6 +78,7 @@ public partial class CanOpenPdoEngineTests
         using var node = OpenClocked(bus, Device, clock, GuardingEmcyOptions);
         await StartAsync(wire, node);
         node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        node.HearOnce(1);
         if (guardedReply) node.StartNodeGuardingConsumer(1, TimeSpan.FromSeconds(10), 1);
         Advance(clock, node, TimeSpan.FromMilliseconds(101));
         await ExpectEmcyAsync(wire, 1, 0x8130, Communication);
@@ -102,7 +103,9 @@ public partial class CanOpenPdoEngineTests
         using var node = OpenClocked(bus, Device, clock, GuardingEmcyOptions);
         await StartAsync(wire, node);
         node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        node.HearOnce(1);
         node.AddHeartbeatConsumer(2, TimeSpan.FromMilliseconds(100));
+        node.HearOnce(2);
         Advance(clock, node, TimeSpan.FromMilliseconds(101));
         await ExpectEmcyAsync(wire, 1, 0x8130, Communication);
         await ExpectEmcyAsync(wire, 2, 0x8130, Communication);
@@ -125,9 +128,11 @@ public partial class CanOpenPdoEngineTests
         using var node = OpenClocked(bus, Device, clock, GuardingEmcyOptions);
         await StartAsync(wire, node);
         node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        node.HearOnce(1);
         Advance(clock, node, TimeSpan.FromMilliseconds(101));
         await ExpectEmcyAsync(wire, 1, 0x8130, Communication);
         node.AddHeartbeatConsumer(2, TimeSpan.FromMilliseconds(200));
+        node.HearOnce(2);
         Settle(node);
         await node.SendEmcyAsync(0x1000, 0);
         await ExpectEmcyAsync(wire, 2, 0x1000, Communication);
@@ -146,11 +151,13 @@ public partial class CanOpenPdoEngineTests
         using var node = OpenClocked(bus, Device, clock, GuardingEmcyOptions);
         await StartAsync(wire, node);
         node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        node.HearOnce(1);
         Advance(clock, node, TimeSpan.FromMilliseconds(101));
         await ExpectEmcyAsync(wire, 1, 0x8130, Communication);
         node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
         await node.SendEmcyAsync(0x1000, 0);
         await ExpectEmcyAsync(wire, 2, 0x1000, Communication);
+        // The producer has been heard, so the new time runs from here without another heartbeat.
         node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(200));
         Settle(node);
         await ExpectEmcyAsync(wire, 3, ErrorReset, 0x01);
@@ -185,7 +192,7 @@ public partial class CanOpenPdoEngineTests
             ConfigureLifeGuarding(node);
             await PollLifeGuardingAsync(wire, node);
         }
-        else node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        else { node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100)); node.HearOnce(1); }
         Advance(clock, node, TimeSpan.FromMilliseconds(101));
         if (recoverWhileDisabled)
         {
@@ -279,6 +286,7 @@ public partial class CanOpenPdoEngineTests
         await StartAsync(wire, node);
         await wire.WaitForCountAsync(CanOpenCobId.Heartbeat(Device), 1);
         node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        node.HearOnce(1);
         node.StoreParameters();
         Advance(clock, node, TimeSpan.FromMilliseconds(101));
         await ExpectEmcyAsync(wire, 1, 0x8130, Communication);

@@ -269,6 +269,7 @@ public partial class CanOpenPdoEngineTests
         var first = rig.Node.SendEmcyAsync(0x1000, 0);
         await driver.Entered;
         rig.Node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        rig.Node.HearOnce(1);
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(101)); // 8130h, queued behind 1000h
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.Stop, Device);
         driver.Release();
@@ -310,6 +311,7 @@ public partial class CanOpenPdoEngineTests
     {
         using var rig = new EmcyInhibitRig(new CanOpenNodeOptions { EmitGuardingErrorEmcy = true });
         rig.Node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        rig.Node.HearOnce(1);
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(101));
         await ExpectEmcyAsync(rig.Wire, 1, 0x8130, Communication);
         using var driver = new SlowEmcyDriver(rig);

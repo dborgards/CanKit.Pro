@@ -24,6 +24,7 @@ public partial class CanOpenApplicationSeamTests
     private static void TimeOutAHeartbeat(EntryRig rig, ManualTimeSource clock)
     {
         rig.Node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        rig.Node.HearOnce(1);
         Advance(clock, rig.Node, TimeSpan.FromMilliseconds(101));
     }
 

@@ -181,6 +181,7 @@ public partial class CanOpenPdoEngineTests
     {
         using var rig = new ControllerEmcyRig();
         rig.Node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        rig.Node.HearOnce(1);
         rig.Observe(BusState.ErrPassive);
         await ExpectEmcyAsync(rig.Wire, 1, 0x8120, Communication);
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(50));

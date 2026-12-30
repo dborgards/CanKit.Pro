@@ -65,6 +65,7 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
             Settle(node);
             node.State.Should().Be(NmtState.PreOperational);
             node.AddHeartbeatConsumer(HeartbeatProducer, GuardWindow);
+            node.HearOnce(HeartbeatProducer);
             node.StartNodeGuardingConsumer(GuardedNode, GuardWindow, lifeTimeFactor: 1);
             Settle(node);
 
@@ -177,6 +178,7 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
         {
             Settle(node);
             node.AddHeartbeatConsumer(HeartbeatProducer, GuardWindow);
+            node.HearOnce(HeartbeatProducer);
             node.StartNodeGuardingConsumer(GuardedNode, GuardWindow, lifeTimeFactor: 1);
             Settle(node);
             RaiseSync(bus);
@@ -425,6 +427,8 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
         {
             Settle(node);
             node.AddHeartbeatConsumer(HeartbeatProducer, GuardWindow);
+            node.HearOnce(HeartbeatProducer);                      // heard once, which starts the monitoring
+            await WaitUntilAsync(() => { lock (seen) return seen.Count == 1; });
             Settle(node);
             RaiseSync(bus);
             await entered.Task.WithTimeoutAsync(ShortTimeout);
@@ -439,8 +443,8 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
             node.CoalescedEventCount.Should().Be(0);
 
             release.TrySetResult(true);
-            await WaitUntilAsync(() => { lock (seen) return seen.Count == 3; });
-            lock (seen) seen.Should().Equal("timeout", "alive", "timeout");
+            await WaitUntilAsync(() => { lock (seen) return seen.Count == 4; });
+            lock (seen) seen.Should().Equal("alive", "timeout", "alive", "timeout");
         }
         finally
         {
@@ -477,6 +481,7 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
         {
             Settle(node);
             node.AddHeartbeatConsumer(HeartbeatProducer, GuardWindow);
+            node.HearOnce(HeartbeatProducer);
             Settle(node);
             RaiseSync(bus);
             await entered.Task.WithTimeoutAsync(ShortTimeout);
@@ -531,6 +536,7 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
         {
             Settle(node);
             node.AddHeartbeatConsumer(GuardedNode, GuardWindow);
+            node.HearOnce(GuardedNode);
             node.StartNodeGuardingConsumer(GuardedNode, GuardWindow, lifeTimeFactor: 1);
             Settle(node);
             RaiseSync(bus);
@@ -631,6 +637,7 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
         {
             Settle(node);
             node.AddHeartbeatConsumer(HeartbeatProducer, GuardWindow);
+            node.HearOnce(HeartbeatProducer);
             Settle(node);
             RaiseSync(bus);
             await entered.Task.WithTimeoutAsync(ShortTimeout);
@@ -695,6 +702,7 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
         {
             Settle(node);
             node.AddHeartbeatConsumer(HeartbeatProducer, GuardWindow);
+            node.HearOnce(HeartbeatProducer);
             Settle(node);
             RaiseSync(bus);
             await entered.Task.WithTimeoutAsync(ShortTimeout);
@@ -870,6 +878,7 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
         {
             Settle(node);
             node.AddHeartbeatConsumer(HeartbeatProducer, GuardWindow);
+            node.HearOnce(HeartbeatProducer);
             node.StartNodeGuardingConsumer(GuardedNode, GuardWindow, lifeTimeFactor: 1);
             Settle(node);
             RaiseSync(bus);
@@ -929,6 +938,7 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
         {
             Settle(node);
             node.AddHeartbeatConsumer(HeartbeatProducer, GuardWindow);
+            node.HearOnce(HeartbeatProducer);
             Settle(node);
             RaiseSync(bus);
             await entered.Task.WithTimeoutAsync(ShortTimeout);
@@ -982,6 +992,7 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
         {
             Settle(node);
             node.AddHeartbeatConsumer(HeartbeatProducer, GuardWindow);
+            node.HearOnce(HeartbeatProducer);
             Settle(node);
 
             // Hold the pump inside the first callback so the throw and the timeout are both

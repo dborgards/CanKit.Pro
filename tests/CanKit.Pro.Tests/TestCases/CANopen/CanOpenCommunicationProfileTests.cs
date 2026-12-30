@@ -1549,6 +1549,7 @@ public class CanOpenCommunicationProfileTests : IClassFixture<VirtualAdapterFixt
         };
 
         master.AddHeartbeatConsumer(0x12, TimeSpan.FromMilliseconds(100));
+        master.HearOnce(0x12);
         await removedConsumerFired.Task.WithTimeoutAsync(ShortTimeout);
 
         master.RemoveHeartbeatConsumer(0x12);
@@ -1558,6 +1559,7 @@ public class CanOpenCommunicationProfileTests : IClassFixture<VirtualAdapterFixt
         busB.Transmit(CanFrame.Classic(0x000, new byte[] { (byte)NmtCommand.EnterPreOperational, Master }));
 
         master.AddHeartbeatConsumer(0x13, TimeSpan.FromMilliseconds(300));
+        master.HearOnce(0x13);
         master.ObjectDictionary.ReadUnsigned(0x1016, 0x00).Should().Be(1u, "the cleared slot is reused");
         master.ObjectDictionary.ReadUnsigned(0x1016, 0x01).Should().Be(HeartbeatEntry(0x13, 300));
 
@@ -1567,9 +1569,10 @@ public class CanOpenCommunicationProfileTests : IClassFixture<VirtualAdapterFixt
     }
 
     // FR-CO-023: a consumer heartbeat time a master writes to 1016h over SDO is a consumer like one
-    // AddHeartbeatConsumer registers — it reports the producer when it stays silent.
+    // AddHeartbeatConsumer registers — it reports the producer when it falls silent after it has
+    // been heard (CiA 301 §7.5.2.19, #760).
     [Fact]
-    public async Task An_Sdo_Download_To_1016h_Creates_A_Consumer_That_Reports_A_Silent_Producer()
+    public async Task An_Sdo_Download_To_1016h_Creates_A_Consumer_That_Reports_A_Producer_That_Falls_Silent()
     {
         var session = NewSession();
         using var busA = Open(session, 0);
@@ -1584,6 +1587,7 @@ public class CanOpenCommunicationProfileTests : IClassFixture<VirtualAdapterFixt
         };
 
         await DownloadAsync(tool, Master, 0x1016, 0x01, U32(HeartbeatEntry(0x11, 100)));
+        master.HearOnce(0x11);
 
         var evt = await timeout.Task.WithTimeoutAsync(ShortTimeout);
         evt.Timeout.Should().Be(TimeSpan.FromMilliseconds(100));
