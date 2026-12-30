@@ -348,7 +348,7 @@ internal static class CanOpenRules
             excluded: "The adapter cannot tell an emergency that waits for its inhibit time from one in flight. CanOpenEmcyInhibitTests covers it"),
         E("BEHAVIOUR", "7.2.7.1, 7.5.2.32", "A communication error occurs", "Observe the NMT state",
             "The transition object 1029h names, Pre-operational by default",
-            excluded: "Needs a communication error such as a heartbeat event. It is replayed with the heartbeat consumer"),
+            excluded: "Needs a communication error. For the heartbeat event it is replayed as BEHAVIOUR.DEFAULT, BEHAVIOUR.NONE and BEHAVIOUR.STOPPED of cia301.heartbeat.consumer"),
 
         // CanKit.Pro's choices where the specification leaves one.
         EP("P-PENDING", "7.3.2.2.4 / SendEmcyAsync", "Errors reported in Stopped", "Leave Stopped",
@@ -618,6 +618,95 @@ internal static class CanOpenRules
         RP("P-RTR", "7.2.2.5.2 / HandleIncomingFrame", "An RPDO in use", "Receive a remote frame on its CAN-ID", "Ignored: nothing is passed and nothing is sent", Types),
         RP("P-FRESH", "7.3.2.2.3 / OnEnterOperational, OnLeaveOperational", "A synchronous RPDO received and not yet passed", "Leave Operational and come back, then receive a SYNC",
             "The data are not passed", RxSync),
+    ]);
+
+    private static ReplayRule H(string id, string clause, string when, string act, string expect, string alternatives = "None", string? excluded = null) =>
+        new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "Heartbeat consumer", when, act, expect, alternatives, HbConsumer, excluded);
+
+    private static ReplayRule HP(string id, string clause, string when, string act, string expect) =>
+        new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, "Heartbeat consumer", when, act, expect, "None", HbConsumer);
+
+    private static ReplayRule HB(string id, string clause, string when, string act, string expect) =>
+        new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "Heartbeat consumer", when, act, expect, "None", ErrorBehaviour);
+
+    private static ReplayRule HBP(string id, string clause, string when, string act, string expect, string alternatives = "None") =>
+        new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, "Heartbeat consumer", when, act, expect, alternatives, ErrorBehaviour);
+
+    private const string HbConsumer = "FR-CO-023";
+    private const string ErrorBehaviour = "FR-CO-011";
+
+    // What CiA 301 v4.2.0 asks of a device that watches the heartbeat of other devices: the
+    // protocol of clause 7.2.8.3.2.2, the heartbeat event of clause 7.2.8.2.2.3 and the consumer
+    // heartbeat time 1016h of clause 7.5.2.19, and what the event does to the device's own state
+    // by clause 7.5.2.32. The EMCY a device may send for a lost heartbeat is switched on by an
+    // option of its own and is not part of this register.
+    internal static readonly ReplayRegister HeartbeatConsumer = new("cia301.heartbeat.consumer", 1,
+    [
+        H("RECORD", "7.5.2.19", "Power-on", "Read sub-index 00h and 01h of 1016h, and write sub-index 00h",
+            "Sub-index 00h is the highest sub-index there is, here 01h, and cannot be written. Sub-index 01h is 0: no producer is watched"),
+        H("INDICATION", "7.2.8.3.2.2 Figure 45", "Any state", "Receive a message on 700h + node-ID of another device, with each NMT state",
+            "The heartbeat is indicated with the node-ID and the state it carries: 4 Stopped, 5 Operational, 127 Pre-operational"),
+        H("START", "7.5.2.19", "A consumer heartbeat time written for a producer", "Let time pass, then receive the producer's first heartbeat",
+            "No heartbeat event before the first heartbeat, however long it takes. Monitoring starts with it"),
+        H("EVENT", "7.2.8.3.2.2, 7.2.8.2.2.3", "A producer that has been heard", "Receive no further heartbeat within the consumer heartbeat time",
+            "A heartbeat event for that node-ID when the time has elapsed, not before"),
+        H("RESTART", "7.2.8.3.2.2", "A producer that has been heard", "Receive its heartbeats closer together than the consumer heartbeat time",
+            "No heartbeat event. The time runs from the last heartbeat"),
+        H("TIME", "7.5.2.19 Figure 62", "A consumer heartbeat time of n", "Let the producer fall silent", "The event comes n milliseconds after the last heartbeat"),
+        H("RESOLVED", "7.2.8.2.2.3", "A heartbeat event has occurred", "Receive a heartbeat of that producer again",
+            "It is indicated, and monitoring goes on from it"),
+        H("UNUSED", "7.5.2.19", "An entry with heartbeat time 0, or node-ID 0 or above 127", "Receive heartbeats and let time pass",
+            "The entry is taken and watches nobody"),
+        H("DUPLICATE", "7.5.2.19", "An entry with a heartbeat time other than 0 for a node-ID", "Write another entry with a time other than 0 for the same node-ID",
+            "Abort 0604 0043h. Writing the entry itself again is not that"),
+        H("EACH", "7.2.8.3.2.2", "Entries for two producers with different times", "Let one fall silent, then the other", "Each is monitored by itself, with its own time"),
+        H("STATE", "7.3.2.2.4", "A producer that has been heard", "Stop the device, or bring it to Pre-operational, and let the producer fall silent",
+            "The heartbeat is monitored in every state, Stopped included"),
+
+        HP("P-RESERVED", "7.5.2.19 Figure 62 / ValidateConsumerHeartbeatWrite", "An entry", "Write it with one of bits 24 to 31 set", "Abort 0609 0030h: these bits are reserved"),
+        HP("P-REPEAT", "7.2.8.2.2.3 / HeartbeatConsumer.OnMissed", "A heartbeat event has occurred", "Let the producer stay silent",
+            "The event is repeated every consumer heartbeat time while the silence lasts"),
+        HP("P-BOOTUP", "7.2.8.3.3, 7.5.2.19 / NoteHeartbeatForMonitoring", "A consumer heartbeat time written for a producer", "Receive the producer's boot-up message",
+            "It is indicated as a message of that node in Initialisation, and it starts monitoring or starts the time anew like a heartbeat"),
+        HP("P-INVALID", "7.2.8.3.2.2 / HandleIncomingFrame", "A producer that is watched", "Receive a message on its CAN-ID with a state that is none, or with bit 7 set",
+            "Not indicated. It still counts as a sign of life: the time starts anew"),
+        HP("P-RETIME", "7.5.2.19 / HeartbeatConsumer.Replace", "An entry for a producer", "Write another time into it",
+            "For a producer that has been heard the new time runs from the write. For one never heard nothing runs"),
+        HP("P-REWRITE", "7.5.2.19 / HeartbeatConsumer.Replace", "A producer that has been heard", "Switch its entry off and write it again, or write the entry only after a heartbeat",
+            "The entry waits for a heartbeat received after it was written"),
+        HP("P-OWN", "7.2.8.3.2.2 / HandleIncomingFrame", "No entry for the device's own node-ID", "Receive a message on 700h + its own node-ID",
+            "Not indicated: the device takes it for its own"),
+
+        // What the heartbeat event does to the device's own NMT state: clause 7.5.2.32 with the
+        // error behaviour object 1029h. The device has it with EnableErrorBehavior. Bus-off and
+        // the life guarding event, the other two sources the clause names, are not replayed here.
+        HB("BEHAVIOUR.RECORD", "7.5.2.32", "A device with the error behaviour object, after power-on", "Read sub-index 00h and 01h of 1029h, and write sub-index 00h",
+            "Sub-index 00h is 01h and cannot be written. Sub-index 01h, the communication error, is 00h"),
+        HB("BEHAVIOUR.DEFAULT", "7.5.2.32 Table 63", "Operational, 1029h sub-index 01h at 00h", "Let a watched producer fall silent",
+            "With the heartbeat event the device enters Pre-operational by itself"),
+        HB("BEHAVIOUR.NONE", "7.5.2.32 Table 63", "Operational, 1029h sub-index 01h at 01h", "Let a watched producer fall silent",
+            "The device stays Operational"),
+        HB("BEHAVIOUR.STOPPED", "7.5.2.32 Table 63", "Operational, 1029h sub-index 01h at 02h", "Let a watched producer fall silent",
+            "With the heartbeat event the device enters Stopped by itself"),
+        HB("BEHAVIOUR.ELSEWHERE", "7.5.2.32 Table 63", "Stopped or Pre-operational, 1029h sub-index 01h at 00h", "Let a watched producer fall silent",
+            "The state stays: 00h changes it only from Operational"),
+
+        HBP("P-BEHAVIOUR.CLASS", "7.5.2.32 Table 63 / ValidateErrorBehaviorWrite", "1029h sub-index 01h", "Write a value above 02h",
+            "Abort 0609 0030h, and the value stays: 03h to 7Fh are reserved, and the device has no behaviour of its own for 80h to FFh"),
+        HBP("P-BEHAVIOUR.OUTSIDE", "7.5.2.32 / ApplyCommunicationErrorBehavior", "Pre-operational, 1029h sub-index 01h at 02h", "Let a watched producer fall silent",
+            "The state stays: the device reacts to the event only from Operational, with 02h too",
+            "Table 63 names Operational only with 00h. A device may read 02h as Stopped from Pre-operational as well"),
+        HBP("P-BEHAVIOUR.ADMIT", "7.5.2.32 / ResolveErrorBehaviorTarget", "A producer that is silent since its heartbeat event", "Command the device to Operational",
+            "The device enters what 1029h names instead: Pre-operational with 00h, from Stopped too, Stopped with 02h, and Operational with 01h"),
+        HBP("P-BEHAVIOUR.RECOVERY", "7.5.2.32 / NoteHeartbeatForMonitoring", "The device has left Operational for a heartbeat event", "Receive a heartbeat of that producer again",
+            "The state stays. The next command to Operational is followed"),
+        HBP("P-BEHAVIOUR.RECONFIGURED", "7.5.2.32, 7.5.2.19 / ReconcileHeartbeatEmcyWatches", "A producer that is silent since its heartbeat event", "Switch its entry in 1016h off, or write another time into it, and command the device to Operational",
+            "The event no longer stands: the device enters Operational. With another time the producer is watched on, and its next event is answered as 1029h says"),
+        HBP("P-BEHAVIOUR.REWRITE", "7.5.2.32 / ApplyErrorBehaviorConfiguration", "Operational with 01h, and a producer that is silent since its heartbeat event", "Write 00h or 02h to 1029h sub-index 01h",
+            "The device enters the state the new value names at once. Writing 01h afterwards does not bring it back"),
+        HBP("P-BEHAVIOUR.OPT-IN", "7.5.2.32 / CanOpenNodeOptions.EnableErrorBehavior", "A device without EnableErrorBehavior, Operational", "Read 1029h, and let a watched producer fall silent",
+            "Abort 0602 0000h: the object does not exist. The device stays Operational",
+            "The clause asks for Pre-operational by default, with or without the object. The device does that only with the option, which is off by default so that a 1.x application keeps its behaviour (docs/reviews/2026-11-15-error-behavior.md)"),
     ]);
 
     private const string Lss = "FR-CO-048";
