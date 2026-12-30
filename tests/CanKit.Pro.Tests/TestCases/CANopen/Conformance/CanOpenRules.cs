@@ -320,7 +320,7 @@ internal static class CanOpenRules
     // What CiA 301 v4.2.0 clause 7.2.7 asks of an emergency producer, with the objects it depends
     // on: 1001h, 1003h, 1014h and 1015h. The application decides what an error is and reports it.
     // The emergency consumer is a role of its own.
-    internal static readonly ReplayRegister EmcyProducer = new("cia301.emcy.producer", 1,
+    internal static readonly ReplayRegister EmcyProducer = new("cia301.emcy.producer", 2,
     [
         // Emergency state machine and protocol, clause 7.2.7.
         E("EMCY.FREE", "7.2.7.1 transition 0", "Power-on without an error", "Observe the device",
@@ -361,11 +361,23 @@ internal static class CanOpenRules
         E("INHIBIT", "7.2.7.2.1, 7.5.2.18", "1015h set to n", "Report two errors in a row",
             "At least n times 100 microseconds between the two emergency objects. 0 disables the inhibit time",
             excluded: "The adapter cannot tell an emergency that waits for its inhibit time from one in flight. CanOpenEmcyInhibitTests covers it"),
-        E("BEHAVIOUR", "7.2.7.1, 7.5.2.32", "A communication error occurs", "Observe the NMT state",
-            "The transition object 1029h names, Pre-operational by default",
-            excluded: "Needs a communication error. For the heartbeat event it is replayed as BEHAVIOUR.DEFAULT, BEHAVIOUR.NONE and BEHAVIOUR.STOPPED of cia301.heartbeat.consumer, for the life guarding event as BEHAVIOUR.LIFE of cia301.nmt.slave"),
+        // Bus-off is the communication error replayed here. The heartbeat event is replayed as
+        // BEHAVIOUR.DEFAULT, BEHAVIOUR.NONE and BEHAVIOUR.STOPPED of cia301.heartbeat.consumer,
+        // the life guarding event as BEHAVIOUR.LIFE of cia301.nmt.slave.
+        E("BEHAVIOUR", "7.2.7.1, 7.5.2.32 Table 63", "A device with the error behaviour object, Operational", "Let the CAN controller go bus-off",
+            "The device enters Pre-operational with 00h in 1029h, stays with 01h and enters Stopped with 02h"),
 
         // CanKit.Pro's choices where the specification leaves one.
+        EP("P-BUSOFF.POLL", "7.5.2.32 / BusStateMonitor", "A device with the error behaviour object, Operational", "Let the CAN controller go bus-off",
+            "The device reads the state of its controller every 50 ms and reacts when it reads bus-off, not before"),
+        EP("P-BUSOFF.RECOVERY", "7.5.2.32 / ObserveControllerEmcyState", "The device has left Operational for a bus-off", "Command it to Operational, let the controller recover, and command it again",
+            "While the controller is bus-off the command leads to the state 1029h names. Its recovery leaves the state, and the next command is followed"),
+        EP("P-BUSOFF.OPT-IN", "7.5.2.32 / CanOpenNodeOptions.EnableErrorBehavior", "A device without EnableErrorBehavior, Operational", "Let the CAN controller go bus-off",
+            "The device stays Operational: the default of the clause is followed only with the option, as P-BEHAVIOUR.OPT-IN of cia301.heartbeat.consumer says"),
+        EP("P-CONTROLLER.PASSIVE", "7.2.7.1 Table 26 / CanOpenNodeOptions.EmitControllerErrorEmcy", "A device with that option, error free", "Let the CAN controller go error passive, then error active again",
+            "An emergency object with 8120h and the communication bit of the register when error passive is read, ended with 0000h when error active is read. Without the option nothing is sent"),
+        EP("P-CONTROLLER.RECOVERED", "7.2.7.1 Table 26 / CanOpenNodeOptions.EmitBusOffRecoveryEmcy", "A device with that option", "Let the CAN controller go bus-off and recover",
+            "An emergency object with 8140h when the recovery is read, followed at once by 0000h: the recovery is an event and no lasting error. Without the option nothing is sent"),
         EP("P-PENDING", "7.3.2.2.4 / SendEmcyAsync", "Errors reported in Stopped", "Leave Stopped",
             "The most recent one is transmitted, the earlier ones are not"),
         EP("P-DISABLED", "7.5.2.17 / SendEmcyAsync", "Bit 31 of 1014h set", "Report an error", "The application is told that the report was not taken"),
@@ -857,7 +869,7 @@ internal static class CanOpenRules
         // What the heartbeat event does to the device's own NMT state: clause 7.5.2.32 with the
         // error behaviour object 1029h. The device has it with EnableErrorBehavior. Of the other
         // two sources the clause names, the life guarding event is replayed as BEHAVIOUR.LIFE of
-        // cia301.nmt.slave; bus-off is not replayed.
+        // cia301.nmt.slave and bus-off as BEHAVIOUR of cia301.emcy.producer.
         HB("BEHAVIOUR.RECORD", "7.5.2.32", "A device with the error behaviour object, after power-on", "Read sub-index 00h and 01h of 1029h, and write sub-index 00h",
             "Sub-index 00h is 01h and cannot be written. Sub-index 01h, the communication error, is 00h"),
         HB("BEHAVIOUR.DEFAULT", "7.5.2.32 Table 63", "Operational, 1029h sub-index 01h at 00h", "Let a watched producer fall silent",
