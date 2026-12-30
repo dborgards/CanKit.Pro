@@ -711,6 +711,10 @@ DAM consumers write the addressed local object, or report EMCY `8230h` when it i
 SAM consumers use the object dispatching arrays `1FD0h`–`1FFFh`, including consecutive
 sub-index blocks. SAM producers use the scanner arrays `1FA0h`–`1FCFh`: an application
 write emits that scanned object; `TriggerTpdoAsync` scans the whole configured list.
+PDO and MPDO frames reach the bus in the order the node decided them, also across PDOs: two
+requests for the same object leave in the order they were made, and the objects of one scan in
+the order of the list. A frame the driver is slow to take holds the ones behind it; one that
+is given up does not.
 Declare these optional arrays before enabling the MPDO, either in the EDS/DCF or with
 `AddRaw`/`AddU32` and a UNSIGNED8 sub0 announcing the highest supported slot (1..254).
 Scanner slots are UNSIGNED32, dispatcher slots UNSIGNED64, in the §7.5.2.39/40 layout;

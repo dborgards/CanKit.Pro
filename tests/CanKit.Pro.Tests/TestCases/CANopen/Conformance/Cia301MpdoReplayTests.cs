@@ -155,14 +155,18 @@ public class Cia301MpdoReplayTests
             Dam(0x10, 0x2000, 0, "55", "9000200055000000").Act()));
     }
 
-    // The SAM-MPDO has an inhibit time of 10 ms here, so that its MPDOs leave one by one. Without
-    // one the three are handed to the bus together, and the order they arrive in is not fixed (#774).
+    // Without an inhibit time the MPDOs of one event leave at once, in the order of the list
+    // (#774). With one they leave one by one.
     [Fact]
-    public Task The_Scanner_List_Names_The_Objects_Of_The_SAM_MPDO() =>
-        Run("TX.SCANNER", "block-of-2-and-one", Seq(PowerOn, Read(0x1FA0, 0, 1, 2), Read(0x1FA0, 1, 4, 0x0221_0002), Read(0x1FA0, 2, 4, 0x0020_0400),
-            Write(0x1801, 1, 4, 0x8000_02AA), Write(0x1A01, 0, 1, 0), Write(0x1A01, 0, 1, 0xFE), Write(0x1801, 2, 1, 0xFF), Write(0x1801, 3, 2, 100),
-            Write(0x1801, 1, 4, 0x4000_02AA), Start, new MxStep(new NodeReplay.Event(2), On(0x2AA, "2A002102A2000000")).Act(), Tick(9).Check(),
-            Tick(1, On(0x2AA, "2A002103A3000000")).Check(), Tick(10, On(0x2AA, "2A04200011223344")).Check(), Tick(1000).Check()));
+    public async Task The_Scanner_List_Names_The_Objects_Of_The_SAM_MPDO()
+    {
+        await Run("TX.SCANNER", "block-of-2-and-one", Seq(PowerOn, Read(0x1FA0, 0, 1, 2), Read(0x1FA0, 1, 4, 0x0221_0002), Read(0x1FA0, 2, 4, 0x0020_0400),
+            SamTx, Start, new MxStep(new NodeReplay.Event(2), On(0x2AA, "2A002102A2000000"), On(0x2AA, "2A002103A3000000"), On(0x2AA, "2A04200011223344")).Act()));
+        await Run("TX.SCANNER", "one-by-one", Seq(PowerOn, Write(0x1801, 1, 4, 0x8000_02AA), Write(0x1A01, 0, 1, 0), Write(0x1A01, 0, 1, 0xFE),
+            Write(0x1801, 2, 1, 0xFF), Write(0x1801, 3, 2, 100), Write(0x1801, 1, 4, 0x4000_02AA), Start,
+            new MxStep(new NodeReplay.Event(2), On(0x2AA, "2A002102A2000000")).Act(), Tick(9).Check(), Tick(1, On(0x2AA, "2A002103A3000000")).Check(),
+            Tick(10, On(0x2AA, "2A04200011223344")).Check(), Tick(1000).Check()));
+    }
 
     [Theory]
     [InlineData("pre-operational", false)]
