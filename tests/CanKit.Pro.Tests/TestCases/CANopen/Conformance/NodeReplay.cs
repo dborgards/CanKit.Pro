@@ -23,7 +23,8 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
 {
     [DataContract, KnownType(typeof(Command)), KnownType(typeof(Receive)), KnownType(typeof(Poll)), KnownType(typeof(Advance)),
         KnownType(typeof(Inspect)), KnownType(typeof(Raise)), KnownType(typeof(Event)), KnownType(typeof(Set)), KnownType(typeof(ReceiveExtended)),
-        KnownType(typeof(Control)), KnownType(typeof(Guard)), KnownType(typeof(Unguard))]
+        KnownType(typeof(Control)), KnownType(typeof(Guard)), KnownType(typeof(Unguard)), KnownType(typeof(SendSource)),
+        KnownType(typeof(SendDestination))]
     internal abstract record Input;
     [DataContract]
     internal sealed record Command([property: DataMember] string Data) : Input;
@@ -64,6 +65,16 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     // The application starts to guard a node: guard time and life time factor.
     [DataContract]
     internal sealed record Guard([property: DataMember] int Node, [property: DataMember] int Milliseconds, [property: DataMember] int Factor) : Input;
+
+    // The application sends one of its objects in a source address mode MPDO, by TPDO number.
+    [DataContract]
+    internal sealed record SendSource([property: DataMember] int Pdo, [property: DataMember] int Index, [property: DataMember] int Subindex) : Input;
+
+    // The application sends data for an object of another device in a destination address mode
+    // MPDO: the TPDO number, the node-ID it is for (0 for all), the multiplexer and the data.
+    [DataContract]
+    internal sealed record SendDestination([property: DataMember] int Pdo, [property: DataMember] int Node, [property: DataMember] int Index,
+        [property: DataMember] int Subindex, [property: DataMember] string Data) : Input;
 
     // The application stops guarding a node.
     [DataContract]
@@ -236,6 +247,27 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
                 break;
             case ReceiveExtended extended:
                 Inject(CanFrame.Classic(extended.Id, SdoReplay.Bytes(extended.Data), isExtendedFrame: true));
+                break;
+            case SendSource source:
+                try
+                {
+                    await Node.SendSourceMpdoAsync(source.Pdo, (ushort)source.Index, (byte)source.Subindex, stop).WithTimeoutAsync(SdoReplay.Guard);
+                }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+                {
+                    refused = true;
+                }
+                break;
+            case SendDestination destination:
+                try
+                {
+                    await Node.SendDestinationMpdoAsync(destination.Pdo, (byte)destination.Node, (ushort)destination.Index,
+                        (byte)destination.Subindex, SdoReplay.Bytes(destination.Data), stop).WithTimeoutAsync(SdoReplay.Guard);
+                }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+                {
+                    refused = true;
+                }
                 break;
             case Control control:
                 try
