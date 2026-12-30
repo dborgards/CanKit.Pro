@@ -55,8 +55,9 @@ internal sealed partial class CanOpenNode
     private BootConfigurationReset? CaptureConfigurationReset(CanFrame frame, CancellationToken token)
     {
         // Extended PDO ID zero is not NMT. Internally generated standard NMT frames
-        // contain command and target; an application-selected target can be outside our
-        // slave table. Observation must not change transmission of either kind of frame.
+        // contain command and target. SendNmtCommandAsync refuses a target above 127 (#768),
+        // so none is expected here; the check below stays, since a target outside our slave
+        // table must never index it. Observation must not change transmission of any frame.
         if (frame.IsExtendedFrame || frame.ID != CanOpenCobId.NmtCommand || frame.Data.Length != 2) return null;
         byte target = frame.Data.Span[1];
         if (target > CanOpenCobId.MaxNodeId) return null;

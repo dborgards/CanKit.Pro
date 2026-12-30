@@ -405,6 +405,20 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
+        // CiA 301 §7.2.8.3.1, Figures 39 to 43: the command specifier is one of five values, and
+        // the node-ID is 0 for all devices or 1 to 127 for one. Anything else addresses nobody
+        // and commands nothing a slave knows, so it is refused here instead of sent (#768).
+        if (command is not (NmtCommand.Start or NmtCommand.Stop or NmtCommand.EnterPreOperational
+            or NmtCommand.ResetNode or NmtCommand.ResetCommunication))
+        {
+            throw new ArgumentOutOfRangeException(nameof(command), command,
+                "The NMT command specifier is 1 (start), 2 (stop), 128 (enter pre-operational), 129 (reset node) or 130 (reset communication).");
+        }
+        if (targetNodeId > CanOpenCobId.MaxNodeId)
+        {
+            throw new ArgumentOutOfRangeException(nameof(targetNodeId), targetNodeId,
+                "The node-ID of an NMT command is 0 for all devices, or 1 to 127 for one device.");
+        }
         var payload = new byte[] { (byte)command, targetNodeId };
         if (!_options.EnableNmtInhibit) return SendControlFrame(CanOpenCobId.NmtCommand, payload, cancellationToken);
         // Admit application requests in the same actor order as local 1F82h writes.

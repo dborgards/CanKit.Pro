@@ -2591,7 +2591,9 @@ var value = await node.SdoUploadAsync(serverNodeId: 0x12, index: 0x1000, subinde
 // start *this* node by itself: it obeys the frame only if the adapter delivers its own transmits
 // back (a loopback, or hardware in an echo mode), and not in Normal mode on a non-echoing adapter,
 // so do not rely on it. This node enters Operational through the boot-up of an active flying master
-// (bit 2 of 1F80h clear) or as the target of another master.
+// (bit 2 of 1F80h clear) or as the target of another master. The node-ID is 0 for all devices or 1
+// to 127 for one; a higher one, or a command other than the five of NmtCommand, is refused with
+// ArgumentOutOfRangeException and nothing is sent (CiA 301 §7.2.8.3.1).
 await node.SendNmtCommandAsync(NmtCommand.Start, targetNodeId: 0);
 
 // Flying master (CiA 302-2 v4.1.0): priority 0 is the highest. The heartbeat
