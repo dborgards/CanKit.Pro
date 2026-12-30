@@ -257,7 +257,8 @@ internal static class CanOpenRules
             "Node control and error control work as in the other states", Nmt),
         M("STATE.OBJECTS", "7.3.2.2.5 Table 37", "Pre-operational, Operational or Stopped", "Use PDO, SYNC, TIME or EMCY",
             "PDO in Operational only. SYNC, TIME and EMCY in Pre-operational and Operational", Nmt,
-            excluded: "These rows of Table 37 are replayed with the registers of those objects, which do not exist yet"),
+            excluded: "These rows of Table 37 are replayed with the registers of those objects: STATE of cia301.pdo.producer and cia301.pdo.consumer, " +
+                "STATE.STOPPED of cia301.sync.producer, RX.STATE of cia301.sync.consumer, and STATE.STOPPED of cia301.emcy.producer. TIME has no register yet"),
 
         // Heartbeat, clause 7.2.8.3.2.2.
         M("HB.FORMAT", "7.2.8.3.2.2", "Heartbeat producer time set", "Observe a heartbeat in each state",
@@ -424,7 +425,7 @@ internal static class CanOpenRules
         Y(SyncConsumer, "RX.STATE", "7.3.2.2.4, 7.3.2.2.5 Table 37", "Stopped", "Receive a SYNC", "Not indicated. After leaving Stopped it is again"),
         Y(SyncConsumer, "RX.PDO", "7.2.5.1, 7.5.2.7, 7.5.2.37", "Synchronous PDOs configured", "Receive a SYNC",
             "Synchronous TPDOs are sent and synchronous RPDOs applied, within the synchronous window",
-            excluded: "Belongs to the PDO register, which does not exist yet"),
+            excluded: "Replayed with the PDO: TYPE.ACYCLIC, TYPE.CYCLIC and TYPE.RTR.SYNC of cia301.pdo.producer, TYPE.SYNC and WINDOW of cia301.pdo.consumer"),
 
         YP(SyncConsumer, "P-RX.LENGTH", "7.5.2.22 / TryAcceptSync", "1019h = 0, or 2 to 240", "Receive a SYNC of the other data length, then one of the right length",
             "Not indicated, and EMCY 8240h with register 11h, once. The right length is indicated again and ends the error with EMCY 0000h", SyncCounter),
@@ -532,6 +533,91 @@ internal static class CanOpenRules
         TP("P-RTR.SYNC", "7.2.2.3 / HandleTpdoRtr", "A transmission type of 00h to F0h, or FCh before the first SYNC", "Send the remote frame", "Not answered", Types),
         TP("P-FRESH", "7.3.2.2.3 / OnEnterOperational", "A TPDO of any transmission type", "Enter Operational, for the first time or again",
             "The PDO starts afresh: SYNCs are counted from there, an event reported before is not kept for an acyclic PDO, a sample taken before answers no remote frame, and the event time starts. Entering transmits nothing by itself", States),
+    ]);
+
+    private static ReplayRule R(string id, string clause, string when, string act, string expect, string srs, string alternatives = "None", string? excluded = null) =>
+        new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "PDO consumer", when, act, expect, alternatives, srs, excluded);
+
+    private static ReplayRule RP(string id, string clause, string when, string act, string expect, string srs) =>
+        new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, "PDO consumer", when, act, expect, "None", srs);
+
+    private const string RxSync = "FR-CO-017", RxLength = "FR-CO-024", Deadline = "FR-CO-054";
+
+    // What the same clauses ask of a device that receives a PDO: the communication parameter 1400h
+    // (clause 7.5.2.35) and the mapping parameter 1600h (clause 7.5.2.36). A PDO requested by a
+    // remote frame, clause 7.2.2.5.2, is the producer's side of it; the multiplex PDO is a scope of
+    // its own.
+    internal static readonly ReplayRegister PdoConsumer = new("cia301.pdo.consumer", 1,
+    [
+        // The communication parameter, clause 7.5.2.35.
+        R("COMM.RECORD", "7.5.2.35", "A device with inhibit time and event timer", "Read sub-index 00h, and read and write sub-indices 04h and 06h",
+            "Sub-index 00h is 05h. Sub-indices 04h and 06h are not there: abort 0609 0011h", CobId),
+        R("COMM.CONNECTION", "7.5.2.35 Table 67, 7.3.3", "Power-on", "Read sub-index 01h of 1400h to 1403h",
+            "The CAN-IDs 200h, 300h, 400h and 500h + node-ID in the base frame format", CobId),
+        R("COBID.VALID", "7.5.2.35 Table 66", "An RPDO with its mapping", "Clear bit 31, then set it",
+            "With the bit clear a PDO on the CAN-ID is passed to the application. With the bit set the RPDO does not exist and the frame is ignored", CobId),
+        R("COBID.LOCKED", "7.5.2.35", "Bit 31 clear", "Write another CAN-ID, or another frame bit",
+            "Refused, here with abort 0609 0030h, and the RPDO keeps its CAN-ID. Bit 30 is of no account and is taken", CobId,
+            alternatives: "The abort code is given only for a device that supports no more than enabling and disabling"),
+        R("COBID.FRAME", "7.5.2.35 Table 66", "Bit 31 set", "Write a 29-bit CAN-ID with bit 29 set and clear bit 31",
+            "A frame in the extended frame format on that CAN-ID is the PDO. A base frame on its lower 11 bit is not", CobId,
+            alternatives: "A device for the CAN base frame format only: abort 0609 0030h"),
+        R("COBID.RESTRICTED", "7.3.5 Table 40", "Bit 31 set", "Write a CAN-ID of Table 40, and the CAN-IDs next to its ranges",
+            "The restricted ones are refused, here with abort 0609 0030h. The others are taken", CobId),
+        R("TYPE.RESERVED", "7.5.2.35 Table 68", "Bit 31 set", "Write F1h to FDh to sub-index 02h", "Abort 0609 0030h. 00h to F0h, FEh and FFh are taken", Types),
+        R("TYPE.SYNC", "7.2.2.2, 7.5.2.35 Table 68", "Transmission type 00h to F0h", "Receive the PDO, then a SYNC",
+            "The data reach the application with the SYNC that follows, not before, whatever the value of the type", RxSync),
+        R("TYPE.EVENT", "7.2.2.2, 7.5.2.35 Table 68", "Transmission type FEh or FFh", "Receive the PDO", "The data reach the application at once. A SYNC plays no part", RxSync),
+        R("INHIBIT.LOCKED", "7.5.2.35", "Bit 31 clear", "Write sub-index 03h", "Refused, here with abort 0609 0030h. With bit 31 set the value is taken", Timing),
+        R("DEADLINE", "7.5.2.35", "Event timer n x 1 ms", "Receive the PDO, then let more than that time pass",
+            "The application is told once that the RPDO stayed away. Monitoring starts with the first PDO received after the timer was set, and every PDO starts the time anew. With the value 0 nothing is monitored", Deadline),
+
+        // The mapping parameter, clause 7.5.2.36.
+        R("MAP.LAYOUT", "7.5.2.36 Figure 69, Figure 70", "Objects of 8, 16 and 32 bit mapped", "Receive the PDO",
+            "Each mapped object takes its part of the data, in the order of the sub-indices and with its length, least significant byte first", Map),
+        R("MAP.DUMMY", "7.5.2.36", "An entry on a data type, index 0001h to 0007h", "Receive the PDO",
+            "The entry is taken. Its part of the data reaches no object, and the objects behind it take theirs", MapCheck),
+        R("MAP.OBJECT", "7.5.2.36", "Bit 31 set and sub-index 00h = 0", "Map an object that does not exist, one that cannot be mapped or cannot be written, and one with a wrong length",
+            "Abort 0602 0000h for the first, 0604 0041h for the others", MapCheck, alternatives: "0602 0000h or 0604 0041h for each of them"),
+        R("MAP.ENABLE", "7.5.2.36", "Entries written", "Set sub-index 00h to a number whose entries are longer than a PDO, or are not all there",
+            "Abort 0604 0042h for the length, 0602 0000h for an entry that is not there. The number of valid entries is taken", MapCheck,
+            alternatives: "0602 0000h or 0604 0042h for each of them"),
+        R("MAP.COUNT", "7.5.2.36 Table 69", "Bit 31 set", "Write 41h to FDh to sub-index 00h", "Refused, here with abort 0609 0030h", MapCheck),
+        R("MAP.REMAP", "7.5.2.36", "An RPDO in use, in Pre-operational and in Operational", "Destroy it, disable the mapping, change the entries, enable the mapping, create it",
+            "Each step is taken and the PDO then reaches the new objects", Map),
+        R("LENGTH.LONG", "7.5.2.36", "An RPDO of n mapped bytes", "Receive a PDO with more data bytes", "The first n bytes are used", RxLength,
+            alternatives: "An EMCY may be sent as well. Here none is"),
+        R("LENGTH.SHORT", "7.5.2.36", "An RPDO of n mapped bytes and the EMCY in use", "Receive a PDO with fewer data bytes", "EMCY 8210h. Here the data are not used", RxLength),
+
+        R("STATE", "7.3.2.2.5 Table 37", "RPDOs of both kinds", "Receive the PDO in each state", "The data reach the application in Operational only", States),
+        R("STATE.CREATE", "7.3.2.2.3", "Parameters written outside Operational", "Enter Operational",
+            "The RPDO is in use with the parameters the object dictionary holds at that moment", States),
+        R("WINDOW", "7.5.2.7", "A synchronous RPDO and a synchronous window length in 1007h", "Receive the PDO inside the window after a SYNC, and after it",
+            "The one received after the window is discarded. The next SYNC opens the window again. With the value 0 there is no window", Window,
+            alternatives: "Discarding is allowed, not required"),
+
+        RP("P-DEFAULT", "7.5.2.35, 7.5.2.36 / PopulatePdoObjects", "Power-on", "Read the parameters of an RPDO",
+            "Not valid (bit 31 set), transmission type FEh, inhibit time and event timer 0, no object mapped", CobId),
+        RP("P-CONST", "7.5.2.35, 7.5.2.36 / WritableCommunicationParameters", "A device that does not let the PDO parameters be written", "Write them",
+            "Abort 0601 0002h, as for any constant object", CobId),
+        RP("P-COBID.SYNC", "7.5.2.5, 7.5.2.35 / ValidatePdoCommunicationWrite", "Bit 31 set", "Clear bit 31 with the CAN-ID that 1005h holds",
+            "Abort 0609 0030h: a frame on that CAN-ID is a SYNC", CobId),
+        RP("P-MAP.LOCKED", "7.5.2.36 / ValidatePdoMappingWrite", "Sub-index 00h other than 0, or bit 31 clear", "Write an entry, or sub-index 00h",
+            "Abort 0601 0000h: an entry is written only while the mapping is disabled, and the number only while the RPDO does not exist", MapCheck),
+        RP("P-MAP.LENGTH", "7.5.2.36 / ValidateMappingEntry", "Sub-index 00h = 0", "Write an entry with a length of 0 or of more than 64 bit", "Abort 0607 0010h", MapCheck),
+        RP("P-SYNC.LATEST", "7.2.2.2 / HandleRpdo, HandleSync", "A synchronous RPDO", "Receive the PDO several times before the SYNC, and none before the next",
+            "The SYNC passes the data received last, once. A SYNC with nothing received before it passes nothing", RxSync),
+        RP("P-SHORT.ONCE", "7.5.2.36 / HandleRpdo", "A PDO with too few data bytes received", "Receive more of them, then one of the right length",
+            "EMCY 8210h is sent once, with register 11h. The first PDO that is long enough ends the error with EMCY 0000h", RxLength),
+        RP("P-DEADLINE.EMCY", "7.5.2.35 / RestartRpdoDeadline", "Event timer set and the EMCY in use", "Let the RPDO stay away, then receive it",
+            "With the indication goes EMCY 8250h, once, with register 11h. The next PDO ends the error with EMCY 0000h and starts the time anew. A PDO that is too short does not start it", Deadline),
+        RP("P-DEADLINE.STATE", "7.5.2.35 / OnLeaveOperational", "Monitoring started", "Leave Operational, wait, and come back",
+            "No indication outside Operational and none after coming back, until a PDO has been received again", Deadline),
+        RP("P-ERROR.STATE", "7.2.7.1 / EndCommunicationError, EndRpdoCommunicationErrors", "EMCY 8210h or 8250h sent for an RPDO", "Leave Operational and come back",
+            "The error stands, with its bit in 1001h, until a PDO that is long enough is received in Operational, or the RPDO is destroyed", Emcy),
+        RP("P-RTR", "7.2.2.5.2 / HandleIncomingFrame", "An RPDO in use", "Receive a remote frame on its CAN-ID", "Ignored: nothing is passed and nothing is sent", Types),
+        RP("P-FRESH", "7.3.2.2.3 / OnEnterOperational, OnLeaveOperational", "A synchronous RPDO received and not yet passed", "Leave Operational and come back, then receive a SYNC",
+            "The data are not passed", RxSync),
     ]);
 
     private const string Lss = "FR-CO-048";
