@@ -46,7 +46,8 @@ namespace CanKit.Pro.Tests.TestCases.CANopen;
 /// <para>
 /// A witness frame alone — a TPDO triggered last, whose arrival was taken to mean that everything
 /// before it is on the wire — does not give this: each frame takes its own trip through the thread
-/// pool, and a later one can overtake an earlier one.
+/// pool, and a later one can overtake an earlier one. PDO and MPDO frames keep their order among
+/// themselves since #774; a frame of another kind is not held behind them, nor they behind it.
 /// </para>
 /// </remarks>
 internal static class CanOpenTransmitBarrier

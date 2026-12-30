@@ -5,7 +5,6 @@ using AwesomeAssertions;
 using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopen.Cia401;
 using CanKit.Pro.CANopen.Nmt;
-using CanKit.Pro.CANopen.Pdo;
 using Xunit;
 
 namespace CanKit.Pro.Tests.TestCases.CANopen.Cia401;
@@ -38,8 +37,6 @@ public class Cia401RigTests
     public async Task A_Held_Send_Keeps_The_Barrier_Shut_Where_A_Witness_Frame_Said_Done()
     {
         using var rig = new Cia401Rig(Inputs(8));
-        rig.Od.AddU8(0x2101, 0x00, 0);
-        rig.Node.ConfigureTpdo(2, new PdoMapping().Add(0x2101, 0x00, 8));
         await rig.StartAndTakeFirstTpdoAsync();
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         rig.Node.BeforeControlFrameSendForTests = cobId => cobId == Cia401Rig.Tpdo1 ? release.Task : Task.CompletedTask;
@@ -57,12 +54,13 @@ public class Cia401RigTests
 
     private static async Task HeldSendScenarioAsync(Cia401Rig rig, TaskCompletionSource<bool> release)
     {
-        const uint witnessCobId = 0x280 + Cia401Rig.DeviceId;
         rig.Device.SetDigitalInput(1, true); // decided on the actor; its frame held before the driver
 
-        // The old witness: a TPDO triggered after it, and its frame on the wire.
-        await rig.Node.TriggerTpdoAsync(2);
-        await rig.WaitForCountAsync(witnessCobId, 1);
+        // The old witness: a frame sent after it, and seen on the wire. Since #774 a PDO frame
+        // waits behind a held one, so a second TPDO no longer shows this; a frame of another kind
+        // still takes its own trip to the bus, here an NMT command for another node.
+        await rig.Node.SendNmtCommandAsync(NmtCommand.EnterPreOperational, 0x7F);
+        rig.Count(0x000).Should().Be(1);
         rig.Count(Cia401Rig.Tpdo1).Should().Be(1,
             "the witness frame overtook the held TPDO 1: \"nothing was sent\" would pass here, falsely");
 

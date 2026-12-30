@@ -125,7 +125,7 @@ internal sealed partial class CanOpenNode : ICanOpenPdo
             uint key = rt.MpdoOrder.Dequeue();
             var payload = rt.MpdoPending[key];
             rt.MpdoPending.Remove(key);
-            _ = SendControlFrame(rt.CobId, payload);
+            _ = SendControlFrame(rt.CobId, payload, ordered: true);
             rt.LastTransmission = _actor.TimeSource.GetTimestamp();
             rt.HasTransmitted = true;
             if (rt.InhibitTime == TimeSpan.Zero) continue;

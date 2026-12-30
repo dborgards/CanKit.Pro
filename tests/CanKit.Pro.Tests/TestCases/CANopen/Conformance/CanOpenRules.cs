@@ -694,7 +694,7 @@ internal static class CanOpenRules
     // What CiA 301 v4.2.0 asks of a device that sends or receives multiplex PDOs: clause 7.2.3,
     // the mapping counts FEh and FFh of clauses 7.5.2.36 and 7.5.2.38, the object scanner list
     // 1FA0h (7.5.2.39) and the object dispatching list 1FD0h (7.5.2.40).
-    internal static readonly ReplayRegister MultiplexPdo = new("cia301.mpdo", 1,
+    internal static readonly ReplayRegister MultiplexPdo = new("cia301.mpdo", 2,
     [
         X("TX.DAM", MpdoProducer, "7.2.3.4.1 Figure 19", "A TPDO with mapping count FFh, Operational", "Send data for an object of another device",
             "Eight bytes: bit 7 of byte 0 set with the node-ID of the consumer in bits 0 to 6, the index in bytes 1 and 2, least significant first, the sub-index in byte 3, the data from byte 4"),
@@ -709,7 +709,7 @@ internal static class CanOpenRules
         X("TX.SAM.ONE", MpdoProducer, "7.2.3.2.2", "A TPDO with mapping count FEh exists", "Set a second TPDO with mapping count FEh valid",
             "Abort 0604 0043h: a device has one MPDO producer of this kind. A second one with FFh is taken"),
         X("TX.SCANNER", MpdoProducer, "7.5.2.39 Figure 75", "A scanner list with an entry of block size 2 and one of block size 0", "Report the event of the SAM-MPDO",
-            "One MPDO for each object the list names: the sub-index of the entry and the ones that follow it within the block, a block size of 0 standing for one. An entry of 0 names nothing"),
+            "One MPDO for each object the list names, in the order of the list: the sub-index of the entry and the ones that follow it within the block, a block size of 0 standing for one. An entry of 0 names nothing"),
         X("TX.STATE", MpdoProducer, "7.3.2.2.5 Table 37", "Pre-operational or Stopped", "Send an MPDO", "Nothing is sent"),
 
         XP("P-TX.DROPPED", MpdoProducer, "7.3.2.2.5 / QueueMpdo", "Pre-operational or Stopped", "Send an MPDO, then enter Operational",

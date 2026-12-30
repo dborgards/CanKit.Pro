@@ -2884,9 +2884,18 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
     /// </summary>
     internal long SendOutcomeReportsForTests => Interlocked.Read(ref _sendOutcomeReports);
 
+    // The turn of the PDO frame decided last: completed once that frame has been handed to the
+    // driver, or has been given up. Every PDO and MPDO frame waits for the turn before it and
+    // leaves its own behind, so these frames reach the bus in the order the node decided them
+    // (#774). Each frame takes its own trip through the thread pool, and without the turns a
+    // later one could overtake an earlier one: for two frames of one PDO the consumer then kept
+    // the older value. A turn never fails, so a frame that is dropped does not stop the ones
+    // behind it; a frame the driver is slow to take holds them, as it would on a controller.
+    private Task _pdoTurn = Task.CompletedTask;
+
     internal Task<bool> SendControlFrame(uint cobId, byte[] payload, CancellationToken cancellationToken = default,
         Action<CanOpenTransportException?>? onSendCompleted = null, bool rejectSuppression = false,
-        int? nodeIdGeneration = null, Func<bool>? canTransmit = null)
+        int? nodeIdGeneration = null, Func<bool>? canTransmit = null, bool ordered = false)
     {
         // CiA 305 §6.5: during the second switch-delay period the slave transmits nothing.
         // NMT and heartbeat are sent when the delay ends. Anything else is dropped, and an
@@ -2904,17 +2913,32 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
         // is told once how the send ended -- null when confirmed or cancelled, the failure
         // otherwise -- so the transfer can fail at once instead of by the SDO timeout (#197).
         if (onSendCompleted is not null) Interlocked.Increment(ref _unreportedSendOutcomes);
+        // Taken here, where the frame is decided, so the turns stand in the order of the decisions.
+        TaskCompletionSource<bool>? leaving = null;
+        Task? turn = null;
+        if (ordered)
+        {
+            leaving = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            turn = Interlocked.Exchange(ref _pdoTurn, leaving.Task);
+        }
         var send = Task.Run(async () =>
         {
             CanOpenTransportException? failure = null;
             bool sendStarted = false;
             try
             {
+                if (turn is not null) await turn.ConfigureAwait(false);
                 if (BeforeControlFrameSendForTests is { } before) await before(cobId).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (canTransmit is not null && !canTransmit()) return false;
+                // With echo confirmation the frame is with the driver once the call has returned,
+                // and its confirmation can take as long as the bus does: the next frame need not
+                // wait for that. Otherwise the call's completion is the hand-over.
+                bool handedOverByTheCall = leaving is not null && ConfirmsByEcho();
                 sendStarted = true;
-                var conf = await SendReservedFrame(frame, cancellationToken).ConfigureAwait(false);
+                var pending = SendReservedFrame(frame, cancellationToken);
+                if (handedOverByTheCall) leaving!.TrySetResult(true);
+                var conf = await pending.ConfigureAwait(false);
                 if (!conf.Confirmed)
                 {
                     failure = new CanOpenTransportException(
@@ -2953,6 +2977,7 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
             finally
             {
                 if (!sendStarted) ReleaseTransmit();
+                leaving?.TrySetResult(true);
                 if (onSendCompleted is not null)
                 {
                     try { onSendCompleted(failure); }
@@ -2965,6 +2990,24 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
             }
         });
         return send;
+    }
+
+    /// <summary>
+    /// Whether the bus confirms a send by its echo, as <c>CanBusService.SendConfirmedAsync</c>
+    /// decides it. A service that does not let its bus be asked is taken as one that does not: a
+    /// turn is then given up only when the send has completed, which keeps the order in any case.
+    /// </summary>
+    private bool ConfirmsByEcho()
+    {
+        try
+        {
+            var options = _service.Bus.Options;
+            return options.Features.HasFlag(CanFeature.Echo) && options.WorkMode == ChannelWorkMode.Echo;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -3146,9 +3189,7 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
                                 isExtendedFrame: (cobId & CanOpenCobId.ExtendedFrameBit) != 0);
                             // FR-RAW-031 uses synchronous Transmit and then waits for an echo.
                             // FR-RAW-032 may still be awaiting TransmitAsync when the call returns.
-                            var options = _service.Bus.Options;
-                            bool usesEcho = options.Features.HasFlag(CanFeature.Echo)
-                                && options.WorkMode == ChannelWorkMode.Echo;
+                            bool usesEcho = ConfirmsByEcho();
                             if (TryReserveTransmit(generation))
                             {
                                 var pending = SendReservedFrame(frame);

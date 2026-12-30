@@ -158,13 +158,13 @@ internal sealed partial class CanOpenNode : ICanOpenPdoMonitoring
     {
         if (_syncWindow == TimeSpan.Zero || (!CanOpenTransmissionType.IsSynchronous(rt.TransmissionType)
             && rt.TransmissionType != CanOpenTransmissionType.RtrOnlySynchronous))
-            return SendControlFrame(rt.CobId, payload);
+            return SendControlFrame(rt.CobId, payload, ordered: true);
         long generation = _syncWindowGeneration;
         long start = _lastSync;
         var window = _syncWindow;
         // Check again at the send hand-off: a congested thread pool must not send a queued
         // synchronous PDO after its window has closed or a later SYNC superseded its sample.
-        return SendControlFrame(rt.CobId, payload, canTransmit: () => _disposed == 0
+        return SendControlFrame(rt.CobId, payload, ordered: true, canTransmit: () => _disposed == 0
             && _state == NmtState.Operational && generation == Interlocked.Read(ref _syncWindowGeneration)
             && TickMath.ElapsedFromTicks(_actor.TimeSource.GetTimestamp() - start, _actor.TimeSource.Frequency) < window);
     }
