@@ -56,7 +56,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     internal sealed record Set([property: DataMember] int Index, [property: DataMember] int Subindex, [property: DataMember] uint Value) : Input;
 
     [DataContract, KnownType(typeof(Wire)), KnownType(typeof(State)), KnownType(typeof(Refused)), KnownType(typeof(Sync)), KnownType(typeof(Rpdo)),
-        KnownType(typeof(RpdoTimeout))]
+        KnownType(typeof(RpdoTimeout)), KnownType(typeof(Heard)), KnownType(typeof(HeartbeatLost))]
     internal abstract record Observation;
     [DataContract]
     internal sealed record Wire([property: DataMember] uint Id, [property: DataMember] string Data) : Observation
@@ -100,6 +100,22 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         public override string ToString() => $"RPDO {Pdo} timeout";
     }
 
+    // The node indicated a heartbeat of another node, with the NMT state it carried.
+    [DataContract]
+    internal sealed record Heard([property: DataMember] int Node, [property: DataMember] string State) : Observation
+    {
+        internal const string BootUp = "boot-up", Stopped = "stopped", Operational = "operational", PreOperational = "pre-operational";
+
+        public override string ToString() => $"heartbeat {Node:X2}h {State}";
+    }
+
+    // The node told the application that a watched node sent no heartbeat within its consumer time.
+    [DataContract]
+    internal sealed record HeartbeatLost([property: DataMember] int Node, [property: DataMember] int Milliseconds) : Observation
+    {
+        public override string ToString() => $"heartbeat {Node:X2}h lost after {Milliseconds} ms";
+    }
+
     // The node whose heartbeat fences the receive path. It is reported in every NMT state, Stopped included.
     private const byte Witness = 0x7E;
 
@@ -108,6 +124,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     private readonly Channel<Wire> _wire = Channel.CreateUnbounded<Wire>();
     private readonly Channel<Sync> _syncs = Channel.CreateUnbounded<Sync>();
     private readonly Channel<Observation> _pdos = Channel.CreateUnbounded<Observation>();
+    private readonly Channel<Observation> _heartbeats = Channel.CreateUnbounded<Observation>();
     private readonly SemaphoreSlim _fence = new(0);
 
     internal CanOpenNode Node { get; }
@@ -122,7 +139,19 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         Node.HeartbeatReceived += (_, e) =>
         {
             if (e.ProducerNodeId == Witness) _fence.Release();
+            else
+            {
+                _heartbeats.Writer.TryWrite(new Heard(e.ProducerNodeId, e.State switch
+                {
+                    NmtState.Initializing => Heard.BootUp,
+                    NmtState.Stopped => Heard.Stopped,
+                    NmtState.Operational => Heard.Operational,
+                    NmtState.PreOperational => Heard.PreOperational,
+                    var other => other.ToString()
+                }));
+            }
         };
+        Node.HeartbeatTimeout += (_, e) => _heartbeats.Writer.TryWrite(new HeartbeatLost(e.ProducerNodeId, (int)e.Timeout.TotalMilliseconds));
     }
 
     public void Dispose()
@@ -177,11 +206,13 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         await FenceAsync(stop);
         await DrainAsync();
         // Frames in wire order, then the SYNCs the node took, then what it told the application
-        // about its RPDOs. The order between a frame and an indication is not observed.
+        // about its RPDOs, then about the heartbeats of other nodes, in the order it told it. The
+        // order between a frame and an indication, or between two of these groups, is not observed.
         var result = new List<Observation>();
         while (_wire.Reader.TryRead(out var sent)) result.Add(sent);
         while (_syncs.Reader.TryRead(out var sync)) result.Add(sync);
         while (_pdos.Reader.TryRead(out var pdo)) result.Add(pdo);
+        while (_heartbeats.Reader.TryRead(out var heartbeat)) result.Add(heartbeat);
         if (refused) result.Add(new Refused());
         if (input is Inspect)
         {
