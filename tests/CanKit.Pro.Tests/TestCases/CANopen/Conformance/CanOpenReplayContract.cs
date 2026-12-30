@@ -111,7 +111,9 @@ internal sealed partial class SdoReplay
     private Task<byte[]>? _upload;
 
     // The transfer's task is completed on the actor, so after the drain it has settled or it is
-    // waiting for the next frame of the script.
+    // waiting for the next frame of the script. That takes a drain which waits for a send to
+    // report how it ended: a transfer that completes once its last request is on the wire, as a
+    // block upload does with its end response, is completed by that report (#762).
     private async Task<Outcome> OutcomeAsync()
     {
         if (_transfer is not { } transfer) throw new InvalidOperationException("No client transfer was started.");

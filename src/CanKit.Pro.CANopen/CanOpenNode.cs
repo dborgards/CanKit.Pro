@@ -2851,6 +2851,17 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
     /// <summary>Test seam for pausing a frame immediately before its final send checks.</summary>
     internal Func<uint, Task>? BeforeControlFrameSendForTests { get; set; }
 
+    // Sends that have not told their onSendCompleted how they ended. A send gives its
+    // reservation back when the driver call returns and reports its outcome after that, on the
+    // same pool thread; the report is what posts the reaction to the actor. For that moment
+    // neither the reservation nor the actor's queue shows that something is still to come, and a
+    // test that asks then how a transfer stands reads a finished one as pending (#762). Nothing
+    // in the node reads this.
+    private int _unreportedSendOutcomes;
+
+    /// <summary>True while a send has still to report its outcome; see <c>CanOpenTransmitBarrier</c>.</summary>
+    internal bool HasUnreportedSendOutcomesForTests => Volatile.Read(ref _unreportedSendOutcomes) != 0;
+
     internal Task<bool> SendControlFrame(uint cobId, byte[] payload, CancellationToken cancellationToken = default,
         Action<CanOpenTransportException?>? onSendCompleted = null, bool rejectSuppression = false,
         int? nodeIdGeneration = null, Func<bool>? canTransmit = null)
@@ -2870,6 +2881,7 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
         // BackgroundExceptionOccurred. An SDO client request also passes onSendCompleted, which
         // is told once how the send ended -- null when confirmed or cancelled, the failure
         // otherwise -- so the transfer can fail at once instead of by the SDO timeout (#197).
+        if (onSendCompleted is not null) Interlocked.Increment(ref _unreportedSendOutcomes);
         var send = Task.Run(async () =>
         {
             CanOpenTransportException? failure = null;
@@ -2919,7 +2931,11 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
             finally
             {
                 if (!sendStarted) ReleaseTransmit();
-                onSendCompleted?.Invoke(failure);
+                if (onSendCompleted is not null)
+                {
+                    try { onSendCompleted(failure); }
+                    finally { Interlocked.Decrement(ref _unreportedSendOutcomes); }
+                }
             }
         });
         return send;
