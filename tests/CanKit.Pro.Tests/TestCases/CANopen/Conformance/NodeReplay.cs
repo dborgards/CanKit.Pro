@@ -82,7 +82,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
 
     [DataContract, KnownType(typeof(Wire)), KnownType(typeof(State)), KnownType(typeof(Refused)), KnownType(typeof(Sync)), KnownType(typeof(Rpdo)),
         KnownType(typeof(RpdoTimeout)), KnownType(typeof(Heard)), KnownType(typeof(HeartbeatLost)), KnownType(typeof(Emergency)),
-        KnownType(typeof(Remote)), KnownType(typeof(Guarded)), KnownType(typeof(GuardLost))]
+        KnownType(typeof(Remote)), KnownType(typeof(Guarded)), KnownType(typeof(GuardLost)), KnownType(typeof(LifeGuarding))]
     internal abstract record Observation;
     [DataContract]
     internal sealed record Wire([property: DataMember] uint Id, [property: DataMember] string Data) : Observation
@@ -172,6 +172,16 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         public override string ToString() => $"guarding {Node:X2}h lost after {Milliseconds} ms x {Factor}";
     }
 
+    // The node told the application of its life guarding event: that it was not polled within its
+    // node life time, or that it is polled again, with the guard time and the life time factor.
+    [DataContract]
+    internal sealed record LifeGuarding([property: DataMember] string State, [property: DataMember] int Milliseconds, [property: DataMember] int Factor) : Observation
+    {
+        internal const string Occurred = "occurred", Resolved = "resolved";
+
+        public override string ToString() => $"life guarding {State} ({Milliseconds} ms x {Factor})";
+    }
+
     // The node whose heartbeat fences the receive path. It is reported in every NMT state, Stopped included.
     private const byte Witness = 0x7E;
 
@@ -207,6 +217,8 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         Node.NodeGuardingReceived += (_, e) => _others.Writer.TryWrite(new Guarded(e.ProducerNodeId, Named(e.State), e.Toggle ? 1 : 0));
         Node.NodeGuardingTimeout += (_, e) => _others.Writer.TryWrite(
             new GuardLost(e.ProducerNodeId, (int)e.GuardTime.TotalMilliseconds, e.LifeTimeFactor));
+        Node.LifeGuardingEvent += (_, e) => _others.Writer.TryWrite(new LifeGuarding(
+            e.State == LifeGuardingState.Occurred ? LifeGuarding.Occurred : LifeGuarding.Resolved, (int)e.GuardTime.TotalMilliseconds, e.LifeTimeFactor));
         Node.HeartbeatTimeout += (_, e) => _others.Writer.TryWrite(new HeartbeatLost(e.ProducerNodeId, (int)e.Timeout.TotalMilliseconds));
     }
 

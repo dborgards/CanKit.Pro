@@ -194,4 +194,109 @@ public class Cia301NmtSlaveReplayTests
         await Run("P-NMT.LENGTH", "empty", PowerOn, Cmd("").Act(), Is(State.PreOperational));
         await Run("P-NMT.LENGTH", "three-bytes", PowerOn, Cmd("012A00").Act(), Is(State.Operational));
     }
+
+    // Life guarding: the guard time 100Ch in milliseconds and the life time factor 100Dh, written
+    // by SDO. The device is polled with a remote frame on 72Ah.
+    private static NmtStep Sdo(string request, string response) =>
+        new(new NodeReplay.Receive(0x62A, request), new NodeReplay.Wire(0x5AA, response));
+
+    private static NmtStep GuardTime(ushort ms) => Sdo($"2B0C1000{ms & 0xFF:X2}{ms >> 8:X2}0000", "600C100000000000");
+
+    private static NmtStep LifeTimeFactor(byte factor) => Sdo($"2F0D1000{factor:X2}000000", "600D100000000000");
+
+    private static NodeReplay.Observation Life(string state, int ms = 100, int factor = 3) => new NodeReplay.LifeGuarding(state, ms, factor);
+
+    private static NmtStep Wait(int ms, params NodeReplay.Observation[] seen) => new(new NodeReplay.Advance(ms), seen);
+
+    // Polled, with what it answers and what it indicates.
+    private static NmtStep Polled(string response, params NodeReplay.Observation[] indicated) =>
+        new(new NodeReplay.Poll(0x72A), indicated.Prepend(On72A(response)).ToArray());
+
+    // Guard time 100 ms, life time factor 3: a node life time of 300 ms.
+    private static NmtStep[] Guarded => [PowerOn, GuardTime(100), LifeTimeFactor(3)];
+
+    [Fact]
+    public async Task Without_A_Poll_Within_The_Node_Life_Time_The_Life_Guarding_Event_Occurs()
+    {
+        await Run("GUARD.LIFE", "after-the-first-poll", Seq(Guarded, Guard("7F"), Wait(299).Act(), Wait(1, Life(NodeReplay.LifeGuarding.Occurred)).Act()));
+        await Run("GUARD.LIFE", "after-the-last-poll", Seq(Guarded, Guard("7F"), Wait(100), Guard("FF"), Wait(200), Guard("7F"), Wait(299).Act(),
+            Wait(1, Life(NodeReplay.LifeGuarding.Occurred)).Act()));
+        await Run("GUARD.LIFE", "polled-in-time", Seq(Guarded, Guard("7F"), Wait(299).Act(), Guard("FF").Act(), Wait(299).Act(), Guard("7F").Act(),
+            Wait(299).Act()));
+        await Run("GUARD.LIFE", "factor-1", Seq(PowerOn, GuardTime(250), LifeTimeFactor(1), Guard("7F"), Wait(249).Act(),
+            Wait(1, Life(NodeReplay.LifeGuarding.Occurred, 250, 1)).Act()));
+        await Run("GUARD.LIFE", "in-every-state", Seq(Guarded, Cmd(Stop), Guard("04"), Wait(299).Act(), Wait(1, Life(NodeReplay.LifeGuarding.Occurred)).Act()));
+    }
+
+    [Fact]
+    public Task A_Poll_After_The_Event_Resolves_It() =>
+        Run("GUARD.LIFE.RESOLVED", "polled-again", Seq(Guarded, Guard("7F"), Wait(300, Life(NodeReplay.LifeGuarding.Occurred)),
+            Wait(1000), Polled("FF", Life(NodeReplay.LifeGuarding.Resolved)).Act(), Wait(299).Check(), Wait(1, Life(NodeReplay.LifeGuarding.Occurred)).Check()));
+
+    [Fact]
+    public async Task With_Guard_Time_Or_Life_Time_Factor_0_There_Is_No_Life_Guarding()
+    {
+        await Run("GUARD.LIFE.OFF", "as-delivered", PowerOn, Guard("7F").Act(), Wait(60_000).Act(), Guard("FF").Check());
+        await Run("GUARD.LIFE.OFF", "guard-time-0", PowerOn, LifeTimeFactor(3), Guard("7F").Act(), Wait(60_000).Act(), Guard("FF").Check());
+        await Run("GUARD.LIFE.OFF", "factor-0", PowerOn, GuardTime(100), Guard("7F").Act(), Wait(60_000).Act(), Guard("FF").Check());
+    }
+
+    [Fact]
+    public Task Guard_Time_And_Life_Time_Factor_Are_Objects_Of_Their_Own() =>
+        Run("GUARD.LIFE.OBJECTS", "read-and-write", PowerOn, Sdo("400C100000000000", "4B0C100000000000").Act(), Sdo("400D100000000000", "4F0D100000000000").Act(),
+            GuardTime(0x1234).Act(), LifeTimeFactor(0xFF).Act(), Sdo("400C100000000000", "4B0C100034120000").Check(),
+            Sdo("400D100000000000", "4F0D1000FF000000").Check());
+
+    [Fact]
+    public Task Life_Guarding_Starts_With_The_First_Poll() =>
+        Run("P-LIFE.FIRST", "never-polled", Seq(Guarded, Wait(60_000).Act(), Guard("7F").Check(), Wait(299).Check(),
+            Wait(1, Life(NodeReplay.LifeGuarding.Occurred)).Check()));
+
+    [Fact]
+    public Task The_Life_Guarding_Event_Is_Not_Repeated() =>
+        Run("P-LIFE.ONCE", "polls-stay-away", Seq(Guarded, Guard("7F"), Wait(300, Life(NodeReplay.LifeGuarding.Occurred)), Wait(300).Act(), Wait(60_000).Act(),
+            Polled("FF", Life(NodeReplay.LifeGuarding.Resolved)).Check()));
+
+    [Fact]
+    public async Task New_Life_Guarding_Values_Count_From_The_Write()
+    {
+        await Run("P-LIFE.CHANGE", "another-guard-time", Seq(Guarded, Guard("7F"), Wait(200), GuardTime(50).Act(), Wait(149).Check(),
+            Wait(1, Life(NodeReplay.LifeGuarding.Occurred, 50, 3)).Check()));
+        await Run("P-LIFE.CHANGE", "another-factor", Seq(Guarded, Guard("7F"), Wait(200), LifeTimeFactor(5).Act(), Wait(499).Check(),
+            Wait(1, Life(NodeReplay.LifeGuarding.Occurred, 100, 5)).Check()));
+        await Run("P-LIFE.CHANGE", "switched-off", Seq(Guarded, Guard("7F"), Wait(200), GuardTime(0).Act(), Wait(60_000).Check(), Guard("FF").Check()));
+        await Run("P-LIFE.CHANGE", "switched-off-after-the-event", Seq(Guarded, Guard("7F"), Wait(300, Life(NodeReplay.LifeGuarding.Occurred)),
+            LifeTimeFactor(0).Act(), Guard("FF").Check(), Wait(60_000).Check()));
+    }
+
+    // Clause 7.5.2.32: the device has the error behaviour object 1029h, and the life guarding
+    // event is a communication error like the heartbeat event of cia301.heartbeat.consumer.
+    private static Task RunBehaving(string rule, string vector, params NmtStep[] steps) =>
+        ReplayRunner.RunAsync(CanOpenRules.NmtSlave, rule, vector,
+            () => new NodeReplay(new CanKit.Pro.CANopen.CanOpenNodeOptions { EnableErrorBehavior = true }), steps);
+
+    private static NmtStep Class(byte value) => Sdo($"2F291001{value:X2}000000", "6029100100000000");
+
+    [Fact]
+    public async Task A_Life_Guarding_Event_In_Operational_Is_Answered_As_1029h_Says()
+    {
+        await RunBehaving("BEHAVIOUR.LIFE", "pre-operational", Seq(Guarded, Cmd(Start), Guard("05"), Wait(299),
+            new NmtStep(new NodeReplay.Inspect(), new State(State.Operational)), Wait(1, Life(NodeReplay.LifeGuarding.Occurred)).Act(),
+            Is(State.PreOperational)));
+        await RunBehaving("BEHAVIOUR.LIFE", "no-change", Seq(Guarded, Class(1), Cmd(Start), Guard("05"),
+            Wait(300, Life(NodeReplay.LifeGuarding.Occurred)).Act(), Is(State.Operational)));
+        await RunBehaving("BEHAVIOUR.LIFE", "stopped", Seq(Guarded, Class(2), Cmd(Start), Guard("05"),
+            Wait(300, Life(NodeReplay.LifeGuarding.Occurred)).Act(), Is(State.Stopped)));
+    }
+
+    [Fact]
+    public async Task A_Poll_Resolves_The_Event_And_Does_Not_Start_The_Device_Again()
+    {
+        await RunBehaving("P-BEHAVIOUR.LIFE.RESOLVED", "stays-out-until-polled", Seq(Guarded, Cmd(Start), Guard("05"),
+            Wait(300, Life(NodeReplay.LifeGuarding.Occurred)), Cmd(Start).Act(), Is(State.PreOperational),
+            Polled("FF", Life(NodeReplay.LifeGuarding.Resolved)).Check(), Is(State.PreOperational), Cmd(Start).Check(), Is(State.Operational)));
+        await RunBehaving("P-BEHAVIOUR.LIFE.RESOLVED", "stopped-answers-no-sdo-but-the-poll", Seq(Guarded, Class(2), Cmd(Start), Guard("05"),
+            Wait(300, Life(NodeReplay.LifeGuarding.Occurred)), Polled("84", Life(NodeReplay.LifeGuarding.Resolved)).Act(), Is(State.Stopped),
+            Cmd(Start).Check(), Is(State.Operational)));
+    }
 }
