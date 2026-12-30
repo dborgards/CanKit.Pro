@@ -21,14 +21,18 @@ public sealed class GeneratedDeviceTests : IClassFixture<VirtualAdapterFixture>
         var session = VirtualAdapterFixture.NewSession("generated-peer");
         using var a = VirtualAdapterFixture.Open(session, 0);
         using var b = VirtualAdapterFixture.Open(session, 1);
-        using var client = CanOpen.OpenNode(a, 1);
-        using var server = CanOpen.OpenNode(b, 17, Vendor.CreateDescription());
+        // The count is taken on the server's channel, by a handler that subscribes before the
+        // server node does. The virtual adapter calls a channel's handlers in that order, on the
+        // thread of the send, so a request is counted before the server has seen it, and with
+        // that before any answer can complete the client's call (#756).
         int requests = 0;
         b.FrameObserved += (_, e) =>
         {
             if (!e.CanFrame.IsExtendedFrame && (uint)e.CanFrame.ID == CanOpenCobId.SdoRx(17))
                 Interlocked.Increment(ref requests);
         };
+        using var client = CanOpen.OpenNode(a, 1);
+        using var server = CanOpen.OpenNode(b, 17, Vendor.CreateDescription());
 
         var peer = new Vendor.Peer(client, 17);
         var absent = await Assert.ThrowsAsync<PeerSdoAccessException>(() => peer.ReadTemperatureAsync());
@@ -39,6 +43,10 @@ public sealed class GeneratedDeviceTests : IClassFixture<VirtualAdapterFixture>
         Assert.True(missing.PeerDescriptionLoaded);
         await Assert.ThrowsAsync<PeerSdoAccessException>(() => peer.WriteOffsetAsync(-2));
         Assert.Same(other, client.GetPeerDeviceDescription(17));
+        // A refused call returns without waiting for a send, so a request that went out all the
+        // same could still be on its way: the barrier ends once every send the client decided has
+        // reached the bus, where it is counted.
+        await CanOpenTransmitBarrier.DrainAsync((CanOpenNode)client);
         Assert.Equal(0, Volatile.Read(ref requests));
 
         var matching = CanOpenDeviceDescription.Load(CanOpenDeviceDescriptionTests.Fixture("Vendor.eds"));
