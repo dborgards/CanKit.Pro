@@ -620,6 +620,69 @@ internal static class CanOpenRules
             "The data are not passed", RxSync),
     ]);
 
+    private static ReplayRule G(string id, string clause, string when, string act, string expect, string srs = NmtMaster) =>
+        new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "NMT master", when, act, expect, "None", srs);
+
+    private static ReplayRule GP(string id, string clause, string when, string act, string expect, string srs = Guarding, string alternatives = "None") =>
+        new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, "NMT master", when, act, expect, alternatives, srs);
+
+    private const string NmtMaster = "FR-CO-007", Guarding = "FR-CO-009";
+
+    // What CiA 301 v4.2.0 asks of an NMT master: the node control services and protocols of
+    // clauses 7.2.8.2.1 and 7.2.8.3.1, and node guarding as the master sees it, clauses 7.2.8.2.2.1
+    // and 7.2.8.3.2.1. The application requests a service and starts and stops the guarding of a
+    // node. Booting slaves and the NMT inhibit time are CiA 302 and not part of this register.
+    internal static readonly ReplayRegister NmtMasterRegister = new("cia301.nmt.master", 1,
+    [
+        G("CONTROL.START", "7.2.8.2.1.2, 7.2.8.3.1.1 Figure 39", "Any state", "Request start remote node for a node-ID", "A frame on CAN-ID 0 with command specifier 1 and the node-ID"),
+        G("CONTROL.STOP", "7.2.8.2.1.3, 7.2.8.3.1.2 Figure 40", "Any state", "Request stop remote node for a node-ID", "A frame on CAN-ID 0 with command specifier 2 and the node-ID"),
+        G("CONTROL.PREOP", "7.2.8.2.1.4, 7.2.8.3.1.3 Figure 41", "Any state", "Request enter pre-operational for a node-ID", "A frame on CAN-ID 0 with command specifier 128 and the node-ID"),
+        G("CONTROL.RESET.NODE", "7.2.8.2.1.5, 7.2.8.3.1.4 Figure 42", "Any state", "Request reset node for a node-ID", "A frame on CAN-ID 0 with command specifier 129 and the node-ID"),
+        G("CONTROL.RESET.COMM", "7.2.8.2.1.6, 7.2.8.3.1.5 Figure 43", "Any state", "Request reset communication for a node-ID", "A frame on CAN-ID 0 with command specifier 130 and the node-ID"),
+        G("CONTROL.ALL", "7.2.8.2.1.1, 7.2.8.3.1", "Any state", "Request a service for all devices", "The frame carries node-ID 0"),
+        G("CONTROL.RANGE", "7.2.8.3.1 Figures 39 to 43", "Any state", "Request a service for a node-ID above 127",
+            "Refused, and nothing is sent: the node-ID of a command is 0, or 1 to 127"),
+        G("CONTROL.UNCONFIRMED", "7.2.8.2.1", "No other device on the bus", "Request several services in a row",
+            "Each frame leaves, in the order requested. No response is waited for"),
+        G("GUARD.POLL", "7.2.8.3.2.1 Figure 44", "A node is guarded with a guard time", "Let time pass",
+            "A remote frame on 700h + its node-ID every guard time", Guarding),
+        G("GUARD.RESPONSE", "7.2.8.3.2.1 Figure 44", "A node is guarded", "Receive its response with each NMT state",
+            "The response is indicated with the state of bits 0 to 6, 4 Stopped, 5 Operational, 127 Pre-operational, and the toggle bit of bit 7", Guarding),
+        G("GUARD.TOGGLE", "7.2.8.3.2.1", "A response was received", "Receive a response with the same toggle bit, then one with the other",
+            "The one with the same toggle bit is handled as if it was not received: not indicated, and the node life time runs on", Guarding),
+        G("GUARD.EVENT", "7.2.8.3.2.1, 7.2.8.2.2.1", "A node is guarded with a guard time and a life time factor", "Give no response, or stop responding",
+            "A node guarding event when guard time x life time factor has passed since the guarding began or since the last response, not before", Guarding),
+        G("GUARD.RESOLVED", "7.2.8.2.2.1", "A node guarding event has occurred", "Receive a response of that node again",
+            "It is indicated, and the node life time runs from it", Guarding),
+        G("GUARD.EACH", "7.2.8.3.2.1", "Two nodes guarded with different guard times and life time factors", "Let time pass, with one of them responding",
+            "Each is polled at its own guard time and has its own node life time", Guarding),
+
+        GP("P-CONTROL.CS", "7.2.8.3.1 / SendNmtCommandAsync", "Any state", "Request a command specifier other than 1, 2, 128, 129 and 130",
+            "Refused, and nothing is sent", NmtMaster),
+        GP("P-CONTROL.OWN", "7.2.8.2.1.1 / HandleNmtCommand", "A bus that hands the device its own frames back", "Request a service for all devices, or for the device's own node-ID",
+            "The device obeys its own command like one received", NmtMaster,
+            "The text leaves the master's own state to local services. On a bus that does not hand frames back the device's state stays"),
+        GP("P-GUARD.FIRST", "7.2.8.3.2.1 / StartNodeGuardingConsumerCore", "A node is not guarded", "Start guarding it",
+            "The first remote frame leaves at once. The first response is taken with either value of the toggle bit"),
+        GP("P-GUARD.LATE", "7.2.8.3.2.1 / ScheduleNodeGuardingPoll", "A node is guarded", "Handle a poll late, by less than a guard time or by several",
+            "The polls keep their grid: the late one leaves at once and the next at its own time. Of several polls overdue one is sent"),
+        GP("P-GUARD.REPEAT", "7.2.8.2.2.1 / OnNodeGuardingTimeout", "A node guarding event has occurred", "Let the node stay silent",
+            "The event is repeated every node life time while the silence lasts, and the polls go on"),
+        GP("P-GUARD.STATE", "7.2.8.3.2.1 / HandleNodeGuardingResponse", "A node is guarded and was commanded to a state", "Receive a response that reports another state",
+            "Indicated with the state it reports. No node guarding event: the application compares the state with the one it expects",
+            alternatives: "The clause names a state other than the expected one as the second reason for the event. A device may keep the expected state itself (#769)"),
+        GP("P-GUARD.BOOTUP", "7.2.8.3.3, 7.2.8.3.2.1 / HandleNodeGuardingResponse", "A guarded node has responded", "Receive its boot-up message",
+            "Indicated as the boot-up of that node. It is no response: the node life time runs on, and the next response is taken with either toggle bit"),
+        GP("P-GUARD.RESERVED", "7.2.8.3.2.1 / HandleNodeGuardingResponse", "A node is guarded", "Receive a response with a state that is none",
+            "Not indicated. It is a response all the same: the node life time starts anew and its toggle bit counts"),
+        GP("P-GUARD.STOP", "7.2.8.3.2.1 / StopNodeGuardingConsumer", "A node is guarded", "Stop guarding it",
+            "No further remote frame and no event. A message on its CAN-ID is a heartbeat again"),
+        GP("P-GUARD.RESTART", "7.2.8.3.2.1 / StartNodeGuardingConsumerCore", "A node is guarded", "Start guarding it again, with the same times or others",
+            "A remote frame at once, a new grid and a new node life time from there, and the first response with either toggle bit"),
+        GP("P-GUARD.ARGS", "7.2.8.3.2.1 / StartNodeGuardingConsumer", "Any state", "Start guarding with node-ID 0 or above 127, guard time 0 or life time factor 0",
+            "Refused, and nothing is sent"),
+    ]);
+
     private static ReplayRule EC(string id, string clause, string when, string act, string expect, string? excluded = null) =>
         new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "EMCY consumer", when, act, expect, "None", Emcy, excluded);
 

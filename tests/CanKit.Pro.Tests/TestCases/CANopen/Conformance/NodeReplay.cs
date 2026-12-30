@@ -22,7 +22,8 @@ namespace CanKit.Pro.Tests.TestCases.CANopen.Conformance;
 internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.Observation>
 {
     [DataContract, KnownType(typeof(Command)), KnownType(typeof(Receive)), KnownType(typeof(Poll)), KnownType(typeof(Advance)),
-        KnownType(typeof(Inspect)), KnownType(typeof(Raise)), KnownType(typeof(Event)), KnownType(typeof(Set)), KnownType(typeof(ReceiveExtended))]
+        KnownType(typeof(Inspect)), KnownType(typeof(Raise)), KnownType(typeof(Event)), KnownType(typeof(Set)), KnownType(typeof(ReceiveExtended)),
+        KnownType(typeof(Control)), KnownType(typeof(Guard)), KnownType(typeof(Unguard))]
     internal abstract record Input;
     [DataContract]
     internal sealed record Command([property: DataMember] string Data) : Input;
@@ -55,13 +56,34 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     [DataContract]
     internal sealed record Set([property: DataMember] int Index, [property: DataMember] int Subindex, [property: DataMember] uint Value) : Input;
 
+    // The application, as NMT master, requests a node control service: the command specifier and
+    // the node-ID it is for, 0 for all.
+    [DataContract]
+    internal sealed record Control([property: DataMember] int Specifier, [property: DataMember] int Node) : Input;
+
+    // The application starts to guard a node: guard time and life time factor.
+    [DataContract]
+    internal sealed record Guard([property: DataMember] int Node, [property: DataMember] int Milliseconds, [property: DataMember] int Factor) : Input;
+
+    // The application stops guarding a node.
+    [DataContract]
+    internal sealed record Unguard([property: DataMember] int Node) : Input;
+
     [DataContract, KnownType(typeof(Wire)), KnownType(typeof(State)), KnownType(typeof(Refused)), KnownType(typeof(Sync)), KnownType(typeof(Rpdo)),
-        KnownType(typeof(RpdoTimeout)), KnownType(typeof(Heard)), KnownType(typeof(HeartbeatLost)), KnownType(typeof(Emergency))]
+        KnownType(typeof(RpdoTimeout)), KnownType(typeof(Heard)), KnownType(typeof(HeartbeatLost)), KnownType(typeof(Emergency)),
+        KnownType(typeof(Remote)), KnownType(typeof(Guarded)), KnownType(typeof(GuardLost))]
     internal abstract record Observation;
     [DataContract]
     internal sealed record Wire([property: DataMember] uint Id, [property: DataMember] string Data) : Observation
     {
         public override string ToString() => $"{Id:X3} {Data}";
+    }
+
+    // A remote frame the node sent, as a node guarding consumer does.
+    [DataContract]
+    internal sealed record Remote([property: DataMember] uint Id) : Observation
+    {
+        public override string ToString() => $"{Id:X3} remote";
     }
 
     [DataContract]
@@ -125,12 +147,26 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         public override string ToString() => $"emergency {Node:X2}h {Code:X4}h register {Register:X2}h field {Field}";
     }
 
+    // The node took the response of a node it guards: the NMT state it carried and its toggle bit.
+    [DataContract]
+    internal sealed record Guarded([property: DataMember] int Node, [property: DataMember] string State, [property: DataMember] int Toggle) : Observation
+    {
+        public override string ToString() => $"guarding {Node:X2}h {State} toggle {Toggle}";
+    }
+
+    // The node told the application that a guarded node gave no response within its node life time.
+    [DataContract]
+    internal sealed record GuardLost([property: DataMember] int Node, [property: DataMember] int Milliseconds, [property: DataMember] int Factor) : Observation
+    {
+        public override string ToString() => $"guarding {Node:X2}h lost after {Milliseconds} ms x {Factor}";
+    }
+
     // The node whose heartbeat fences the receive path. It is reported in every NMT state, Stopped included.
     private const byte Witness = 0x7E;
 
     private readonly ManualTimeSource _clock = new();
     private readonly ControllableBus _bus = ControllableBus.EchoCapable(VirtualAdapterFixture.NewSession("cia301-node"));
-    private readonly Channel<Wire> _wire = Channel.CreateUnbounded<Wire>();
+    private readonly Channel<Observation> _wire = Channel.CreateUnbounded<Observation>();
     private readonly Channel<Sync> _syncs = Channel.CreateUnbounded<Sync>();
     private readonly Channel<Observation> _pdos = Channel.CreateUnbounded<Observation>();
     private readonly Channel<Observation> _others = Channel.CreateUnbounded<Observation>();
@@ -140,7 +176,9 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
 
     internal NodeReplay(CanOpenNodeOptions? options = null)
     {
-        _bus.OnTransmitting = frame => _wire.Writer.TryWrite(new Wire((uint)frame.ID, SdoReplay.Hex(frame.Data.ToArray())));
+        _bus.OnTransmitting = frame => _wire.Writer.TryWrite(frame.IsRemoteFrame
+            ? new Remote((uint)frame.ID)
+            : new Wire((uint)frame.ID, SdoReplay.Hex(frame.Data.ToArray())));
         Node = new CanOpenNode(new CanBusService(_bus), 0x2A, options ?? new CanOpenNodeOptions(), ownsService: true, timeSource: _clock);
         Node.SyncReceived += (_, e) => _syncs.Writer.TryWrite(new Sync(e.Counter));
         Node.RpdoReceived += (_, e) => _pdos.Writer.TryWrite(new Rpdo(e.PdoIndex, SdoReplay.Hex(e.Payload)));
@@ -150,18 +188,14 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
             if (e.ProducerNodeId == Witness) _fence.Release();
             else
             {
-                _others.Writer.TryWrite(new Heard(e.ProducerNodeId, e.State switch
-                {
-                    NmtState.Initializing => Heard.BootUp,
-                    NmtState.Stopped => Heard.Stopped,
-                    NmtState.Operational => Heard.Operational,
-                    NmtState.PreOperational => Heard.PreOperational,
-                    var other => other.ToString()
-                }));
+                _others.Writer.TryWrite(new Heard(e.ProducerNodeId, Named(e.State)));
             }
         };
         Node.EmcyReceived += (_, e) => _others.Writer.TryWrite(new Emergency(e.Message.ProducerNodeId, e.Message.ErrorCode,
             e.Message.ErrorRegister, SdoReplay.Hex(e.Message.ManufacturerSpecific)));
+        Node.NodeGuardingReceived += (_, e) => _others.Writer.TryWrite(new Guarded(e.ProducerNodeId, Named(e.State), e.Toggle ? 1 : 0));
+        Node.NodeGuardingTimeout += (_, e) => _others.Writer.TryWrite(
+            new GuardLost(e.ProducerNodeId, (int)e.GuardTime.TotalMilliseconds, e.LifeTimeFactor));
         Node.HeartbeatTimeout += (_, e) => _others.Writer.TryWrite(new HeartbeatLost(e.ProducerNodeId, (int)e.Timeout.TotalMilliseconds));
     }
 
@@ -203,6 +237,29 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
             case ReceiveExtended extended:
                 Inject(CanFrame.Classic(extended.Id, SdoReplay.Bytes(extended.Data), isExtendedFrame: true));
                 break;
+            case Control control:
+                try
+                {
+                    await Node.SendNmtCommandAsync((NmtCommand)control.Specifier, (byte)control.Node, stop).WithTimeoutAsync(SdoReplay.Guard);
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    refused = true;
+                }
+                break;
+            case Guard guard:
+                try
+                {
+                    Node.StartNodeGuardingConsumer((byte)guard.Node, TimeSpan.FromMilliseconds(guard.Milliseconds), (byte)guard.Factor);
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    refused = true;
+                }
+                break;
+            case Unguard unguard:
+                Node.StopNodeGuardingConsumer((byte)unguard.Node);
+                break;
             case Poll poll:
                 Inject(CanFrame.Classic(poll.Id, ReadOnlyMemory<byte>.Empty, isRemoteFrame: true));
                 break;
@@ -243,6 +300,16 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     {
         using (frame) _bus.RaiseObserved(frame, isEcho: false);
     }
+
+    // The NMT state another node reported, by heartbeat or by its guarding response.
+    private static string Named(NmtState state) => state switch
+    {
+        NmtState.Initializing => Heard.BootUp,
+        NmtState.Stopped => Heard.Stopped,
+        NmtState.Operational => Heard.Operational,
+        NmtState.PreOperational => Heard.PreOperational,
+        var other => other.ToString()
+    };
 
     private async Task DrainAsync()
     {
