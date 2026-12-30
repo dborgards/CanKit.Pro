@@ -229,6 +229,34 @@ public partial class CanOpenFlyingMasterTests
         await ReleaseHeldResetAsync(gate, rig.Node, rig.Witness);
     }
 
+    // The same without a timeout of the flying master's own: the node takes part through 1F80h
+    // alone (NMT master and flying master, bits 0 and 5), so no watch is installed for it and the
+    // application's consumer is the only one there is.
+    [Fact]
+    public async Task A_Winner_That_Never_Sends_A_Heartbeat_Is_Lost_When_Only_1F80h_Makes_The_Node_Take_Part()
+    {
+        using var rig = OpenMaster();
+        Tighten(rig.Node);
+        rig.Node.AddHeartbeatConsumer(RightId, TimeSpan.FromMilliseconds(100));
+        rig.Node.ObjectDictionary.WriteUnsigned(Startup, 0, SuppressSelfStart | SuppressSlaveStart | 0x21);
+        await rig.Witness.SettleAsync();
+        rig.Node.FlyingMasterRole.Should().NotBe(Role.Inactive);
+
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(59));
+        await rig.Witness.SettleAsync();
+        Transmit(rig.Peer, 0x071, 0, RightId);
+        await rig.Witness.SettleAsync();
+        CheckMaster(rig.Node, Role.Standby, RightId, 0);
+
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(99));
+        await rig.Witness.SettleAsync();
+        CheckMaster(rig.Node, Role.Standby, RightId, 0);
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        await rig.Witness.SettleAsync();
+        rig.Node.FlyingMasterRole.Should().NotBe(Role.Standby, "the winner has been silent for the consumer time since its claim");
+        rig.Node.ActiveFlyingMasterNodeId.Should().BeNull();
+    }
+
     // Found by mutation. A node that is the active master stands by for nobody, so no watch is
     // started on its behalf: a consumer the application registers for the node's own node-ID
     // waits for a heartbeat like any other. 20 ms is shorter than any heartbeat of its own could
