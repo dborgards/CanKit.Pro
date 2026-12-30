@@ -683,6 +683,70 @@ internal static class CanOpenRules
             "Refused, and nothing is sent"),
     ]);
 
+    private static ReplayRule X(string id, string role, string clause, string when, string act, string expect) =>
+        new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, role, when, act, expect, "None", Mpdo);
+
+    private static ReplayRule XP(string id, string role, string clause, string when, string act, string expect, string alternatives = "None") =>
+        new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, role, when, act, expect, alternatives, Mpdo);
+
+    private const string Mpdo = "FR-CO-057", MpdoProducer = "MPDO producer", MpdoConsumer = "MPDO consumer";
+
+    // What CiA 301 v4.2.0 asks of a device that sends or receives multiplex PDOs: clause 7.2.3,
+    // the mapping counts FEh and FFh of clauses 7.5.2.36 and 7.5.2.38, the object scanner list
+    // 1FA0h (7.5.2.39) and the object dispatching list 1FD0h (7.5.2.40).
+    internal static readonly ReplayRegister MultiplexPdo = new("cia301.mpdo", 1,
+    [
+        X("TX.DAM", MpdoProducer, "7.2.3.4.1 Figure 19", "A TPDO with mapping count FFh, Operational", "Send data for an object of another device",
+            "Eight bytes: bit 7 of byte 0 set with the node-ID of the consumer in bits 0 to 6, the index in bytes 1 and 2, least significant first, the sub-index in byte 3, the data from byte 4"),
+        X("TX.DAM.ALL", MpdoProducer, "7.2.3.4.1 Figure 19", "A TPDO with mapping count FFh, Operational", "Send data for an object of all devices", "Byte 0 is 80h: node-ID 0"),
+        X("TX.SAM", MpdoProducer, "7.2.3.2.2, 7.2.3.4.1 Figure 19", "A TPDO with mapping count FEh, Operational", "Send one of the device's objects",
+            "Eight bytes: byte 0 is the device's own node-ID with bit 7 clear, then the index and sub-index of that object and its value"),
+        X("TX.FILL", MpdoProducer, "7.2.3.4.1 Figure 19", "Operational", "Send an object or data of one, two or three bytes", "The data is filled up to four bytes with 00h"),
+        X("TX.EVENT", MpdoProducer, "7.2.3.2.1, 7.2.3.2.2", "A TPDO that is an MPDO, Operational", "Receive a SYNC, and a remote frame on its CAN-ID",
+            "Nothing is sent: an MPDO is not synchronously triggered and not remotely requested"),
+        X("TX.CREATE", MpdoProducer, "7.2.3.2.1, 7.2.3.2.2, 7.5.2.38", "A TPDO set invalid", "Write mapping count FEh or FFh, a synchronous transmission type or an event timer, and set it valid",
+            "The MPDO exists with an event-driven type and no event timer. A synchronous type or an event timer for it is refused with 0604 0043h"),
+        X("TX.SAM.ONE", MpdoProducer, "7.2.3.2.2", "A TPDO with mapping count FEh exists", "Set a second TPDO with mapping count FEh valid",
+            "Abort 0604 0043h: a device has one MPDO producer of this kind. A second one with FFh is taken"),
+        X("TX.SCANNER", MpdoProducer, "7.5.2.39 Figure 75", "A scanner list with an entry of block size 2 and one of block size 0", "Report the event of the SAM-MPDO",
+            "One MPDO for each object the list names: the sub-index of the entry and the ones that follow it within the block, a block size of 0 standing for one. An entry of 0 names nothing"),
+        X("TX.STATE", MpdoProducer, "7.3.2.2.5 Table 37", "Pre-operational or Stopped", "Send an MPDO", "Nothing is sent"),
+
+        XP("P-TX.DROPPED", MpdoProducer, "7.3.2.2.5 / QueueMpdo", "Pre-operational or Stopped", "Send an MPDO, then enter Operational",
+            "The request is taken without an error and is not kept: nothing is sent on entering Operational either"),
+        XP("P-TX.SOURCE", MpdoProducer, "7.2.3.1 / ReadMpdoSource", "A TPDO with mapping count FEh, Operational", "Send an object that cannot be read, cannot be mapped or does not exist",
+            "Refused, and nothing is sent"),
+        XP("P-TX.ARGS", MpdoProducer, "7.2.3.4.1 / SendDestinationMpdoAsync", "Operational", "Send data for a node-ID above 127, data of no byte or of more than four, or through a TPDO of the other address mode",
+            "Refused, and nothing is sent"),
+        XP("P-TX.CHANGE", MpdoProducer, "7.2.3.2.2 / TriggerSourceMpdo", "A scanner list, Operational", "Change the value of an object the list names, and of one it does not name",
+            "An MPDO with the new value for the object the list names. Nothing for the other"),
+        XP("P-TX.INHIBIT", MpdoProducer, "7.2.3.3.1 / EmitQueuedMpdo", "An MPDO with an inhibit time", "Send several MPDOs in a row, two of them for the same node-ID and object",
+            "The first leaves at once and one more each inhibit time, in the order requested. Of the two for the same object the later data is sent, once, in the place of the first"),
+
+        X("RX.DAM", MpdoConsumer, "7.2.3.2.1, 7.2.3.4.1", "An RPDO with mapping count FFh, Operational", "Receive a DAM-MPDO with the device's node-ID",
+            "The data is written to the object the multiplexer names, and the PDO is indicated"),
+        X("RX.DAM.ALL", MpdoConsumer, "7.2.3.4.1 Figure 19", "An RPDO with mapping count FFh, Operational", "Receive a DAM-MPDO with node-ID 0", "Written and indicated: node-ID 0 addresses all devices"),
+        X("RX.DAM.OTHER", MpdoConsumer, "7.2.3.4.1 Figure 19", "An RPDO with mapping count FFh, Operational", "Receive a DAM-MPDO with another node-ID", "Nothing is written and nothing is indicated"),
+        X("RX.DAM.MISSING", MpdoConsumer, "7.2.3.2.1, 7.2.7.1 Table 26", "An RPDO with mapping count FFh, Operational", "Receive a DAM-MPDO for an object that does not exist",
+            "An emergency object with error code 8230h. Nothing is indicated"),
+        X("RX.SAM", MpdoConsumer, "7.5.2.40 Figure 76", "An RPDO with mapping count FEh and a dispatching list, Operational", "Receive a SAM-MPDO whose node-ID, index and sub-index an entry names",
+            "The data is written to the local object of that entry, the sub-index moved by as much as the sender's within the block, and the PDO is indicated"),
+        X("RX.SAM.UNLISTED", MpdoConsumer, "7.5.2.40", "An RPDO with mapping count FEh and a dispatching list, Operational", "Receive a SAM-MPDO of another node-ID, another object, or a sub-index outside the block",
+            "Nothing is written and nothing is indicated"),
+        X("RX.SIZE", MpdoConsumer, "7.2.3.1, 7.2.3.4.1 Figure 19", "Operational", "Receive an MPDO for an object of one, two or four bytes", "As many bytes as the object has are taken from byte 4 on"),
+        X("RX.STATE", MpdoConsumer, "7.3.2.2.5 Table 37", "Pre-operational or Stopped", "Receive an MPDO", "Nothing is written and nothing is indicated"),
+
+        XP("P-RX.LENGTH", MpdoConsumer, "7.2.3.4.1 Figure 19 / HandleMpdo", "An RPDO that is an MPDO, Operational", "Receive fewer than eight bytes on its CAN-ID",
+            "Nothing is written. An emergency object with error code 8210h, once while it stands, ended with 0000h by the next MPDO of eight bytes"),
+        XP("P-RX.MODE", MpdoConsumer, "7.2.3.4.1 Figure 19 / HandleMpdo", "An RPDO that is an MPDO, Operational", "Receive an MPDO of the other address type, or a SAM-MPDO with node-ID 0",
+            "Nothing is written, nothing is indicated and no emergency object is sent"),
+        XP("P-RX.TARGET", MpdoConsumer, "7.2.3.2.1 / IsMpdoTarget", "An RPDO with mapping count FFh, Operational", "Receive a DAM-MPDO for an object that cannot be written or cannot be mapped, and for one that can only be written",
+            "The first two are answered like an object that does not exist, with 8230h. The write-only object is written",
+            "The text names the object that does not exist. A device may write an object it would not let be mapped"),
+        XP("P-RX.ONCE", MpdoConsumer, "7.2.3.2.1, 7.2.7.1 / RaiseCommunicationError", "8230h was sent for an RPDO", "Receive further MPDOs for objects that do not exist, then one that can be written",
+            "No further emergency object while the error stands. The MPDO that is written ends it with error code 0000h"),
+    ]);
+
     private static ReplayRule EC(string id, string clause, string when, string act, string expect, string? excluded = null) =>
         new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "EMCY consumer", when, act, expect, "None", Emcy, excluded);
 
