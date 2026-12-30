@@ -46,7 +46,7 @@ public partial class CanOpenPdoEngineTests
                 if (producers.All(timedOut.Contains)) all.TrySetResult(true);
             }
         };
-        foreach (var producer in producers) rig.Node.AddHeartbeatConsumer(producer, TimeSpan.FromMilliseconds(100));
+        foreach (var producer in producers) { rig.Node.AddHeartbeatConsumer(producer, TimeSpan.FromMilliseconds(100)); rig.Node.HearOnce(producer); }
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(101));
         await all.Task.WaitAsync(ShortTimeout);
         rig.Node.State.Should().Be(NmtState.Initializing);

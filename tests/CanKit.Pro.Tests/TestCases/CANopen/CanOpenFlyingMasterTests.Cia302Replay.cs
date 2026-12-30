@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using AwesomeAssertions;
 using CanKit.Pro.CANopen;
@@ -176,6 +177,112 @@ public partial class CanOpenFlyingMasterTests
         await CheckAfterAsync(rig, 20, Role.Negotiating, null, null, "073", "071 00-20", "000 82-00", "073", "072");
         await CheckAfterAsync(rig, 215, Role.Negotiating, null, null, "073", "071 00-20", "000 82-00", "073", "072");
         await CheckAfterAsync(rig, 1, Role.Active, LeftId, 1, "073", "071 00-20", "000 82-00", "073", "072", "071 01-10");
+    }
+
+    // #760. The application watches the winner with a consumer of its own, which the standby
+    // leaves in place. As a consumer of CiA 301 §7.5.2.19 it waits for the winner's first
+    // heartbeat: nothing is reported while the node is still detecting. Once this node stands by,
+    // it has heard the winner claim the bus, and the time runs from there, so a winner that never
+    // sends a heartbeat is lost one timeout after its claim.
+    [Fact]
+    public async Task A_Winner_That_Never_Sends_A_Heartbeat_Is_Lost_Under_The_Applications_Own_Consumer_Too()
+    {
+        using var rig = OpenMasterLossGate(out var gate);
+        rig.Node.AddHeartbeatConsumer(RightId, TimeSpan.FromMilliseconds(100));
+        StartCandidate(rig.Node, 1, timeoutMs: 100);
+        await CheckAfterAsync(rig, 40, Role.Detecting, null, null, "073");
+        await CheckAfterAsync(rig, 19, Role.Detecting, null, null, "073");
+        Transmit(rig.Peer, 0x071, 0, RightId);
+        await CheckAfterAsync(rig, 0, Role.Standby, RightId, 0, "073", "071 00-20");
+
+        // 59 ms after the consumer was registered. Its time has not been running since then.
+        await CheckAfterAsync(rig, 99, Role.Standby, RightId, 0, "073", "071 00-20");
+        gate.Entered.IsCompleted.Should().BeFalse();
+        await CheckAfterAsync(rig, 1, Role.Detecting, null, null, "073", "071 00-20");
+        gate.Entered.IsCompleted.Should().BeTrue();
+        await ReleaseHeldResetAsync(gate, rig.Node, rig.Witness);
+    }
+
+    // Bugbot on #761. The application removes its consumer for the winner while this node stands
+    // by, and registers it again. The consumer is new, and for anybody else it would wait for a
+    // heartbeat; for the master this node stands by for its time starts with the registration.
+    [Fact]
+    public async Task A_Consumer_For_The_Winner_Written_Anew_While_Standing_By_Does_Not_Wait_For_A_Heartbeat()
+    {
+        using var rig = OpenMasterLossGate(out var gate);
+        rig.Node.AddHeartbeatConsumer(RightId, TimeSpan.FromMilliseconds(100));
+        StartCandidate(rig.Node, 1, timeoutMs: 100);
+        await CheckAfterAsync(rig, 59, Role.Detecting, null, null, "073");
+        Transmit(rig.Peer, 0x071, 0, RightId);
+        await CheckAfterAsync(rig, 0, Role.Standby, RightId, 0, "073", "071 00-20");
+
+        await CheckAfterAsync(rig, 60, Role.Standby, RightId, 0, "073", "071 00-20");
+        rig.Node.RemoveHeartbeatConsumer(RightId);
+        // Without a consumer nothing reports the winner, however long it stays silent.
+        await CheckAfterAsync(rig, 500, Role.Standby, RightId, 0, "073", "071 00-20");
+        rig.Node.AddHeartbeatConsumer(RightId, TimeSpan.FromMilliseconds(100));
+
+        await CheckAfterAsync(rig, 99, Role.Standby, RightId, 0, "073", "071 00-20");
+        gate.Entered.IsCompleted.Should().BeFalse();
+        await CheckAfterAsync(rig, 1, Role.Detecting, null, null, "073", "071 00-20");
+        gate.Entered.IsCompleted.Should().BeTrue();
+        await ReleaseHeldResetAsync(gate, rig.Node, rig.Witness);
+    }
+
+    // The same without a timeout of the flying master's own: the node takes part through 1F80h
+    // alone (NMT master and flying master, bits 0 and 5), so no watch is installed for it and the
+    // application's consumer is the only one there is.
+    [Fact]
+    public async Task A_Winner_That_Never_Sends_A_Heartbeat_Is_Lost_When_Only_1F80h_Makes_The_Node_Take_Part()
+    {
+        using var rig = OpenMaster();
+        Tighten(rig.Node);
+        rig.Node.AddHeartbeatConsumer(RightId, TimeSpan.FromMilliseconds(100));
+        rig.Node.ObjectDictionary.WriteUnsigned(Startup, 0, SuppressSelfStart | SuppressSlaveStart | 0x21);
+        await rig.Witness.SettleAsync();
+        rig.Node.FlyingMasterRole.Should().NotBe(Role.Inactive);
+
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(59));
+        await rig.Witness.SettleAsync();
+        Transmit(rig.Peer, 0x071, 0, RightId);
+        await rig.Witness.SettleAsync();
+        CheckMaster(rig.Node, Role.Standby, RightId, 0);
+
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(99));
+        await rig.Witness.SettleAsync();
+        CheckMaster(rig.Node, Role.Standby, RightId, 0);
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        await rig.Witness.SettleAsync();
+        rig.Node.FlyingMasterRole.Should().NotBe(Role.Standby, "the winner has been silent for the consumer time since its claim");
+        rig.Node.ActiveFlyingMasterNodeId.Should().BeNull();
+    }
+
+    // Found by mutation. A node that is the active master stands by for nobody, so no watch is
+    // started on its behalf: a consumer the application registers for the node's own node-ID
+    // waits for a heartbeat like any other. 20 ms is shorter than any heartbeat of its own could
+    // take to arrive, and the heartbeat of a third node behind the step tells that every event
+    // before it has been delivered.
+    [Fact]
+    public async Task The_Active_Master_Starts_No_Watch_On_Itself()
+    {
+        using var rig = OpenMaster();
+        StartCandidate(rig.Node, 1);
+        Transmit(rig.Peer, 0x072);
+        await CheckAfterAsync(rig, 216, Role.Active, LeftId, 1, "072", "071 01-10");
+
+        int timeouts = 0;
+        var delivered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Node.HeartbeatTimeout += (_, _) => Interlocked.Increment(ref timeouts);
+        rig.Node.HeartbeatReceived += (_, e) =>
+        {
+            if (e.ProducerNodeId == 0x7E) delivered.TrySetResult(true);
+        };
+        rig.Node.AddHeartbeatConsumer(LeftId, TimeSpan.FromMilliseconds(20));
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(20));
+        await rig.Witness.SettleAsync();
+        rig.Node.HearOnce(0x7E);
+        await delivered.Task.WaitAsync(ShortTimeout);
+        Volatile.Read(ref timeouts).Should().Be(0);
     }
 
     [Theory]

@@ -1004,6 +1004,7 @@ public class CanOpenNodeIntegrationTests : IClassFixture<VirtualAdapterFixture>
             if (e.ProducerNodeId == 0x11) timeout.TrySetResult(e);
         };
         master.AddHeartbeatConsumer(producerNodeId: 0x11, timeout: TimeSpan.FromMilliseconds(150));
+        master.HearOnce(0x11);
 
         // Slave never emits another heartbeat -> consumer should fire.
         var evt = await timeout.Task.WithTimeoutAsync(ShortTimeout);

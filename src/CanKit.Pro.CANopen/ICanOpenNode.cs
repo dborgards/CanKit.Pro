@@ -93,7 +93,8 @@ public interface ICanOpenNode : IDisposable
     /// producer.</summary>
     event EventHandler<HeartbeatReceivedEventArgs>? HeartbeatReceived;
 
-    /// <summary>Raised when a configured heartbeat consumer detects a missing heartbeat.
+    /// <summary>Raised when a configured heartbeat consumer detects a missing heartbeat, which
+    /// it can only do once it has received a first one (see <see cref="AddHeartbeatConsumer"/>).
     /// Not discarded when the event queue is over
     /// <see cref="CanOpenNodeOptions.EventQueueCapacity"/> — losing it would leave the peer
     /// looking alive. While a timeout for the same producer is still waiting for the handler,
@@ -275,9 +276,18 @@ public interface ICanOpenNode : IDisposable
 
     /// <summary>Registers (or replaces) a heartbeat consumer for
     /// <paramref name="producerNodeId"/> in a free sub-index of <c>1016h</c> (consumer heartbeat
-    /// time; the array grows as consumers are added): if no heartbeat is received within
-    /// <paramref name="timeout"/> (1..65535 ms), the node raises <see cref="HeartbeatTimeout"/>.
-    /// The timeout is armed immediately, so a producer that never appears is reported too.</summary>
+    /// time; the array grows as consumers are added): once a heartbeat of that node has been
+    /// received, the node raises <see cref="HeartbeatTimeout"/> if the next one does not follow
+    /// within <paramref name="timeout"/> (1..65535 ms).</summary>
+    /// <remarks>
+    /// Monitoring starts with the first heartbeat received after the consumer was registered
+    /// (CiA 301 §7.5.2.19); the boot-up message of the node counts as one. Until then the state
+    /// of the producer is unknown and no timeout is raised, so a node that never appears is not
+    /// reported by this consumer. A master that has to notice a slave that does not start uses
+    /// the boot procedure for it (<see cref="CanOpenNodeOptions.EnableBootErrorControl"/>).
+    /// Replacing the time of a consumer whose producer has been heard starts the new time at
+    /// once. A consumer that was removed and registered again waits for a heartbeat again.
+    /// </remarks>
     void AddHeartbeatConsumer(byte producerNodeId, TimeSpan timeout);
 
     /// <summary>Removes a previously-registered heartbeat consumer for

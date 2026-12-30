@@ -77,6 +77,7 @@ public class Cia401DeviceAnalogOutputTests
     private static void HeartbeatTimeout(Cia401Rig rig)
     {
         rig.Node.AddHeartbeatConsumer(0x01, ConsumerTimeout);
+        rig.Node.HearOnce(0x01);
         rig.Advance(ConsumerTimeout + TimeSpan.FromMilliseconds(1));
     }
 

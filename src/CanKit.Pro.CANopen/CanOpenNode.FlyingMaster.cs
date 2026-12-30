@@ -551,14 +551,35 @@ internal sealed partial class CanOpenNode
     // node is left in place; its timeout is the same signal.
     private void WatchActiveMaster(byte nodeId)
     {
-        if (_flyingMasterHeartbeatTimeout is not { } timeout) return;
-        if (_flyingMasterInstalledWatch == nodeId) return;
-        ReleaseInstalledWatch();
-        if (_heartbeatConsumer.IsWatching(nodeId)) return;
-        // The public add clears ownership when the application writes this node. This call is
-        // the flying master itself, so the watch stays owned until the application replaces it.
-        AddHeartbeatConsumer(nodeId, timeout, releaseInstalledWatch: false);
-        _flyingMasterInstalledWatch = nodeId;
+        if (_flyingMasterHeartbeatTimeout is { } timeout && _flyingMasterInstalledWatch != nodeId)
+        {
+            ReleaseInstalledWatch();
+            if (!_heartbeatConsumer.IsWatching(nodeId))
+            {
+                // The public add clears ownership when the application writes this node. This call
+                // is the flying master itself, so the watch stays owned until the application
+                // replaces it.
+                AddHeartbeatConsumer(nodeId, timeout, releaseInstalledWatch: false);
+                _flyingMasterInstalledWatch = nodeId;
+            }
+        }
+        StartWatchOnActiveMaster();
+    }
+
+    // The time of a watch on the master this node stands by for starts at once and not with the
+    // master's first heartbeat, as it would for a consumer of CiA 301 §7.5.2.19 (#760). This
+    // node has heard the master claim the bus, so its state is not unknown, and a master that
+    // fails before its first heartbeat has to be noticed all the same: nobody else would start
+    // the next election. That holds for the watch this node installs, for one the application
+    // registered itself, with or without a timeout of the flying master's own, and for one
+    // that is written anew while this node stands by (Bugbot on #761) — hence the second call,
+    // from the rebuild of the consumers.
+    private void StartWatchOnActiveMaster()
+    {
+        if (_flyingMasterRole != FlyingMasterRole.Standby) return;
+        // A standby always has a master: role and node-ID are set together. The value is taken
+        // without a test for null, as elsewhere here; node-ID 0 is no producer and has no watch.
+        _heartbeatConsumer.Start(_activeFlyingMasterNodeId.GetValueOrDefault());
     }
 
     private void ReleaseInstalledWatch()

@@ -31,6 +31,7 @@ public partial class CanOpenPdoEngineTests
         var first = rig.Node.SendEmcyAsync(0x1000, 0);
         await driver.Entered;
         rig.Node.AddHeartbeatConsumer(1, TimeSpan.FromMilliseconds(100));
+        rig.Node.HearOnce(1);
         Advance(rig.Clock, rig.Node, TimeSpan.FromMilliseconds(101));
         await Inject(rig.Node, CanOpenCobId.NmtCommand, (byte)NmtCommand.Stop, Device);
         driver.Release();
