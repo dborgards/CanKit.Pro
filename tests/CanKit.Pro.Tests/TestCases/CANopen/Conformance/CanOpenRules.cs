@@ -432,6 +432,108 @@ internal static class CanOpenRules
             "Not indicated and no EMCY: these values are no counter", SyncCounter),
     ]);
 
+    private static ReplayRule T(string id, string clause, string when, string act, string expect, string srs, string alternatives = "None", string? excluded = null) =>
+        new(id, RuleKind.Normative, "CiA 301", "4.2.0", clause, "PDO producer", when, act, expect, alternatives, srs, excluded);
+
+    private static ReplayRule TP(string id, string clause, string when, string act, string expect, string srs) =>
+        new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, "PDO producer", when, act, expect, "None", srs);
+
+    private const string Map = "FR-CO-005", MapCheck = "FR-CO-020", Trigger = "FR-CO-006", Types = "FR-CO-015", Timing = "FR-CO-016",
+        States = "FR-CO-022", Window = "FR-CO-053";
+
+    // What CiA 301 v4.2.0 asks of a device that transmits a PDO: clause 7.2.2, the communication
+    // parameter 1800h (clause 7.5.2.37) and the mapping parameter 1A00h (clause 7.5.2.38). The
+    // parameters are written by SDO, which takes a device that lets them be written. The
+    // multiplex PDO of clause 7.2.3, the mapping values FEh and FFh with it, is a scope of its own.
+    internal static readonly ReplayRegister PdoProducer = new("cia301.pdo.producer", 1,
+    [
+        // The communication parameter, clause 7.5.2.37.
+        T("COMM.RECORD", "7.5.2.37", "A device with inhibit time, event timer and SYNC start value", "Read sub-index 00h, and read and write sub-index 04h",
+            "Sub-index 00h is 06h. Sub-index 04h is not there: abort 0609 0011h on both", CobId),
+        T("COMM.CONNECTION", "7.5.2.37 Table 71, 7.3.3", "Power-on", "Read sub-index 01h of 1800h to 1803h",
+            "The CAN-IDs 180h, 280h, 380h and 480h + node-ID in the base frame format", CobId),
+        T("COBID.VALID", "7.5.2.37 Table 70", "A TPDO with its event", "Clear bit 31, then set it",
+            "With the bit clear the PDO is transmitted. With the bit set it does not exist and nothing is transmitted", CobId),
+        T("COBID.LOCKED", "7.5.2.37", "Bit 31 clear", "Write another CAN-ID, or another frame bit",
+            "Refused, here with abort 0609 0030h, and the PDO keeps its CAN-ID. Bit 30 alone may change", CobId,
+            alternatives: "The abort code is given only for a device that supports no more than enabling and disabling"),
+        T("COBID.RTR", "7.5.2.37 Table 70, 7.2.2.5.2", "A TPDO that answers a remote frame", "Send the remote frame with bit 30 clear, then with it set",
+            "Answered with the PDO while the bit is clear, not answered while it is set", CobId),
+        T("COBID.FRAME", "7.5.2.37 Table 70", "Bit 31 set", "Write a 29-bit CAN-ID with bit 29 set and clear bit 31",
+            "The PDO leaves on the 29-bit CAN-ID", CobId, alternatives: "A device for the CAN base frame format only: abort 0609 0030h"),
+        T("COBID.RESTRICTED", "7.3.5 Table 40", "Bit 31 set", "Write a CAN-ID of Table 40, and the CAN-IDs next to its ranges",
+            "The restricted ones are refused, here with abort 0609 0030h. The others are taken", CobId),
+
+        // The transmission type, Table 72, with clauses 7.2.2.2 and 7.2.2.3.
+        T("TYPE.RESERVED", "7.5.2.37 Table 72", "Bit 31 set", "Write F1h to FBh to sub-index 02h", "Abort 0609 0030h. 00h to F0h and FCh to FFh are taken", Types),
+        T("TYPE.ACYCLIC", "7.2.2.2, 7.5.2.37 Table 72", "Transmission type 00h", "Receive SYNCs, with and without an event before them",
+            "The PDO follows a SYNC only if the event occurred before it, once for each event", Types),
+        T("TYPE.CYCLIC", "7.2.2.2, 7.5.2.37 Table 72", "Transmission type 01h, or n up to F0h", "Receive SYNCs",
+            "The PDO follows every SYNC, or every n-th. An event changes nothing", Types),
+        T("TYPE.RTR.SYNC", "7.5.2.37 Table 72", "Transmission type FCh", "Receive SYNCs, change the data, send remote frames",
+            "No PDO follows a SYNC. A remote frame is answered with the data as they were at the last SYNC", Types),
+        T("TYPE.RTR.EVENT", "7.5.2.37 Table 72", "Transmission type FDh", "Change the data, send remote frames",
+            "Nothing is transmitted on an event or a SYNC. A remote frame is answered at once with the data as they are then", Types),
+        T("TYPE.EVENT", "7.2.2.2, 7.2.2.3, 7.5.2.37 Table 72", "Transmission type FEh or FFh", "Report events, receive SYNCs",
+            "The PDO is transmitted on each event, at any time. A SYNC triggers nothing", Trigger),
+        T("RTR.EVENT", "7.2.2.3, 7.2.2.5.2", "Transmission type FEh or FFh, remote frame allowed", "Send the remote frame", "The PDO is transmitted", Types),
+
+        // Inhibit time, event timer and SYNC start value.
+        T("INHIBIT", "7.5.2.37", "Transmission type FEh or FFh, inhibit time n x 100 us", "Report events closer together than the inhibit time",
+            "Two transmissions are at least the inhibit time apart. With the value 0 every event is transmitted at once", Timing),
+        T("INHIBIT.LOCKED", "7.5.2.37", "Bit 31 clear", "Write sub-index 03h", "Refused, here with abort 0609 0030h. With bit 31 set the value is taken", Timing),
+        T("EVENT.TIMER", "7.5.2.37", "Transmission type FEh or FFh, event timer n x 1 ms", "Let the time pass without an event",
+            "The PDO is transmitted when the time has elapsed since the last transmission. With the value 0 time alone transmits nothing", Timing),
+        T("SYNC.START", "7.5.2.37", "1019h other than 0, a cyclic transmission type, SYNC start value 1 to 240", "Receive SYNCs with their counter",
+            "The SYNC whose counter equals the start value counts as the first one. Before it nothing is transmitted, and a device that enters Operational behind it waits for the next cycle", SyncCounter,
+            alternatives: "The text does not say whether the PDO of a type n follows the start SYNC itself or the n-th SYNC counted from it. Here it is the n-th"),
+        T("SYNC.START.OFF", "7.5.2.37", "SYNC start value 0, or 1019h = 0", "Receive SYNCs", "The counter plays no part: the PDO follows every n-th SYNC as without a start value", SyncCounter),
+        T("SYNC.START.LOCKED", "7.5.2.37", "Bit 31 clear", "Write sub-index 06h", "Refused, here with abort 0609 0030h. With bit 31 set the value is taken", SyncCounter),
+
+        // The mapping parameter, clause 7.5.2.38.
+        T("MAP.LAYOUT", "7.5.2.38 Figure 73, Figure 74, 7.2.2.5.1", "Objects of 8, 16 and 32 bit mapped", "Transmit the PDO",
+            "The data of the mapped objects in the order of the sub-indices, each with its length, least significant byte first", Map),
+        T("MAP.OBJECT", "7.5.2.38", "Bit 31 set and sub-index 00h = 0", "Map an object that does not exist, one that cannot be mapped or cannot be read, and one with a wrong length",
+            "Abort 0602 0000h for the first, 0604 0041h for the others", MapCheck, alternatives: "0602 0000h or 0604 0041h for each of them"),
+        T("MAP.ENABLE", "7.5.2.38", "Entries written", "Set sub-index 00h to a number whose entries are longer than a PDO, or are not all there",
+            "Abort 0604 0042h for the length, 0602 0000h for an entry that is not there. The number of valid entries is taken", MapCheck,
+            alternatives: "0602 0000h or 0604 0042h for each of them"),
+        T("MAP.COUNT", "7.5.2.38 Table 73", "Bit 31 set", "Write 41h to FDh to sub-index 00h", "Refused, here with abort 0609 0030h", MapCheck),
+        T("MAP.REMAP", "7.5.2.38", "A TPDO in use, in Pre-operational and in Operational", "Destroy it, disable the mapping, change the entries, enable the mapping, create it",
+            "Each step is taken and the PDO then carries the new objects", Map),
+
+        T("STATE", "7.3.2.2.5 Table 37", "TPDOs of every transmission type", "Report events, send remote frames and SYNCs, let the event timer run, in each state",
+            "A PDO is transmitted in Operational only", States),
+        T("STATE.CREATE", "7.3.2.2.3", "Parameters written outside Operational", "Enter Operational",
+            "The PDO is in use with the parameters the object dictionary holds at that moment", States),
+        T("WINDOW", "7.2.2.2, 7.5.2.7", "A synchronous window length in 1007h", "Receive a SYNC",
+            "A synchronous PDO is transmitted within the window after the SYNC, not after it", Window,
+            excluded: "Needs a PDO held in the send path past the window, which this adapter does not do. CanOpenPdoCoverageTests covers it"),
+
+        TP("P-DEFAULT", "7.5.2.37, 7.5.2.38 / PopulatePdoObjects", "Power-on", "Read the parameters of a TPDO",
+            "Not valid and no remote frame allowed (bits 31 and 30 set), transmission type FEh, inhibit time, event timer and SYNC start value 0, no object mapped", CobId),
+        TP("P-CONST", "7.5.2.37, 7.5.2.38 / WritableCommunicationParameters", "A device that does not let the PDO parameters be written", "Write them",
+            "Abort 0601 0002h, as for any constant object", CobId),
+        TP("P-COBID.SYNC", "7.5.2.5, 7.5.2.37 / ValidatePdoCommunicationWrite", "Bit 31 set", "Clear bit 31 with the CAN-ID that 1005h holds",
+            "Abort 0609 0030h: a frame on that CAN-ID is a SYNC", CobId),
+        TP("P-START.RANGE", "7.5.2.37 / ValidatePdoCommunicationWrite", "Bit 31 set", "Write 241 to 255 to sub-index 06h", "Abort 0609 0030h. 240 is taken", SyncCounter),
+        TP("P-MAP.LOCKED", "7.5.2.38 / ValidatePdoMappingWrite", "Sub-index 00h other than 0, or bit 31 clear", "Write an entry, or sub-index 00h",
+            "Abort 0601 0000h: an entry is written only while the mapping is disabled, and the number only while the PDO does not exist", MapCheck),
+        TP("P-MAP.LENGTH", "7.5.2.38 / ValidatePdoMappingWrite", "Sub-index 00h = 0", "Write an entry with a length of 0 or of more than 64 bit", "Abort 0607 0010h", MapCheck),
+        TP("P-MAP.DUMMY", "7.5.2.36, 7.5.2.38 / BuildTpdoPayload", "An entry on a data type, index 0001h to 0007h", "Transmit the PDO",
+            "The entry is taken, and its place in the PDO is filled with zeros", MapCheck),
+        TP("P-MAP.EMPTY", "7.5.2.38 / EmitTpdo", "Bit 31 clear and sub-index 00h = 0", "Report the event", "A PDO with a data length of 0", Map),
+        TP("P-EVENT", "7.2.2.3 / TriggerTpdoOnActor, OnOdEntryWrittenForCoS", "Transmission type FEh or FFh", "Report the event, write a mapped object as the application, write it by SDO, write an object that is not mapped",
+            "The reported event and the application's write to a mapped object are events, the latter also when the value stays the same. The other two are not", Trigger),
+        TP("P-INHIBIT.PENDING", "7.5.2.37 / RequestEventDrivenTransmission", "Inhibit time running", "Report several events and send a remote frame",
+            "One PDO when the inhibit time has elapsed, with the data as they are then. The first PDO of a TPDO is not delayed", Timing),
+        TP("P-WINDOW.RTR", "7.2.2.2, 7.5.2.7 / HandleTpdoRtr, SendPdoPayload", "Transmission type FCh and a synchronous window length in 1007h", "Send the remote frame inside the window and after it",
+            "Answered inside the window only. The next SYNC opens it again", Window),
+        TP("P-RTR.SYNC", "7.2.2.3 / HandleTpdoRtr", "A transmission type of 00h to F0h, or FCh before the first SYNC", "Send the remote frame", "Not answered", Types),
+        TP("P-FRESH", "7.3.2.2.3 / OnEnterOperational", "A TPDO of any transmission type", "Enter Operational, for the first time or again",
+            "The PDO starts afresh: SYNCs are counted from there, an event reported before is not kept for an acyclic PDO, a sample taken before answers no remote frame, and the event time starts. Entering transmits nothing by itself", States),
+    ]);
+
     private const string Lss = "FR-CO-048";
 
     private static ReplayRule L(string id, string clause, string when, string act, string expect, string alternatives = "None", string? excluded = null) =>

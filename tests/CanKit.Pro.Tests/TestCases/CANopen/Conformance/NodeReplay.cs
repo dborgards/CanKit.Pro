@@ -15,12 +15,13 @@ namespace CanKit.Pro.Tests.TestCases.CANopen.Conformance;
 
 // One CanOpenNode with node-ID 2Ah on a scripted bus with a manual clock. The script sends NMT
 // commands on 000h, data frames such as an SDO request, and remote frames, and it acts as the
-// application that reports an error. Everything the node transmits is an observation, the boot-up
-// message at power-on included: it belongs to the first step.
+// application that reports an error, reports the event of a TPDO or writes one of its objects.
+// Everything the node transmits is an observation, the boot-up message at power-on included: it
+// belongs to the first step.
 internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.Observation>
 {
     [DataContract, KnownType(typeof(Command)), KnownType(typeof(Receive)), KnownType(typeof(Poll)), KnownType(typeof(Advance)),
-        KnownType(typeof(Inspect)), KnownType(typeof(Raise))]
+        KnownType(typeof(Inspect)), KnownType(typeof(Raise)), KnownType(typeof(Event)), KnownType(typeof(Set))]
     internal abstract record Input;
     [DataContract]
     internal sealed record Command([property: DataMember] string Data) : Input;
@@ -40,6 +41,14 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     [DataContract]
     internal sealed record Raise([property: DataMember] ushort Code, [property: DataMember] byte Register,
         [property: DataMember] string Field) : Input;
+
+    // The application reports the internal event of a TPDO, by its number.
+    [DataContract]
+    internal sealed record Event([property: DataMember] int Pdo) : Input;
+
+    // The application writes an object of its own.
+    [DataContract]
+    internal sealed record Set([property: DataMember] int Index, [property: DataMember] int Subindex, [property: DataMember] uint Value) : Input;
 
     [DataContract, KnownType(typeof(Wire)), KnownType(typeof(State)), KnownType(typeof(Refused)), KnownType(typeof(Sync))]
     internal abstract record Observation;
@@ -113,6 +122,14 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
                 {
                     refused = true;
                 }
+                break;
+            case Event internalEvent:
+                await Node.TriggerTpdoAsync(internalEvent.Pdo, stop).WithTimeoutAsync(SdoReplay.Guard);
+                break;
+            case Set set:
+                // Least significant byte first, in the size the object has.
+                int size = Node.ObjectDictionary.ReadRaw((ushort)set.Index, (byte)set.Subindex).Length;
+                Node.ObjectDictionary.WriteRaw((ushort)set.Index, (byte)set.Subindex, BitConverter.GetBytes(set.Value).AsSpan(0, size).ToArray());
                 break;
             case Command command:
                 Inject(CanFrame.Classic(0x000, SdoReplay.Bytes(command.Data)));
