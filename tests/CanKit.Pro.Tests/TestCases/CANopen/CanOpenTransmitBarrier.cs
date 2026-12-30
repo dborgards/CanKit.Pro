@@ -15,7 +15,13 @@ namespace CanKit.Pro.Tests.TestCases.CANopen;
 /// thread pool (<c>SendControlFrame</c>'s <c>Task.Run</c>) and the reservation is released once the
 /// driver call has returned. The barrier first runs two empty jobs through the actor, so every job
 /// queued before the call, and every job one of those queued in turn, has run and has reserved what
-/// it sends; then it waits until the node holds no reservation (<c>HasLssTransmitsInFlight</c>). On
+/// it sends; then it waits until the node holds no reservation (<c>HasLssTransmitsInFlight</c>) and
+/// no send has still to report how it ended (<c>HasUnreportedSendOutcomesForTests</c>, #762): an SDO
+/// client request reports that after it gave its reservation back, and the report is what posts
+/// the reaction to the actor — the transfer completed, the next request, the timeout armed. Two
+/// more empty jobs then run behind that reaction, and the round repeats until one has passed in
+/// which no send reported (<c>SendOutcomeReportsForTests</c>), since a reaction can send again and
+/// that send can report between two looks at what is in flight. On
 /// the virtual adapter (CanKit v0.5.6 <c>VirtualTransceiver.Transmit</c> →
 /// <c>VirtualBusHub.Broadcast</c>) the driver call delivers the frame to every other channel of the
 /// session, synchronously, through its <c>FrameObserved</c> handlers, before it returns. So when the
@@ -45,14 +51,31 @@ internal static class CanOpenTransmitBarrier
 
     internal static async Task DrainAsync(CanOpenNode node)
     {
-        await node.PostToActorAsync(() => { });
-        await node.PostToActorAsync(() => { });
         var deadline = DateTime.UtcNow + HangGuard;
-        while (node.HasLssTransmitsInFlight)
+        while (true)
         {
+            long reports = node.SendOutcomeReportsForTests;
+            await node.PostToActorAsync(() => { });
+            await node.PostToActorAsync(() => { });
+            while (node.HasLssTransmitsInFlight || node.HasUnreportedSendOutcomesForTests)
+            {
+                if (DateTime.UtcNow > deadline)
+                    throw new TimeoutException("Timed out waiting for the node's sends to drain.");
+                await Task.Delay(1);
+            }
+            // A send that reported its outcome has posted the reaction to the actor: the two jobs
+            // below run behind it. The reaction can send in turn, and that send can report before
+            // the check below sees it in flight (Bugbot on #763), so "nothing in flight" is not
+            // enough to leave on. The round is repeated until one has passed in which no send
+            // reported at all: then every reaction was posted before the round began and has run
+            // ahead of its first two jobs.
+            await node.PostToActorAsync(() => { });
+            await node.PostToActorAsync(() => { });
+            if (!node.HasLssTransmitsInFlight && !node.HasUnreportedSendOutcomesForTests
+                && node.SendOutcomeReportsForTests == reports)
+                return;
             if (DateTime.UtcNow > deadline)
                 throw new TimeoutException("Timed out waiting for the node's sends to drain.");
-            await Task.Delay(1);
         }
     }
 
