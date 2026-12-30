@@ -1042,7 +1042,9 @@ the previous toggle is dropped without an event and does not re-arm the life tim
 the preceding response then the new response is handled as if it was not received." The
 indication of a producer that stops alternating is therefore `NodeGuardingTimeout`, one life
 time after the last reply received. A boot-up from the producer resets the toggle baseline
-rather than counting as a reply.
+rather than counting as a reply. The polls keep a grid of one `guardTime` from the first one: a
+poll the node gets to late leaves at once and the next at its own time, and of several overdue
+polls one is sent, so a late poll does not move the ones after it.
 
 **Life guarding (producer side).** With `100Ch` (guard time) and `100Dh` (life time factor)
 both non-zero, the node supervises the master that guards it: guarding starts with the first

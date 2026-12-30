@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using CanKit.Abstractions.API.Can;
 using CanKit.Abstractions.API.Can.Definitions;
+using CanKit.Pro.Actor;
 using CanKit.Pro.CANopen.Nmt;
 using CanKit.Pro.Reliability;
 
@@ -46,8 +47,10 @@ internal sealed partial class CanOpenNode
         StopNodeGuardingConsumerCore(producerNodeId);
         var consumer = new NodeGuardingConsumer(producerNodeId, guardTime, lifeTimeFactor, retries, bootToken);
         _nodeGuardingConsumers[producerNodeId] = consumer;
-        // The first poll is queued immediately; subsequent polls run after guardTime.
+        // The first poll is queued immediately, and with it a new grid begins: the next poll is
+        // due one guard time from now, and every later one a guard time after the one before.
         SendNodeGuardingRtr(consumer);
+        consumer.PollDue = TickMath.DueAt(_actor.TimeSource.GetTimestamp(), guardTime, _actor.TimeSource.Frequency);
         ScheduleNodeGuardingPoll(consumer);
         consumer.LifeTimeDeadline = _deadlines.Arm(ScaleLifeTime(guardTime, lifeTimeFactor),
             () => OnNodeGuardingTimeout(producerNodeId));
@@ -76,10 +79,18 @@ internal sealed partial class CanOpenNode
     // =========================================================================================
     private void ScheduleNodeGuardingPoll(NodeGuardingConsumer consumer)
     {
-        // Subsequent polls are queued after each guardTime interval. The initial RTR
-        // is queued when the consumer starts; driver handoff runs off the actor.
+        // The poll at consumer.PollDue. CiA 301 §7.2.8.3.2.1 has the master poll "at regular
+        // time intervals", so the polls keep a grid of absolute due times: one that is handled
+        // late leaves at once and the next at its own time, and of several overdue ones a single
+        // poll is sent (#767). The actor takes a delay, so the place on the grid is turned into
+        // what is left until it; rounding that cannot add up, since the next place is counted
+        // from the due time and not from the handling. The initial RTR is queued when the
+        // consumer starts; driver handoff runs off the actor.
         var producer = consumer.ProducerNodeId;
-        consumer.PollHandle = _actor.Schedule(consumer.GuardTime, () =>
+        var time = _actor.TimeSource;
+        long due = consumer.PollDue;
+        long remaining = Math.Max(0, due - time.GetTimestamp());
+        consumer.PollHandle = _actor.Schedule(TickMath.RemainingFromTicks(remaining, time.Frequency), () =>
         {
             try
             {
@@ -97,6 +108,9 @@ internal sealed partial class CanOpenNode
                     && _nodeGuardingConsumers.TryGetValue(producer, out var still)
                     && ReferenceEquals(still, consumer))
                 {
+                    long period = Math.Max(1, TickMath.ToTicks(consumer.GuardTime, time.Frequency));
+                    long skipped = Math.Max(0, time.GetTimestamp() - due) / period;
+                    consumer.PollDue = due + ((skipped + 1) * period);
                     ScheduleNodeGuardingPoll(consumer);
                 }
             }
@@ -438,6 +452,9 @@ internal sealed partial class CanOpenNode
         public CancellationTokenSource? BootCancellation { get; }
         public CancellationToken PollCancellation { get; }
         public IDisposable? PollHandle { get; set; }
+
+        /// <summary>When the next poll is due, in ticks of the actor's time source.</summary>
+        public long PollDue { get; set; }
         public IDeadline? LifeTimeDeadline { get; set; }
         /// <summary>True after the first response that was accepted for life-time rearm.</summary>
         public bool HasSeenResponse { get; set; }

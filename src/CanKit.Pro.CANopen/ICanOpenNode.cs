@@ -643,6 +643,11 @@ public interface ICanOpenNode : IDisposable
     /// <c>guardTime × lifeTimeFactor</c> elapses without a valid response the node raises
     /// <see cref="NodeGuardingTimeout"/>. Replaces any existing consumer for the same peer.
     /// </summary>
+    /// <remarks>
+    /// The first RTR leaves at once, and the others keep a grid of one <paramref name="guardTime"/>
+    /// from there: a poll the node gets to late leaves at once and the next one at its own time,
+    /// and of several overdue polls one is sent. Starting the consumer again starts a new grid.
+    /// </remarks>
     void StartNodeGuardingConsumer(byte producerNodeId, TimeSpan guardTime, byte lifeTimeFactor);
 
     /// <summary>Stops the node-guarding consumer for <paramref name="producerNodeId"/>. No-op
