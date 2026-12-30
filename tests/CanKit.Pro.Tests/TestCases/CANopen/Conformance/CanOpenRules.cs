@@ -228,12 +228,12 @@ internal static class CanOpenRules
     private static ReplayRule MP(string id, string clause, string when, string act, string expect, string srs) =>
         new(id, RuleKind.Policy, "CiA 301", "4.2.0", clause, "NMT slave", when, act, expect, "None", srs);
 
-    private const string Nmt = "FR-CO-007", Hb = "FR-CO-008", Guard = "FR-CO-009";
+    private const string Nmt = "FR-CO-007", Hb = "FR-CO-008", Guard = "FR-CO-009", Life = "FR-CO-021", Behaviour = "FR-CO-011";
 
     // What CiA 301 v4.2.0 clause 7.2.8 and the state machine of clause 7.3.2 ask of an NMT slave:
     // node control, boot-up, heartbeat production and the response of node guarding. The NMT
     // master, the heartbeat consumer and the guarding master are roles of their own.
-    internal static readonly ReplayRegister NmtSlave = new("cia301.nmt.slave", 2,
+    internal static readonly ReplayRegister NmtSlave = new("cia301.nmt.slave", 3,
     [
         // State machine, clause 7.3.2 with Figure 48, and node control, clause 7.2.8.3.1.
         M("NMT.BOOT", "7.3.2.1, 7.2.8.3.3", "Power-on", "Observe the device",
@@ -277,11 +277,26 @@ internal static class CanOpenRules
             "0 in the first response, then alternating. Back to 0 after reset communication and after no other change of state", Guard),
         M("GUARD.EXCLUSIVE", "7.2.8.3.2.2", "Heartbeat producer time other than 0", "Send the remote frame of node guarding",
             "Not answered: with a producer time other than 0 the heartbeat protocol is the one in use", Guard),
-        M("GUARD.LIFE", "7.2.8.2.2.2, 7.2.8.3.2.1", "Guard time and life time factor set", "Stop polling",
-            "The life guarding event is indicated after the node life time", Guard,
-            excluded: "A local indication to the application with no frame of its own in this clause. CanOpenLifeGuardingAndNmtStateTests covers it"),
+        M("GUARD.LIFE", "7.2.8.2.2.2, 7.2.8.3.2.1", "Guard time and life time factor set, and the device has been polled", "Stop polling",
+            "The life guarding event is indicated as occurred when guard time x life time factor has passed since the last poll, not before", Life),
+        M("GUARD.LIFE.RESOLVED", "7.2.8.2.2.2", "The life guarding event has occurred", "Poll the device again",
+            "The poll is answered and the event is indicated as resolved. The node life time runs from that poll", Life),
+        M("GUARD.LIFE.OFF", "7.5.2.11, 7.5.2.12", "Guard time 0, or life time factor 0", "Poll the device, then stop polling",
+            "No life guarding event. The polls are answered all the same", Life),
+        M("GUARD.LIFE.OBJECTS", "7.5.2.11, 7.5.2.12", "Power-on", "Read 100Ch and 100Dh, and write them",
+            "Both are 0 and take a new value: the guard time in milliseconds as UNSIGNED16, the life time factor as UNSIGNED8", Life),
+        M("BEHAVIOUR.LIFE", "7.5.2.32 Table 63", "A device with the error behaviour object, Operational, life guarding running", "Stop polling",
+            "With the life guarding event the device enters Pre-operational with 00h, stays with 01h and enters Stopped with 02h", Behaviour),
 
         // CanKit.Pro's choices where the specification leaves one.
+        MP("P-LIFE.FIRST", "7.2.8.3.2.1 / OnGuardingPollReceived", "Guard time and life time factor set", "Do not poll the device at all",
+            "No life guarding event: the node life time starts with the first poll", Life),
+        MP("P-LIFE.ONCE", "7.2.8.2.2.2 / OnLifeGuardingExpired", "The life guarding event has occurred", "Let the polls stay away",
+            "The event is not repeated. The next poll resolves it", Life),
+        MP("P-LIFE.CHANGE", "7.5.2.11, 7.5.2.12 / ApplyLifeGuardingConfiguration", "Life guarding running", "Write another guard time or life time factor, or 0",
+            "The node life time runs anew with the new values from the write. With 0 life guarding ends, and an event that has occurred is dropped without being indicated as resolved", Life),
+        MP("P-BEHAVIOUR.LIFE.RESOLVED", "7.5.2.32 / OnGuardingPollReceived", "The device has left Operational for a life guarding event", "Poll the device again",
+            "The event is resolved and the state stays. Until then a command to Operational leads to the state 1029h names", Behaviour),
         MP("P-NMT.CS", "7.2.8.3.1 / HandleNmtCommand", "Pre-operational", "Receive a command specifier other than 1, 2, 128, 129 and 130",
             "Nothing changes and nothing is sent", Nmt),
         MP("P-NMT.LENGTH", "7.2.8.3.1 / HandleNmtCommand", "Pre-operational", "Receive a node control frame with one byte, or with three",
@@ -348,7 +363,7 @@ internal static class CanOpenRules
             excluded: "The adapter cannot tell an emergency that waits for its inhibit time from one in flight. CanOpenEmcyInhibitTests covers it"),
         E("BEHAVIOUR", "7.2.7.1, 7.5.2.32", "A communication error occurs", "Observe the NMT state",
             "The transition object 1029h names, Pre-operational by default",
-            excluded: "Needs a communication error. For the heartbeat event it is replayed as BEHAVIOUR.DEFAULT, BEHAVIOUR.NONE and BEHAVIOUR.STOPPED of cia301.heartbeat.consumer"),
+            excluded: "Needs a communication error. For the heartbeat event it is replayed as BEHAVIOUR.DEFAULT, BEHAVIOUR.NONE and BEHAVIOUR.STOPPED of cia301.heartbeat.consumer, for the life guarding event as BEHAVIOUR.LIFE of cia301.nmt.slave"),
 
         // CanKit.Pro's choices where the specification leaves one.
         EP("P-PENDING", "7.3.2.2.4 / SendEmcyAsync", "Errors reported in Stopped", "Leave Stopped",
@@ -840,8 +855,9 @@ internal static class CanOpenRules
             "Not indicated: the device takes it for its own"),
 
         // What the heartbeat event does to the device's own NMT state: clause 7.5.2.32 with the
-        // error behaviour object 1029h. The device has it with EnableErrorBehavior. Bus-off and
-        // the life guarding event, the other two sources the clause names, are not replayed here.
+        // error behaviour object 1029h. The device has it with EnableErrorBehavior. Of the other
+        // two sources the clause names, the life guarding event is replayed as BEHAVIOUR.LIFE of
+        // cia301.nmt.slave; bus-off is not replayed.
         HB("BEHAVIOUR.RECORD", "7.5.2.32", "A device with the error behaviour object, after power-on", "Read sub-index 00h and 01h of 1029h, and write sub-index 00h",
             "Sub-index 00h is 01h and cannot be written. Sub-index 01h, the communication error, is 00h"),
         HB("BEHAVIOUR.DEFAULT", "7.5.2.32 Table 63", "Operational, 1029h sub-index 01h at 00h", "Let a watched producer fall silent",
