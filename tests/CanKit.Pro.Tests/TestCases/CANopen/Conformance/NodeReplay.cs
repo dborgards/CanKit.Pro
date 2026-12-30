@@ -15,18 +15,23 @@ namespace CanKit.Pro.Tests.TestCases.CANopen.Conformance;
 
 // One CanOpenNode with node-ID 2Ah on a scripted bus with a manual clock. The script sends NMT
 // commands on 000h, data frames such as an SDO request, and remote frames, and it acts as the
-// application that reports an error, reports the event of a TPDO or writes one of its objects.
+// application that reports an error, reports the event of a TPDO or writes one of its objects,
+// and that is told about a SYNC and about its RPDOs.
 // Everything the node transmits is an observation, the boot-up message at power-on included: it
 // belongs to the first step.
 internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.Observation>
 {
     [DataContract, KnownType(typeof(Command)), KnownType(typeof(Receive)), KnownType(typeof(Poll)), KnownType(typeof(Advance)),
-        KnownType(typeof(Inspect)), KnownType(typeof(Raise)), KnownType(typeof(Event)), KnownType(typeof(Set))]
+        KnownType(typeof(Inspect)), KnownType(typeof(Raise)), KnownType(typeof(Event)), KnownType(typeof(Set)), KnownType(typeof(ReceiveExtended))]
     internal abstract record Input;
     [DataContract]
     internal sealed record Command([property: DataMember] string Data) : Input;
     [DataContract]
     internal sealed record Receive([property: DataMember] int Id, [property: DataMember] string Data) : Input;
+
+    // A data frame in the extended frame format, on a 29-bit CAN-ID.
+    [DataContract]
+    internal sealed record ReceiveExtended([property: DataMember] int Id, [property: DataMember] string Data) : Input;
 
     // A remote frame, as the node guarding protocol uses it.
     [DataContract]
@@ -50,7 +55,8 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     [DataContract]
     internal sealed record Set([property: DataMember] int Index, [property: DataMember] int Subindex, [property: DataMember] uint Value) : Input;
 
-    [DataContract, KnownType(typeof(Wire)), KnownType(typeof(State)), KnownType(typeof(Refused)), KnownType(typeof(Sync))]
+    [DataContract, KnownType(typeof(Wire)), KnownType(typeof(State)), KnownType(typeof(Refused)), KnownType(typeof(Sync)), KnownType(typeof(Rpdo)),
+        KnownType(typeof(RpdoTimeout))]
     internal abstract record Observation;
     [DataContract]
     internal sealed record Wire([property: DataMember] uint Id, [property: DataMember] string Data) : Observation
@@ -80,6 +86,20 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         public override string ToString() => Counter is { } counter ? $"SYNC {counter}" : "SYNC";
     }
 
+    // The node passed the data of an RPDO to the application, by the number of the RPDO.
+    [DataContract]
+    internal sealed record Rpdo([property: DataMember] int Pdo, [property: DataMember] string Data) : Observation
+    {
+        public override string ToString() => $"RPDO {Pdo} {Data}";
+    }
+
+    // The node told the application that an RPDO stayed away for longer than its event timer.
+    [DataContract]
+    internal sealed record RpdoTimeout([property: DataMember] int Pdo) : Observation
+    {
+        public override string ToString() => $"RPDO {Pdo} timeout";
+    }
+
     // The node whose heartbeat fences the receive path. It is reported in every NMT state, Stopped included.
     private const byte Witness = 0x7E;
 
@@ -87,6 +107,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     private readonly ControllableBus _bus = ControllableBus.EchoCapable(VirtualAdapterFixture.NewSession("cia301-node"));
     private readonly Channel<Wire> _wire = Channel.CreateUnbounded<Wire>();
     private readonly Channel<Sync> _syncs = Channel.CreateUnbounded<Sync>();
+    private readonly Channel<Observation> _pdos = Channel.CreateUnbounded<Observation>();
     private readonly SemaphoreSlim _fence = new(0);
 
     internal CanOpenNode Node { get; }
@@ -96,6 +117,8 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         _bus.OnTransmitting = frame => _wire.Writer.TryWrite(new Wire((uint)frame.ID, SdoReplay.Hex(frame.Data.ToArray())));
         Node = new CanOpenNode(new CanBusService(_bus), 0x2A, options ?? new CanOpenNodeOptions(), ownsService: true, timeSource: _clock);
         Node.SyncReceived += (_, e) => _syncs.Writer.TryWrite(new Sync(e.Counter));
+        Node.RpdoReceived += (_, e) => _pdos.Writer.TryWrite(new Rpdo(e.PdoIndex, SdoReplay.Hex(e.Payload)));
+        ((CanKit.Pro.CANopen.Pdo.ICanOpenPdoMonitoring)Node).RpdoTimeout += (_, e) => _pdos.Writer.TryWrite(new RpdoTimeout(e.PdoIndex));
         Node.HeartbeatReceived += (_, e) =>
         {
             if (e.ProducerNodeId == Witness) _fence.Release();
@@ -137,6 +160,9 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
             case Receive receive:
                 Inject(CanFrame.Classic(receive.Id, SdoReplay.Bytes(receive.Data)));
                 break;
+            case ReceiveExtended extended:
+                Inject(CanFrame.Classic(extended.Id, SdoReplay.Bytes(extended.Data), isExtendedFrame: true));
+                break;
             case Poll poll:
                 Inject(CanFrame.Classic(poll.Id, ReadOnlyMemory<byte>.Empty, isRemoteFrame: true));
                 break;
@@ -150,11 +176,12 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         await DrainAsync();
         await FenceAsync(stop);
         await DrainAsync();
-        // Frames in wire order, then the SYNCs the node took. The order between a frame and an
-        // indication is not observed.
+        // Frames in wire order, then the SYNCs the node took, then what it told the application
+        // about its RPDOs. The order between a frame and an indication is not observed.
         var result = new List<Observation>();
         while (_wire.Reader.TryRead(out var sent)) result.Add(sent);
         while (_syncs.Reader.TryRead(out var sync)) result.Add(sync);
+        while (_pdos.Reader.TryRead(out var pdo)) result.Add(pdo);
         if (refused) result.Add(new Refused());
         if (input is Inspect)
         {

@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
-using CanKit.Pro.CANopen;
 using CanKit.Pro.Tests.Infrastructure.Replay;
 using Xunit;
 using PdoStep = CanKit.Pro.Tests.Infrastructure.Replay.ReplayStep<CanKit.Pro.Tests.TestCases.CANopen.Conformance.NodeReplay.Input, CanKit.Pro.Tests.TestCases.CANopen.Conformance.NodeReplay.Observation>;
@@ -13,16 +12,7 @@ namespace CanKit.Pro.Tests.TestCases.CANopen.Conformance;
 // for the cia301.pdo.producer register. The node has node-ID 2Ah and lets its PDO parameters be
 // written; they are written by SDO on 62Ah and answered on 5AAh. TPDO 1 is used throughout, on
 // its CAN-ID 1AAh of the pre-defined connection set unless a vector says otherwise.
-//
-// The application's objects, with the values they start with:
-//   2000h:00 UNSIGNED8  11h        rw, mappable
-//   2001h:00 UNSIGNED16 2222h      rw, mappable
-//   2002h:00 UNSIGNED8  33h        rw, not mappable
-//   2004h:00 UNSIGNED32 44332211h  rw, mappable
-//   2005h:00 UNSIGNED32 88776655h  rw, mappable
-//   2006h:00 UNSIGNED8  66h        wo, mappable
-//   2007h:00 BOOLEAN    1          rw, mappable
-//   2008h:00 BOOLEAN    0          rw, mappable
+// The device and the application's objects are PdoReplayDevice's.
 public class Cia301PdoProducerReplayTests
 {
     private const uint Valid = 0x000001AA, NoRtr = 0x400001AA, Destroyed = 0x800001AA, Default = 0xC00001AA;
@@ -31,20 +21,7 @@ public class Cia301PdoProducerReplayTests
     // The PDO of the mapping 2000h + 2001h, which most vectors use.
     private const string Pdo = "112222";
 
-    private static NodeReplay Device(bool writable)
-    {
-        var replay = new NodeReplay(new CanOpenNodeOptions { WritableCommunicationParameters = writable });
-        var od = replay.Node.ObjectDictionary;
-        od.AddU8(0x2000, 0, 0x11, OdAccess.ReadWrite, pdoMappable: true);
-        od.AddU16(0x2001, 0, 0x2222, OdAccess.ReadWrite, pdoMappable: true);
-        od.AddU8(0x2002, 0, 0x33, OdAccess.ReadWrite, pdoMappable: false);
-        od.AddU32(0x2004, 0, 0x44332211, OdAccess.ReadWrite, pdoMappable: true);
-        od.AddU32(0x2005, 0, 0x88776655, OdAccess.ReadWrite, pdoMappable: true);
-        od.AddU8(0x2006, 0, 0x66, OdAccess.WriteOnly, pdoMappable: true);
-        od.AddRaw(0x2007, 0, OdDataType.Boolean, [1], OdAccess.ReadWrite, pdoMappable: true);
-        od.AddRaw(0x2008, 0, OdDataType.Boolean, [0], OdAccess.ReadWrite, pdoMappable: true);
-        return replay;
-    }
+    private static NodeReplay Device(bool writable) => PdoReplayDevice.Create(writable);
 
     // The watchdog is a guard against a hang and asserts nothing about time. Its default of 5 s is
     // meant for a vector of a few steps; the one that counts 240 SYNCs took longer than that on a
