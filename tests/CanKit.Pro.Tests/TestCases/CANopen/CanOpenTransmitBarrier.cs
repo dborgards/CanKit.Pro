@@ -19,7 +19,9 @@ namespace CanKit.Pro.Tests.TestCases.CANopen;
 /// no send has still to report how it ended (<c>HasUnreportedSendOutcomesForTests</c>, #762): an SDO
 /// client request reports that after it gave its reservation back, and the report is what posts
 /// the reaction to the actor — the transfer completed, the next request, the timeout armed. Two
-/// more empty jobs then run behind that reaction, and the round repeats while it sent again. On
+/// more empty jobs then run behind that reaction, and the round repeats until one has passed in
+/// which no send reported (<c>SendOutcomeReportsForTests</c>), since a reaction can send again and
+/// that send can report between two looks at what is in flight. On
 /// the virtual adapter (CanKit v0.5.6 <c>VirtualTransceiver.Transmit</c> →
 /// <c>VirtualBusHub.Broadcast</c>) the driver call delivers the frame to every other channel of the
 /// session, synchronously, through its <c>FrameObserved</c> handlers, before it returns. So when the
@@ -52,6 +54,7 @@ internal static class CanOpenTransmitBarrier
         var deadline = DateTime.UtcNow + HangGuard;
         while (true)
         {
+            long reports = node.SendOutcomeReportsForTests;
             await node.PostToActorAsync(() => { });
             await node.PostToActorAsync(() => { });
             while (node.HasLssTransmitsInFlight || node.HasUnreportedSendOutcomesForTests)
@@ -61,11 +64,18 @@ internal static class CanOpenTransmitBarrier
                 await Task.Delay(1);
             }
             // A send that reported its outcome has posted the reaction to the actor: the two jobs
-            // below run behind it. The reaction can send in turn, so the round is repeated until
-            // one finds nothing in flight after them.
+            // below run behind it. The reaction can send in turn, and that send can report before
+            // the check below sees it in flight (Bugbot on #763), so "nothing in flight" is not
+            // enough to leave on. The round is repeated until one has passed in which no send
+            // reported at all: then every reaction was posted before the round began and has run
+            // ahead of its first two jobs.
             await node.PostToActorAsync(() => { });
             await node.PostToActorAsync(() => { });
-            if (!node.HasLssTransmitsInFlight && !node.HasUnreportedSendOutcomesForTests) return;
+            if (!node.HasLssTransmitsInFlight && !node.HasUnreportedSendOutcomesForTests
+                && node.SendOutcomeReportsForTests == reports)
+                return;
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException("Timed out waiting for the node's sends to drain.");
         }
     }
 

@@ -2856,11 +2856,19 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
     // same pool thread; the report is what posts the reaction to the actor. For that moment
     // neither the reservation nor the actor's queue shows that something is still to come, and a
     // test that asks then how a transfer stands reads a finished one as pending (#762). Nothing
-    // in the node reads this.
+    // in the node reads these two.
     private int _unreportedSendOutcomes;
+    private long _sendOutcomeReports;
 
     /// <summary>True while a send has still to report its outcome; see <c>CanOpenTransmitBarrier</c>.</summary>
     internal bool HasUnreportedSendOutcomesForTests => Volatile.Read(ref _unreportedSendOutcomes) != 0;
+
+    /// <summary>
+    /// How many sends have reported their outcome so far. It only grows, and it has grown before
+    /// <see cref="HasUnreportedSendOutcomesForTests"/> turns false for that send, so a reader that
+    /// finds nothing unreported and this number unchanged knows that no report was made in between.
+    /// </summary>
+    internal long SendOutcomeReportsForTests => Interlocked.Read(ref _sendOutcomeReports);
 
     internal Task<bool> SendControlFrame(uint cobId, byte[] payload, CancellationToken cancellationToken = default,
         Action<CanOpenTransportException?>? onSendCompleted = null, bool rejectSuppression = false,
@@ -2934,7 +2942,11 @@ internal sealed partial class CanOpenNode : ICanOpenNode, IAsyncDisposable
                 if (onSendCompleted is not null)
                 {
                     try { onSendCompleted(failure); }
-                    finally { Interlocked.Decrement(ref _unreportedSendOutcomes); }
+                    finally
+                    {
+                        Interlocked.Increment(ref _sendOutcomeReports);
+                        Interlocked.Decrement(ref _unreportedSendOutcomes);
+                    }
                 }
             }
         });
