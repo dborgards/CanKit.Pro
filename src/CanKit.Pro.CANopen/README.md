@@ -999,8 +999,13 @@ See [the error-behavior contract](https://github.com/dborgards/CanKit.Pro/blob/m
 **Heartbeat.** The producer and the consumer are separate modules. `HeartbeatProducer` sends
 this node's heartbeat; `HeartbeatConsumer` watches other nodes. Neither module references the
 other. `1017h` ≠ 0 runs the producer. Each sub-index of `1016h` with a node-id in 1..127 and a
-non-zero time is a consumer whose timeout is armed immediately, so a producer that never
-appears is reported too. `HeartbeatReceived` reports a heartbeat or boot-up on `0x700 + id`
+non-zero time is a consumer. It monitors its producer from the first heartbeat it receives from
+it (CiA 301 §7.5.2.19): before that the state of the producer is unknown, and a node that never
+appears is not reported with `HeartbeatTimeout`. A master that has to notice a slave that does
+not start uses the boot procedure (`EnableBootErrorControl`). Before #760 the timeout was armed
+when the consumer was written. A new time for a producer that has been heard runs from the
+change; a consumer that was removed and written again waits for a heartbeat again.
+`HeartbeatReceived` reports a heartbeat or boot-up on `0x700 + id`
 whose state byte names an NMT state; a frame with a reserved state byte or with bit 7 set is
 not reported (#255, #266), and still counts as a sign of life for the consumer.
 

@@ -10,10 +10,15 @@ namespace CanKit.Pro.CANopen.Heartbeat;
 /// not know whether a <see cref="HeartbeatProducer"/> exists.
 /// </summary>
 /// <remarks>
-/// Actor loop only. Each watched node-id has its own deadline, armed as soon as the watch is
-/// installed, so a producer that never appears times out too. A received heartbeat rearms that
-/// one watch. <see cref="TimedOut"/> is the only signal; a flying master subscribes to it
-/// instead of sharing the producer's timer.
+/// Actor loop only. Each watched node-id has its own deadline. It is not armed when the watch is
+/// installed: CiA 301 v4.2.0 §7.5.2.19 starts the monitoring with the first heartbeat received
+/// from the producer, whose state is unknown until then (#760). So a producer that never
+/// appears is not reported here; waiting for a node to appear is the business of whoever boots
+/// it. Every received heartbeat rearms that one watch. A producer that has been heard stays
+/// known when the time of its watch is changed: the new time runs from the change, since a
+/// producer that falls silent at that very moment would otherwise never be reported.
+/// <see cref="TimedOut"/> is the only signal; a flying master subscribes to it instead of
+/// sharing the producer's timer.
 /// </remarks>
 internal interface IHeartbeatConsumer : IDisposable
 {
@@ -22,12 +27,24 @@ internal interface IHeartbeatConsumer : IDisposable
 
     /// <summary>
     /// Replaces the watch set. An entry whose node-id and timeout are unchanged keeps its
-    /// deadline. Everything else is cancelled, and each new entry is armed immediately.
+    /// deadline, or goes on waiting for its first heartbeat. An entry whose timeout changed
+    /// starts the new time now if its producer had been heard, and goes on waiting if not. A
+    /// node-id that was not watched before waits for the first heartbeat of its producer.
     /// </summary>
     void Replace(IReadOnlyDictionary<byte, TimeSpan> watches);
 
-    /// <summary>A heartbeat arrived from <paramref name="producerNodeId"/>. Rearms that watch when one exists.</summary>
+    /// <summary>
+    /// A heartbeat arrived from <paramref name="producerNodeId"/>. Starts that watch's time, or
+    /// starts it anew, when one exists.
+    /// </summary>
     void NoteReceived(byte producerNodeId);
+
+    /// <summary>
+    /// Starts the time of a watch that still waits for its first heartbeat, as that heartbeat
+    /// would: for a producer the caller knows to be on the bus by other means. A watch whose time
+    /// is running, or that has already timed out, is left as it is.
+    /// </summary>
+    void Start(byte producerNodeId);
 
     /// <summary>
     /// Raised on the actor when a watched producer stays silent for its timeout. The watch is
@@ -59,9 +76,14 @@ internal sealed class HeartbeatConsumer : IHeartbeatConsumer
             .Where(kv => !watches.TryGetValue(kv.Key, out var timeout) || timeout != kv.Value.Timeout)
             .Select(kv => kv.Key)
             .ToList();
+        var heard = new HashSet<byte>();
         foreach (var nodeId in stale)
         {
-            _watches[nodeId].Deadline?.Dispose();
+            if (_watches[nodeId].Deadline is { } deadline)
+            {
+                heard.Add(nodeId);
+                deadline.Dispose();
+            }
             _watches.Remove(nodeId);
         }
 
@@ -70,7 +92,7 @@ internal sealed class HeartbeatConsumer : IHeartbeatConsumer
             if (_watches.ContainsKey(kv.Key)) continue;
             var producer = kv.Key;
             var watch = new Watch(kv.Value);
-            watch.Deadline = _scheduler.Arm(kv.Value, () => OnMissed(producer));
+            if (heard.Contains(producer)) watch.Deadline = _scheduler.Arm(kv.Value, () => OnMissed(producer));
             _watches[producer] = watch;
         }
     }
@@ -84,6 +106,12 @@ internal sealed class HeartbeatConsumer : IHeartbeatConsumer
             deadline?.Dispose();
             watch.Deadline = _scheduler.Arm(watch.Timeout, () => OnMissed(producerNodeId));
         }
+    }
+
+    public void Start(byte producerNodeId)
+    {
+        if (!_watches.TryGetValue(producerNodeId, out var watch) || watch.Deadline is not null) return;
+        watch.Deadline = _scheduler.Arm(watch.Timeout, () => OnMissed(producerNodeId));
     }
 
     public void Dispose()

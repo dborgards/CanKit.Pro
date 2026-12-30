@@ -549,16 +549,27 @@ internal sealed partial class CanOpenNode
 
     // Standby watches the winner through the consumer module. An application consumer for that
     // node is left in place; its timeout is the same signal.
+    //
+    // The watch's time starts here and not with the winner's first heartbeat, as it would for
+    // a consumer of CiA 301 §7.5.2.19 (#760). This node has just heard the winner claim the
+    // bus, so its state is not unknown, and a winner that fails before its first heartbeat has
+    // to be noticed all the same: nobody else would start the next election.
     private void WatchActiveMaster(byte nodeId)
     {
         if (_flyingMasterHeartbeatTimeout is not { } timeout) return;
-        if (_flyingMasterInstalledWatch == nodeId) return;
-        ReleaseInstalledWatch();
-        if (_heartbeatConsumer.IsWatching(nodeId)) return;
-        // The public add clears ownership when the application writes this node. This call is
-        // the flying master itself, so the watch stays owned until the application replaces it.
-        AddHeartbeatConsumer(nodeId, timeout, releaseInstalledWatch: false);
-        _flyingMasterInstalledWatch = nodeId;
+        if (_flyingMasterInstalledWatch != nodeId)
+        {
+            ReleaseInstalledWatch();
+            if (!_heartbeatConsumer.IsWatching(nodeId))
+            {
+                // The public add clears ownership when the application writes this node. This call
+                // is the flying master itself, so the watch stays owned until the application
+                // replaces it.
+                AddHeartbeatConsumer(nodeId, timeout, releaseInstalledWatch: false);
+                _flyingMasterInstalledWatch = nodeId;
+            }
+        }
+        _heartbeatConsumer.Start(nodeId);
     }
 
     private void ReleaseInstalledWatch()

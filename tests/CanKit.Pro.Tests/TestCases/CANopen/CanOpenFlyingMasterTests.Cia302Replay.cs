@@ -178,6 +178,30 @@ public partial class CanOpenFlyingMasterTests
         await CheckAfterAsync(rig, 1, Role.Active, LeftId, 1, "073", "071 00-20", "000 82-00", "073", "072", "071 01-10");
     }
 
+    // #760. The application watches the winner with a consumer of its own, which the standby
+    // leaves in place. As a consumer of CiA 301 §7.5.2.19 it waits for the winner's first
+    // heartbeat: nothing is reported while the node is still detecting. Once this node stands by,
+    // it has heard the winner claim the bus, and the time runs from there, so a winner that never
+    // sends a heartbeat is lost one timeout after its claim.
+    [Fact]
+    public async Task A_Winner_That_Never_Sends_A_Heartbeat_Is_Lost_Under_The_Applications_Own_Consumer_Too()
+    {
+        using var rig = OpenMasterLossGate(out var gate);
+        rig.Node.AddHeartbeatConsumer(RightId, TimeSpan.FromMilliseconds(100));
+        StartCandidate(rig.Node, 1, timeoutMs: 100);
+        await CheckAfterAsync(rig, 40, Role.Detecting, null, null, "073");
+        await CheckAfterAsync(rig, 19, Role.Detecting, null, null, "073");
+        Transmit(rig.Peer, 0x071, 0, RightId);
+        await CheckAfterAsync(rig, 0, Role.Standby, RightId, 0, "073", "071 00-20");
+
+        // 59 ms after the consumer was registered. Its time has not been running since then.
+        await CheckAfterAsync(rig, 99, Role.Standby, RightId, 0, "073", "071 00-20");
+        gate.Entered.IsCompleted.Should().BeFalse();
+        await CheckAfterAsync(rig, 1, Role.Detecting, null, null, "073", "071 00-20");
+        gate.Entered.IsCompleted.Should().BeTrue();
+        await ReleaseHeldResetAsync(gate, rig.Node, rig.Witness);
+    }
+
     [Theory]
     [InlineData(0, "071 00-20", Role.Standby)]
     [InlineData(2, "071 02-20", Role.Delaying)]
