@@ -131,7 +131,8 @@ internal static class CanOpenTransmitBarrier
     /// step that waits — for its inhibit time, for the node to leave Stopped, for a boot-up held by a
     /// test seam — keeps the chain from completing, and the hang guard ends the wait with a
     /// <see cref="TimeoutException"/>: assert that such an EMCY was not sent by its own state
-    /// instead. The guard asserts nothing about time.
+    /// instead, or use <see cref="DrainEmcyOrWaitAsync"/>, which tells the wait. The guard asserts
+    /// nothing about time.
     /// </remarks>
     internal static async Task DrainEmcyAsync(CanOpenNode node)
     {
@@ -148,6 +149,62 @@ internal static class CanOpenTransmitBarrier
         }
         await DrainAsync(node);
     }
+
+    /// <summary>
+    /// <see cref="DrainEmcyAsync"/> for a node whose EMCYs may stand in a wait that only a later
+    /// step ends: the inhibit time of object 1015h, or Stopped. Returns <see langword="false"/> once
+    /// the chain has run out, as <see cref="DrainEmcyAsync"/> does, and <see langword="true"/> once
+    /// its first unfinished step stands in that wait.
+    /// </summary>
+    /// <remarks>
+    /// The two are told apart by the node's own state, read on the actor: the wait is a field the
+    /// actor sets where a step begins to wait and clears where it wakes it. A step between the two —
+    /// woken, or its predecessor sent, and on its way back to the actor — is neither; the barrier
+    /// looks again until it is one of them. The steps of the chain run one after the other and the
+    /// one before has recorded its send by the time the next begins, so a chain that waits has
+    /// nothing in flight ahead of the wait. Nothing here reads a clock but the hang guard.
+    /// <para>
+    /// <c>CanOpenEmcyWaitBarrierTests</c> pins the two answers on the states that can be held: a
+    /// wait for the inhibit time, a wait in Stopped, and a chain that ran out. The state between
+    /// them lasts for one trip through the thread pool and has no seam to hold it; that the barrier
+    /// does not take it for a wait rests on the field being read where it is written, on the actor.
+    /// </para>
+    /// </remarks>
+    internal static async Task<bool> DrainEmcyOrWaitAsync(CanOpenNode node)
+    {
+        await DrainAsync(node);
+        var deadline = DateTime.UtcNow + HangGuard;
+        Task? last = null;
+        while (true)
+        {
+            Task? current = null;
+            bool waits = false;
+            await node.PostToActorAsync(() =>
+            {
+                current = node.EmcySendChainForTests;
+                waits = EmcyWait.GetValue(node) is not null;
+            });
+            if (waits)
+            {
+                await DrainAsync(node);
+                return true;
+            }
+            if (current!.IsCompleted)
+            {
+                if (ReferenceEquals(current, last)) break;
+                last = current;
+                continue;
+            }
+            if (DateTime.UtcNow > deadline) throw new TimeoutException("Timed out waiting for the EMCY chain.");
+            await Task.WhenAny(current, Task.Delay(1));
+        }
+        await DrainAsync(node);
+        return false;
+    }
+
+    private static readonly System.Reflection.FieldInfo EmcyWait =
+        typeof(CanOpenNode).GetField("_emcyInhibitWait", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+        ?? throw new MissingFieldException(nameof(CanOpenNode), "_emcyInhibitWait");
 
     /// <summary>
     /// The barrier before asserting which boot-up and heartbeat messages were sent.
