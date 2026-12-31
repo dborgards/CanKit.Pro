@@ -233,7 +233,7 @@ internal static class CanOpenRules
     // What CiA 301 v4.2.0 clause 7.2.8 and the state machine of clause 7.3.2 ask of an NMT slave:
     // node control, boot-up, heartbeat production and the response of node guarding. The NMT
     // master, the heartbeat consumer and the guarding master are roles of their own.
-    internal static readonly ReplayRegister NmtSlave = new("cia301.nmt.slave", 4,
+    internal static readonly ReplayRegister NmtSlave = new("cia301.nmt.slave", 5,
     [
         // State machine, clause 7.3.2 with Figure 48, and node control, clause 7.2.8.3.1.
         M("NMT.BOOT", "7.3.2.1, 7.2.8.3.3", "Power-on", "Observe the device",
@@ -266,8 +266,8 @@ internal static class CanOpenRules
         M("HB.CYCLE", "7.2.8.3.2.2, 7.5.2.20", "Heartbeat producer time set to a value in milliseconds", "Let that time pass, repeatedly",
             "One heartbeat per producer time", Hb),
         M("HB.OFF", "7.5.2.20", "Heartbeat producer time 0, or set back to 0", "Let time pass", "No heartbeat", Hb),
-        M("HB.START", "7.2.8.3.2.2", "A device that starts with a heartbeat producer time other than 0", "Power-on",
-            "The boot-up message counts as the first heartbeat: the cycle counts from it, and the next heartbeat of the cycle follows one producer time later", Hb),
+        M("HB.START", "7.2.8.3.2.2", "A device that starts with a heartbeat producer time other than 0", "Power-on, or a reset of the communication or of the node",
+            "The boot-up message stands alone and counts as the first heartbeat: the cycle counts from it, and the next heartbeat follows one producer time later", Hb),
 
         // Node guarding, clause 7.2.8.3.2.1.
         M("GUARD.RESPONSE", "7.2.8.3.2.1", "Heartbeat producer time 0", "Send a remote frame on 700h + node-ID",
@@ -300,9 +300,6 @@ internal static class CanOpenRules
             "Nothing changes and nothing is sent", Nmt),
         MP("P-NMT.LENGTH", "7.2.8.3.1 / HandleNmtCommand", "Pre-operational", "Receive a node control frame with one byte, or with three",
             "One byte is ignored. Of a longer frame the first two bytes are taken", Nmt),
-        // #780: the same transition is followed by a heartbeat after a reset and by none at power-on.
-        MP("P-HB.START.RESET", "7.2.8.3.2.2 / EnterPreOperationalFromReset", "A device that starts with a heartbeat producer time other than 0", "Reset the communication or the node",
-            "The heartbeat with Pre-operational follows the boot-up at once, as after every other change of state, P-HB.CHANGE. The cycle counts from the boot-up. At power-on the boot-up stands alone", Hb),
         MP("P-HB.FIRST", "7.2.8.3.2.2 / 1017h", "Heartbeat producer time written by SDO", "Observe when the first heartbeat leaves",
             "One producer time after the write, not with it", Hb),
         MP("P-HB.LATE", "7.2.8.3.2.2 / HeartbeatProducer", "Heartbeat producer time set", "Handle a tick late, by less than a producer time or by several",

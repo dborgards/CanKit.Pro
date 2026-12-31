@@ -236,8 +236,8 @@ public class Cia401ProcessTests
         var sinceReset = rig.Payloads(Cia401Rig.Heartbeat).Skip(before).Select(p => p[0]).ToList();
         int bootUp = sinceReset.IndexOf(0x00);
         bootUp.Should().BeGreaterThanOrEqualTo(0, "the reset's boot-up was seen");
-        sinceReset.Skip(bootUp).Should().Equal(new byte[] { 0x00, 0x7F, 0x04 },
-            "the boot-up first, the heartbeat of Pre-operational that follows it with 1017h set, then Stopped (CiA 401-1 §6.2.4)");
+        sinceReset.Skip(bootUp).Should().Equal(new byte[] { 0x00, 0x04 },
+            "the boot-up first, which with 1017h set is the first heartbeat (#780), then Stopped (CiA 401-1 §6.2.4)");
         rig.Device.OutputsInErrorState.Should().BeTrue();
         rig.Device.ReadDigitalOutputs(1).Should().Be(0x00, "6206h FFh puts every output to 6207h, 00h");
     }

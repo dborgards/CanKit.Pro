@@ -1128,15 +1128,15 @@ internal sealed partial class CanOpenNode
     {
         var previous = _state;
         _state = NmtState.PreOperational;
-        // Boot-up (0x00) first; a heartbeat with the new state follows only when the producer is
-        // active, in which case §7.2.8.3.2.2 regards the boot-up as its first heartbeat — and the
-        // producer's cycle restarts from it: the restore armed the tick before the application's
-        // hook ran, so a tick that became due meanwhile would otherwise fire right behind this.
-        // Re-armed before the frames are ordered, for the same reason the guarding reply arms
-        // its life time first (#141): a frame on the wire implies the timer behind it is set.
+        // The boot-up (0x00) alone, as at power-on. With the producer active, CiA 301 v4.2.0
+        // §7.2.8.3.2.2 regards it as the first heartbeat, so none with the new state follows it
+        // (#780) and the producer's cycle restarts from it: the restore armed the tick before the
+        // application's hook ran, so a tick that became due meanwhile would otherwise fire right
+        // behind this. Re-armed before the frame is ordered, for the same reason the guarding
+        // reply arms its life time first (#141): a frame on the wire implies the timer behind it
+        // is set.
         _heartbeatProducer.RestartCycle();
         var bootUp = EmitHeartbeat(0x00);
-        if (_heartbeatProducer.Interval > TimeSpan.Zero) _ = EmitHeartbeat((byte)NmtState.PreOperational);
         // What a profile raised in Initialisation, from a reset's callbacks or while an LSS slave
         // waited for its node-id: ahead of anything the monitoring started below reports.
         ReleaseProfileEmcysAfterBootUp(bootUp);
