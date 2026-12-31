@@ -1008,6 +1008,102 @@ internal static class CanOpenRules
             "Nothing is sent. Only the sequence 46h to 4Bh is taken as one request"),
     ]);
 
+    private const string LssMasterSrs = "FR-CO-047";
+
+    private static ReplayRule LM(string id, string clause, string when, string act, string expect) =>
+        new(id, RuleKind.Normative, "CiA 305", "3.0.0", clause, "LSS master", when, act, expect, "None", LssMasterSrs);
+
+    private static ReplayRule LMP(string id, string clause, string when, string act, string expect) =>
+        new(id, RuleKind.Policy, "CiA 305", "3.0.0", clause, "LSS master", when, act, expect, "None", LssMasterSrs);
+
+    // What CiA 305 v3.0.0 with its corrigendum 1 asks of an LSS master, written from the
+    // specification. The application calls a service; the rules say what the master sends for it
+    // and what it tells the application for what comes back.
+    internal static readonly ReplayRegister LssMaster = new("cia305.lss.master", 1,
+    [
+        // Messages, clauses 4.5 and 7.3.
+        LM("MSG.FORMAT", "6.1, 7.3", "Any service", "Observe the requests",
+            "CAN-ID 7E5h in base format with eight bytes, the command specifier first, every number least significant byte first and every reserved byte zero"),
+        LM("MSG.INVALID", "4.5, 7.3", "A confirmed service waits for its response", "A message with fewer than eight bytes, in extended format or on another CAN-ID arrives",
+            "The message is ignored and the service keeps waiting"),
+
+        // Switch state, clauses 6.3 and 7.4.
+        LM("SW.GLOBAL", "6.3.2, 7.4.1", "Any state", "Switch state global to LSS configuration, or to LSS waiting",
+            "One request with cs = 04h and mode 01h, or 00h. The service is not confirmed and returns when the request is sent"),
+        LM("SW.SELECTIVE", "6.3.3, 7.4.2", "An LSS address", "Switch state selective",
+            "Four requests with cs = 40h to 43h: vendor-ID, product code, revision number, serial number. The response with cs = 44h confirms the service"),
+
+        // Configuration, clauses 6.4 and 7.5.
+        LM("CFG.NODE-ID", "6.4.2, 7.5.1", "A node-ID", "Configure node-ID",
+            "One request with cs = 11h and the node-ID. The response with cs = 11h confirms it; its error code and specific error go to the application"),
+        LM("CFG.BIT-TIMING", "6.4.3, 7.5.2", "A table selector and a table index", "Configure bit timing parameters",
+            "One request with cs = 13h, the selector and the index. The response with cs = 13h confirms it; its error code and specific error go to the application"),
+        LM("CFG.ACTIVATE", "6.4.4, 7.5.3", "A switch delay in milliseconds", "Activate bit timing parameters",
+            "One request with cs = 15h and the delay, least significant byte first. The service is not confirmed"),
+        LM("CFG.STORE", "6.4.5, 7.5.4", "Any state", "Store configuration",
+            "One request with cs = 17h. The response with cs = 17h confirms it; its error code and specific error go to the application"),
+
+        // Inquiry, clauses 6.5 and 7.6.
+        LM("INQ.ADDRESS", "6.5.2, 7.6.1", "Any state", "Inquire the vendor-ID, the product code, the revision number or the serial number",
+            "One request with cs = 5Ah, 5Bh, 5Ch or 5Dh. The response with the same cs carries the number, which goes to the application"),
+        LM("INQ.NODE-ID", "6.5.3, 7.6.2", "Any state", "Inquire node-ID",
+            "One request with cs = 5Eh. The response with cs = 5Eh carries the node-ID, which goes to the application"),
+
+        // Identification, clauses 6.6 and 7.7.
+        LM("ID.REMOTE", "6.6.2, 6.6.3, 7.7.1, 7.7.2", "A vendor-ID, a product code and a range of revision and serial numbers", "LSS identify remote slave",
+            "Six requests with cs = 46h to 4Bh: vendor-ID, product code, revision low, revision high, serial low, serial high. A message with cs = 4Fh says that a slave matches"),
+        LM("ID.NONCONFIGURED", "6.6.4, 6.6.5, 7.7.3, 7.7.4", "Any state", "LSS identify non-configured remote slave",
+            "One request with cs = 4Ch. A message with cs = 50h says that a slave has no node-ID"),
+
+        // Fastscan, clauses 6.7 and 7.7.5 with Figures 25 to 27.
+        LM("FS.FORMAT", "6.7.2, 7.7.5", "A Fastscan", "Observe the requests",
+            "cs = 51h, then IDNumber least significant byte first, BitCheck, LSSSub and LSSNext"),
+        LM("FS.RESET", "6.7.2 Figure 22, 6.7.3", "A Fastscan", "Start it",
+            "The first request has BitCheck 80h. Without a response there is no unconfigured slave and the scan ends"),
+        LM("FS.BITS", "6.7.2, 6.7.3 Figure 26", "A slave answered the first request", "Determine one LSS number",
+            "One request for each bit from 31 down to 0, with the bits decided so far in IDNumber. A response leaves the bit 0, none sets it to 1. Among several slaves the smaller number is found"),
+        LM("FS.COMPLETE", "6.7.3, Figure 26", "The 32 bits of an LSS number are determined", "Observe the next request",
+            "The complete number with BitCheck 0, always, whether the last bit is 1 or not: 33 requests for a number"),
+        LM("FS.NEXT", "6.7.2 Figure 21, 6.7.3 Figure 25", "A Fastscan", "Observe LSSSub and LSSNext",
+            "The 32 bit cycles name their own number as LSSNext. The complete number names the number that follows, and the slave goes on to it only then"),
+        LM("FS.ORDER", "6.7.3 Figure 27", "A Fastscan", "Observe the order of the numbers",
+            "Vendor-ID, product code, revision number, serial number: LSSSub 0, 1, 2, 3"),
+        LM("FS.LAST", "6.7.3 with corrigendum 1", "The serial number is determined", "Observe the last request",
+            "The complete serial number with BitCheck 0, LSSSub 3 and LSSNext 0. The scan has found the slave, which is in LSS configuration without switch state selective"),
+
+        // What the text leaves to the implementation.
+        LMP("P-TIMEOUT", "Annex A.2 / LssMasterOptions.ResponseTimeout", "A confirmed service", "No response arrives",
+            "A timeout for the application after the response timeout, 1 s unless set, and not before. A timeout is no confirmation"),
+        LMP("P-RESPONSE.OTHER", "7.2 / ReceiveRequiredAsync", "A confirmed service waits for its response", "A message with another command specifier arrives",
+            "It is not the confirmation, and the service keeps waiting"),
+        LMP("P-RESPONSE.EARLY", "Annex A.2 / SendAsync", "No service is in progress", "A response arrives, then its service is called",
+            "What arrived before the request is not its confirmation"),
+        LMP("P-RESPONSE.LATE", "Annex A.2 / SendAsync", "A confirmed service ended with a timeout", "Its response arrives afterwards, then a service is called",
+            "The late response confirms neither the service that follows nor the same service called again"),
+        LMP("P-SELECTIVE.NONE", "6.3.3 / ILssMaster.SwitchStateSelectiveAsync", "Switch state selective", "No response arrives",
+            "After the response timeout the application is told that no slave matched, not that the service timed out"),
+        LMP("P-NODE-ID.AS-GIVEN", "7.5.1 / ILssMaster.ConfigureNodeIdAsync", "A node-ID the protocol reserves", "Configure node-ID",
+            "The value is sent as given, for the slave to judge with its error code"),
+        LMP("P-GLOBAL.MODE", "7.4.1 / SwitchStateGlobalAsync", "A mode other than waiting or configuration", "Switch state global",
+            "The service is refused and nothing is sent"),
+        LMP("P-INQ.WHOLE", "6.5.2 / ILssMaster.InquireAddressAsync", "Any state", "Inquire the whole LSS address",
+            "The four inquiries in the order of the address, each after the response to the one before, as one service"),
+        LMP("P-IDENTIFY.WINDOW", "Annex A.3.3.2 / LssMasterOptions.IdentificationTimeout", "An identify service", "Slaves answer, or none does",
+            "The service lasts the whole identification window, 100 ms unless set, and tells at its end whether any slave answered. Several answers are one, and the answer of the other identify service is none"),
+        LMP("P-ACTIVATE.PERIODS", "6.4.4 Figure 15 / ActivateBitTimingAsync", "A switch delay", "Activate bit timing parameters",
+            "The service returns when both switch delay periods have passed, and at once for a delay of 0. Nothing is sent in between"),
+        LMP("P-ACTIVATE.WAITING", "6.4.4, 8.5.2 / ActivateBitTimingAsync", "A switch delay and a master that does not change its own bit rate", "Activate bit timing parameters and ask for the return to LSS waiting",
+            "Switch state global to waiting goes out right behind the activation, before the first period ends. With a delay of 0 and no bit rate the service is refused"),
+        LMP("P-FS.WINDOW", "Annex A.3.3.3 / LssMasterOptions.FastscanTimeout, FastscanCycleTime", "A Fastscan", "A slave answers a request, or none does",
+            "Every request has the whole response window, 50 ms unless set, also after a response. The next request follows the cycle time later, 1 ms unless set"),
+        LMP("P-FS.NO-MATCH", "6.7.3, annex A.3.5 / LssFastscanResult.NoMatch", "A Fastscan", "No slave answers the complete number",
+            "The scan ends there. The application is told that nothing matched, with the numbers found before"),
+        LMP("P-FS.KNOWN", "6.7.1, annex A.3.4 / LssFastscanRequest", "Parts of the LSS address are known", "Fastscan with a known prefix, a known number, or a number left out",
+            "A known prefix is checked in one request and only the remaining bits are determined. A known number is sent complete at once. A number left out is not requested, and the last number requested ends the scan with LSSNext 0"),
+        LMP("P-FS.REFUSED", "6.7.1 / ValidateFastscan", "A Fastscan that leaves out the vendor-ID or more than two numbers", "Start it",
+            "The service is refused and nothing is sent"),
+    ]);
+
     // A strict subset of cia304-srdo-replay.md, not yet checked against the text of EN 50325-5.
     internal static readonly ReplayRegister Srdo = new("cia304.passive.single", 1,
     [
