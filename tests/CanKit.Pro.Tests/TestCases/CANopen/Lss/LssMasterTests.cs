@@ -889,7 +889,7 @@ public class LssMasterTests : IClassFixture<VirtualAdapterFixture>
         found.Succeeded.Should().BeTrue();
         found.Address.Should().Be(address);
         slave.State.Should().Be(LssState.Configuration);
-        requests[0].Should().Be((0u, (byte)LssCommand.FastscanReset, (byte)0, (byte)0), "the scan starts by resetting every slave");
+        requests[0].Should().Be((0u, LssCommand.FastscanReset, (byte)0, (byte)0), "the scan starts by resetting every slave");
         requests.Should().HaveCount(1 + 4 * 33);
         for (byte number = 0; number < 4; number++)
         {
