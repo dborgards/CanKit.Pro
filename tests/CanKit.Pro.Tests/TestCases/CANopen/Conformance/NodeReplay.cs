@@ -206,12 +206,12 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
 
     internal CanOpenNode Node { get; }
 
-    internal NodeReplay(CanOpenNodeOptions? options = null)
+    internal NodeReplay(CanOpenNodeOptions? options = null, CanOpenDeviceDescription? description = null)
     {
         _bus.OnTransmitting = frame => _wire.Writer.TryWrite(frame.IsRemoteFrame
             ? new Remote((uint)frame.ID)
             : new Wire((uint)frame.ID, SdoReplay.Hex(frame.Data.ToArray())));
-        Node = new CanOpenNode(new CanBusService(_bus), 0x2A, options ?? new CanOpenNodeOptions(), ownsService: true, timeSource: _clock);
+        Node = new CanOpenNode(new CanBusService(_bus), 0x2A, options ?? new CanOpenNodeOptions(), ownsService: true, timeSource: _clock, description: description);
         Node.SyncReceived += (_, e) => _syncs.Writer.TryWrite(new Sync(e.Counter));
         Node.RpdoReceived += (_, e) => _pdos.Writer.TryWrite(new Rpdo(e.PdoIndex, SdoReplay.Hex(e.Payload)));
         ((CanKit.Pro.CANopen.Pdo.ICanOpenPdoMonitoring)Node).RpdoTimeout += (_, e) => _pdos.Writer.TryWrite(new RpdoTimeout(e.PdoIndex));
