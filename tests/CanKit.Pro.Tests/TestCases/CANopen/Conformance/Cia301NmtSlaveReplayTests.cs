@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Threading.Tasks;
+using CanKit.Pro.CANopen;
 using CanKit.Pro.Tests.Infrastructure.Replay;
 using Xunit;
 using NmtStep = CanKit.Pro.Tests.Infrastructure.Replay.ReplayStep<CanKit.Pro.Tests.TestCases.CANopen.Conformance.NodeReplay.Input, CanKit.Pro.Tests.TestCases.CANopen.Conformance.NodeReplay.Observation>;
@@ -298,5 +299,86 @@ public class Cia301NmtSlaveReplayTests
         await RunBehaving("P-BEHAVIOUR.LIFE.RESOLVED", "stopped-answers-no-sdo-but-the-poll", Seq(Guarded, Class(2), Cmd(Start), Guard("05"),
             Wait(300, Life(NodeReplay.LifeGuarding.Occurred)), Polled("84", Life(NodeReplay.LifeGuarding.Resolved)).Act(), Is(State.Stopped),
             Cmd(Start).Check(), Is(State.Operational)));
+    }
+
+    // A device whose description gives 1017h the value 100 ms, so that it starts with a heartbeat
+    // producer time. Everything else is the default dictionary.
+    private const string HeartbeatFromTheStart = """
+        [FileInfo]
+        FileName=heartbeat-start.eds
+        FileVersion=1
+        FileRevision=0
+        EDSVersion=4.0
+        Description=Starts with a heartbeat producer time
+        CreationTime=10:00AM
+        CreationDate=12-31-2026
+        CreatedBy=CanKit.Pro tests
+
+        [DeviceInfo]
+        VendorName=CanKit.Pro
+        VendorNumber=0
+        ProductName=Heartbeat start
+        ProductNumber=0
+        RevisionNumber=0
+        BaudRate_500=1
+        SimpleBootUpSlave=1
+        Granularity=8
+        NrOfRXPDO=0
+        NrOfTXPDO=0
+
+        [MandatoryObjects]
+        SupportedObjects=1
+        1=0x1000
+
+        [1000]
+        ParameterName=Device type
+        ObjectType=0x7
+        DataType=0x0007
+        AccessType=ro
+        DefaultValue=0
+        PDOMapping=0
+
+        [OptionalObjects]
+        SupportedObjects=1
+        1=0x1017
+
+        [1017]
+        ParameterName=Producer heartbeat time
+        ObjectType=0x7
+        DataType=0x0006
+        AccessType=rw
+        DefaultValue=100
+        PDOMapping=0
+        """;
+
+    private static Task RunFromTheStart(string rule, string vector, params NmtStep[] steps) =>
+        ReplayRunner.RunAsync(CanOpenRules.NmtSlave, rule, vector,
+            () => new NodeReplay(description: CanOpenDeviceDescription.ParseEds(HeartbeatFromTheStart)), steps);
+
+    [Fact]
+    public async Task The_Boot_Up_Message_Counts_As_The_First_Heartbeat()
+    {
+        await RunFromTheStart("HB.START", "power-on", PowerOn.Act(), ReadHeartbeat(100).Check(), Tick(99).Check(), Tick(1, InPreOperational).Check(),
+            Tick(99).Check(), Tick(1, InPreOperational).Check());
+        // The heartbeat that announces the change is P-HB.CHANGE; the cycle still counts from the boot-up.
+        await RunFromTheStart("HB.START", "started-before-the-first", PowerOn.Act(), Tick(40).Act(), Cmd(Start, On72A(InOperational)).Act(), Tick(59).Check(),
+            Tick(1, InOperational).Check());
+        await RunFromTheStart("HB.START", "stopped-before-the-first", PowerOn.Act(), Tick(99).Act(), Cmd(Stop, On72A(InStopped)).Act(), Tick(1, InStopped).Check(),
+            Tick(99).Check(), Tick(1, InStopped).Check());
+    }
+
+    [Theory]
+    [InlineData("reset-communication", ResetCommunication)]
+    [InlineData("reset-node", ResetNode)]
+    public async Task After_A_Reset_A_Heartbeat_Follows_The_Boot_Up_At_Once(string vector, string command)
+    {
+        await RunFromTheStart("P-HB.START.RESET", vector, PowerOn, Tick(140, InPreOperational), Cmd(command, BootUp, On72A(InPreOperational)).Act(),
+            Tick(99).Check(), Tick(1, InPreOperational).Check(), Tick(99).Check(), Tick(1, InPreOperational).Check());
+        await RunFromTheStart("P-HB.START.RESET", vector + "-from-operational", PowerOn, Cmd(Start, On72A(InOperational)), Tick(100, InOperational),
+            Cmd(command, BootUp, On72A(InPreOperational)).Act(), Is(State.PreOperational), Tick(99).Check(), Tick(1, InPreOperational).Check());
+        await RunFromTheStart("P-HB.START.RESET", vector + "-with-another-time-written", PowerOn, Heartbeat(30), Tick(30, InPreOperational),
+            Cmd(command, BootUp, On72A(InPreOperational)).Act(), ReadHeartbeat(100).Check(), Tick(99).Check(), Tick(1, InPreOperational).Check());
+        await RunFromTheStart("P-HB.START.RESET", vector + "-twice", PowerOn, Tick(140, InPreOperational), Cmd(command, BootUp, On72A(InPreOperational)).Act(),
+            Cmd(command, BootUp, On72A(InPreOperational)).Act(), Tick(99).Check(), Tick(1, InPreOperational).Check());
     }
 }
