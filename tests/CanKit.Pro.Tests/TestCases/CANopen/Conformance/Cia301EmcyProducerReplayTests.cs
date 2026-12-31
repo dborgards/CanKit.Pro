@@ -249,9 +249,7 @@ public class Cia301EmcyProducerReplayTests
     private const string Current = "1023030000000000", Voltage = "1032050000000000", BootUp = "00";
 
     // Expedited download of two bytes to 1015h:00h, in multiples of 100 microseconds.
-    private static EmcyStep Inhibit(ushort units, params string[] emergencies) =>
-        new(new NodeReplay.Receive(0x62A, $"2B151000{units & 0xFF:X2}{units >> 8:X2}0000"),
-            new[] { On(0x5AA, "6015100000000000") }.Concat(emergencies.Select(data => On(0x0AA, data))).ToArray());
+    private static EmcyStep Inhibit(ushort units) => Sdo($"2B151000{units & 0xFF:X2}{units >> 8:X2}0000", "6015100000000000");
 
     private static EmcyStep ReadInhibit(ushort units) => Sdo("4015100000000000", $"4B151000{units & 0xFF:X2}{units >> 8:X2}0000");
 
@@ -310,13 +308,20 @@ public class Cia301EmcyProducerReplayTests
         await RunOn(Inhibiting, "P-INHIBIT.PROMPT", "long-after", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Wait(60000), Raise(0x2310, 0x03, Current).Act());
     }
 
+    // Where the new value lets the one that waits leave at once, the application writes it in its
+    // own dictionary. Written by SDO, the response and the emergency object would leave from one
+    // step, and nothing orders two frames of different kinds (#782). The SDO path is replayed where
+    // nothing leaves with the write.
+    private static EmcyStep InhibitLocally(ushort units, params string[] emergencies) =>
+        new(new NodeReplay.Set(0x1015, 0, units), emergencies.Select(data => On(0x0AA, data)).ToArray());
+
     [Fact]
     public async Task A_New_Inhibit_Time_Counts_For_The_One_That_Waits()
     {
         await RunOn(Inhibiting, "P-INHIBIT.CHANGE", "to-0", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Wait(4),
-            Inhibit(0, Current).Act(), Wait(100).Check());
+            InhibitLocally(0, Current).Act(), ReadInhibit(0).Check(), Wait(100).Check());
         await RunOn(Inhibiting, "P-INHIBIT.CHANGE", "shorter-and-passed", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Wait(6),
-            Inhibit(50, Current).Act(), Wait(100).Check());
+            InhibitLocally(50, Current).Act(), ReadInhibit(50).Check(), Wait(100).Check());
         await RunOn(Inhibiting, "P-INHIBIT.CHANGE", "shorter-and-not-passed", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Wait(4),
             Inhibit(50).Act(), Wait(1, Current).Check());
         await RunOn(Inhibiting, "P-INHIBIT.CHANGE", "longer", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Wait(6),
