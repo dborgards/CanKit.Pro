@@ -367,18 +367,19 @@ public class Cia301NmtSlaveReplayTests
             Tick(99).Check(), Tick(1, InStopped).Check());
     }
 
+    // #780: a reset is followed by the boot-up alone, as power-on is.
     [Theory]
     [InlineData("reset-communication", ResetCommunication)]
     [InlineData("reset-node", ResetNode)]
-    public async Task After_A_Reset_A_Heartbeat_Follows_The_Boot_Up_At_Once(string vector, string command)
+    public async Task After_A_Reset_The_Boot_Up_Message_Counts_As_The_First_Heartbeat_Too(string vector, string command)
     {
-        await RunFromTheStart("P-HB.START.RESET", vector, PowerOn, Tick(140, InPreOperational), Cmd(command, BootUp, On72A(InPreOperational)).Act(),
+        await RunFromTheStart("HB.START", vector, PowerOn, Tick(140, InPreOperational), Cmd(command, BootUp).Act(),
             Tick(99).Check(), Tick(1, InPreOperational).Check(), Tick(99).Check(), Tick(1, InPreOperational).Check());
-        await RunFromTheStart("P-HB.START.RESET", vector + "-from-operational", PowerOn, Cmd(Start, On72A(InOperational)), Tick(100, InOperational),
-            Cmd(command, BootUp, On72A(InPreOperational)).Act(), Is(State.PreOperational), Tick(99).Check(), Tick(1, InPreOperational).Check());
-        await RunFromTheStart("P-HB.START.RESET", vector + "-with-another-time-written", PowerOn, Heartbeat(30), Tick(30, InPreOperational),
-            Cmd(command, BootUp, On72A(InPreOperational)).Act(), ReadHeartbeat(100).Check(), Tick(99).Check(), Tick(1, InPreOperational).Check());
-        await RunFromTheStart("P-HB.START.RESET", vector + "-twice", PowerOn, Tick(140, InPreOperational), Cmd(command, BootUp, On72A(InPreOperational)).Act(),
-            Cmd(command, BootUp, On72A(InPreOperational)).Act(), Tick(99).Check(), Tick(1, InPreOperational).Check());
+        await RunFromTheStart("HB.START", vector + "-from-operational", PowerOn, Cmd(Start, On72A(InOperational)), Tick(100, InOperational),
+            Cmd(command, BootUp).Act(), Is(State.PreOperational), Tick(99).Check(), Tick(1, InPreOperational).Check());
+        await RunFromTheStart("HB.START", vector + "-with-another-time-written", PowerOn, Heartbeat(30), Tick(30, InPreOperational),
+            Cmd(command, BootUp).Act(), ReadHeartbeat(100).Check(), Tick(99).Check(), Tick(1, InPreOperational).Check());
+        await RunFromTheStart("HB.START", vector + "-twice", PowerOn, Tick(140, InPreOperational), Cmd(command, BootUp).Act(),
+            Cmd(command, BootUp).Act(), Tick(99).Check(), Tick(1, InPreOperational).Check());
     }
 }

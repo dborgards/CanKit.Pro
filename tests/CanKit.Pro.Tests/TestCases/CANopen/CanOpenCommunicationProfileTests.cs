@@ -1151,18 +1151,16 @@ public class CanOpenCommunicationProfileTests : IClassFixture<VirtualAdapterFixt
         bus.TransmitCount.Should().Be(transmitsBefore + 1, "a tick due while the boot-up is unconfirmed waits behind it");
 
         bus.DeferredEchoes.ReleaseNext().Should().BeTrue();                                   // boot-up confirmed
-        await bus.DeferredEchoes.WaitForEnqueuedAsync(enqueuedBefore + 2, ShortTimeout);      // the Pre-operational heartbeat
-        bus.DeferredEchoes.ReleaseNext().Should().BeTrue();
-        await bus.DeferredEchoes.WaitForEnqueuedAsync(enqueuedBefore + 3, ShortTimeout);      // the tick, one interval after the boot-up
+        await bus.DeferredEchoes.WaitForEnqueuedAsync(enqueuedBefore + 2, ShortTimeout);      // the tick, one interval after the boot-up
         bus.DeferredEchoes.ReleaseNext().Should().BeTrue();
         await pendingTick.WithTimeoutAsync(ShortTimeout);
         await SettleAsync();
         await slave.PostToActorAsync(() => slave.HeartbeatSendChain.Should().BeSameAs(pendingTick,
             "settling the completed chain queued no additional heartbeat"));
-        bus.DeferredEchoes.Enqueued.Should().Be(enqueuedBefore + 3,
+        bus.DeferredEchoes.Enqueued.Should().Be(enqueuedBefore + 2,
             "one tick: the one due during the hook was replaced by the restarted cycle's, not fired in addition to it");
-        lock (wire) wire.Should().Equal(new byte[] { 0x00, (byte)NmtState.PreOperational, (byte)NmtState.PreOperational },
-            "boot-up, the state heartbeat, then the producer's cycle restarted from the boot-up");
+        lock (wire) wire.Should().Equal(new byte[] { 0x00, (byte)NmtState.PreOperational },
+            "the boot-up, which is the first heartbeat (#780), then the producer's cycle restarted from it");
     }
 
     // FR-CO-019 (#133 review) — a handler that throws does not stop the reset: the exception is

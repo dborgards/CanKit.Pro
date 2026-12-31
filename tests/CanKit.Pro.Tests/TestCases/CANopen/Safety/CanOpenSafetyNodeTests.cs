@@ -1615,10 +1615,10 @@ public class CanOpenSafetyNodeTests : IClassFixture<VirtualAdapterFixture>
         safety.GetSrdoState(1).Reason.Should().Be(SrdoInvalidReason.NotOperational);
         int pairs = wire.Count(cob1);
         Advance(clock, node, TimeSpan.FromMilliseconds(100));
-        // The first Pre-Operational heartbeat is the one the reset sends after the boot-up; the
-        // second is the cyclic tick RestartCycle made due 100 ms after the reset: a witness that
-        // the actor ran every refresh cycle inside the advance, not a wire-order guarantee.
-        await wire.WaitForStateCountAsync(heartbeat, NmtState.PreOperational, 2);
+        // The reset sends its boot-up alone (#780). The Pre-Operational heartbeat is the cyclic
+        // tick RestartCycle made due 100 ms after the reset: a witness that the actor ran every
+        // refresh cycle inside the advance, not a wire-order guarantee.
+        await wire.WaitForStateCountAsync(heartbeat, NmtState.PreOperational, 1);
         await AwaitSrdoChainAsync((CanOpenNode)node); // the wire-order witness, see Tampered_Checksum_…
         wire.Count(cob1).Should().Be(pairs, "the node is Pre-Operational after the reset");
         safety.GetSrdoState(1).Reason.Should().Be(SrdoInvalidReason.NotOperational);
