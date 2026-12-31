@@ -46,7 +46,10 @@ public class Cia305LssSlaveReplayTests
     private static LssStep Tx(string request, params string[] responses) =>
         new(new LssReplay.Master(request), responses.Select(Answer).ToArray());
 
-    private static LssStep TxAny(string request, params LssReplay.Observation[] sent) => new(new LssReplay.Master(request), sent);
+    // A request answered by frames of two kinds: the LSS response and the boot-up message of a
+    // slave that has just been given its node-ID. They leave on different paths and the slave does
+    // not order them, so the step expects both and leaves their order open (#784).
+    private static LssStep TxAny(string request, params LssReplay.Observation[] sent) => new LssStep(new LssReplay.Master(request), sent).InAnyOrder();
 
     private static LssStep Nmt(string command, params LssReplay.Observation[] sent) => new(new LssReplay.Nmt(command), sent);
 

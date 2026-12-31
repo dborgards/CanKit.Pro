@@ -308,10 +308,9 @@ public class Cia301EmcyProducerReplayTests
         await RunOn(Inhibiting, "P-INHIBIT.PROMPT", "long-after", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Wait(60000), Raise(0x2310, 0x03, Current).Act());
     }
 
-    // Where the new value lets the one that waits leave at once, the application writes it in its
-    // own dictionary. Written by SDO, the response and the emergency object would leave from one
-    // step, and nothing orders two frames of different kinds (#782). The SDO path is replayed where
-    // nothing leaves with the write.
+    // The application writes the object in its own dictionary: no response, the emergency object
+    // alone. Written by SDO, the response and the emergency object leave from one step, and nothing
+    // orders two frames of different kinds (#782); those vectors leave the order open.
     private static EmcyStep InhibitLocally(ushort units, params string[] emergencies) =>
         new(new NodeReplay.Set(0x1015, 0, units), emergencies.Select(data => On(0x0AA, data)).ToArray());
 
@@ -326,6 +325,18 @@ public class Cia301EmcyProducerReplayTests
             Inhibit(50).Act(), Wait(1, Current).Check());
         await RunOn(Inhibiting, "P-INHIBIT.CHANGE", "longer", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Wait(6),
             Inhibit(200).Act(), Wait(4).Check(), Wait(9).Check(), Wait(1, Current).Check());
+    }
+
+    // The same written by SDO, the immediate path: the response and the emergency object leave from
+    // one step. Each is expected exactly once; their order is left open, because nothing orders two
+    // frames of different kinds (#782).
+    [Fact]
+    public async Task A_New_Inhibit_Time_Written_By_Sdo_Releases_The_One_That_Waits()
+    {
+        await RunOn(Inhibiting, "P-INHIBIT.CHANGE", "to-0-by-sdo", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Wait(4),
+            new EmcyStep(new NodeReplay.Receive(0x62A, "2B15100000000000"), On(0x5AA, "6015100000000000"), On(0x0AA, Current)).InAnyOrder().Act(), Wait(100).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.CHANGE", "shorter-and-passed-by-sdo", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Wait(6),
+            new EmcyStep(new NodeReplay.Receive(0x62A, "2B15100032000000"), On(0x5AA, "6015100000000000"), On(0x0AA, Current)).InAnyOrder().Act(), Wait(100).Check());
     }
 
     [Fact]

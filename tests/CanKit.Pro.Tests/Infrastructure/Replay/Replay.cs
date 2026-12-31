@@ -30,6 +30,14 @@ internal sealed record ReplayStep<TInput, TObservation>(
     internal ReplayStep<TInput, TObservation> Act() => this with { Phase = ReplayPhase.Act };
 
     internal ReplayStep<TInput, TObservation> Check() => this with { Phase = ReplayPhase.Expect };
+
+    // The observations of the step in any order, each as often as it is listed. For a step whose
+    // observations are of kinds the device under test does not order among themselves: two frames
+    // that leave on different paths, say. What is ordered stays in a step of its own (#784).
+    [DataMember]
+    internal bool AnyOrder { get; init; }
+
+    internal ReplayStep<TInput, TObservation> InAnyOrder() => this with { AnyOrder = true };
 }
 
 [DataContract]
@@ -68,6 +76,33 @@ internal static class ReplayPaths
 
 internal static class ReplayRunner
 {
+    // Where the observations of a step first differ from what it expects, counted from 1, and how.
+    // Null when they agree.
+    private static (int At, string Text)? Difference<TInput, TObservation>(ReplayStep<TInput, TObservation> step, TObservation[] actual)
+    {
+        var equal = EqualityComparer<TObservation>.Default;
+        var expected = step.Expected;
+        if (!step.AnyOrder)
+        {
+            int j = 0;
+            while (j < expected.Length && j < actual.Length && equal.Equals(expected[j], actual[j])) j++;
+            if (j == expected.Length && j == actual.Length) return null;
+            return (j + 1, j == actual.Length ? $"missing {expected[j]}" :
+                j == expected.Length ? $"unexpected {actual[j]}" : $"expected {expected[j]}, got {actual[j]}");
+        }
+
+        // Each observation takes one of the expected ones still open. The first that finds none is
+        // the difference; if all found one, the first expected one left over is.
+        var open = expected.ToList();
+        for (int j = 0; j < actual.Length; j++)
+        {
+            int partner = open.FindIndex(candidate => equal.Equals(candidate, actual[j]));
+            if (partner < 0) return (j + 1, $"unexpected {actual[j]}");
+            open.RemoveAt(partner);
+        }
+        return open.Count == 0 ? null : (actual.Length + 1, $"missing {open[0]}");
+    }
+
     // How long a cancelled adapter may take to unwind. A hang guard like the watchdog, it asserts nothing about time.
     private static readonly TimeSpan Unwind = TimeSpan.FromSeconds(5);
 
@@ -80,6 +115,8 @@ internal static class ReplayRunner
         if (string.IsNullOrWhiteSpace(vector) || steps.Length == 0) throw new ArgumentException("Empty replay.");
         if (steps.Zip(steps.Skip(1), (earlier, later) => earlier.Phase > later.Phase).Any(backwards => backwards))
             throw new ArgumentException("Expected the precondition steps, then the action, then the checks.");
+        if (steps.Any(s => s.AnyOrder && s.Expected.Length < 2))
+            throw new ArgumentException("A step with fewer than two observations has no order to leave open.");
         log ??= ReplayLog.Shared;
 
         // A vector exercises its rule once the action has been applied and compared. A difference
@@ -107,16 +144,9 @@ internal static class ReplayRunner
                     token.ThrowIfCancellationRequested();
                     Volatile.Write(ref step, i + 1);
                     var actual = await adapter.ApplyAsync(script[i].Input, token);
-                    var expected = script[i].Expected;
-                    int j = 0;
-                    while (j < expected.Length && j < actual.Length &&
-                        EqualityComparer<TObservation>.Default.Equals(expected[j], actual[j])) j++;
-                    if (j == expected.Length && j == actual.Length) continue;
-
-                    string difference = j == actual.Length ? $"missing {expected[j]}" :
-                        j == expected.Length ? $"unexpected {actual[j]}" : $"expected {expected[j]}, got {actual[j]}";
+                    if (Difference(script[i], actual) is not { } found) continue;
                     failure = new ReplayFailure<TInput, TObservation>(register.Scope, register.Version, rule, vector,
-                        script.Take(i + 1).ToArray(), i + 1, j + 1, difference, actual);
+                        script.Take(i + 1).ToArray(), i + 1, found.At, found.Text, actual);
                 }
             }
             catch (Exception) when (failure != null)
