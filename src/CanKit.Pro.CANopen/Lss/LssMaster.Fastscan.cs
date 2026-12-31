@@ -59,22 +59,17 @@ internal sealed partial class LssMaster
             // so index always lands on a number that is scanned and the loop returns on LSSNext 0.
             int next = index + 1;
             while (next < 4 && fields[next].Mode == LssFastscanFieldMode.Skip) next++;
-            // The last confirmation uses LSSNext 0, which is what switches the slave that matched
-            // the whole address into configuration (§6.7.3, annex A.3.5). Bit 0 of this field is
-            // sent with that same LSSNext. For every earlier field that value is the next field,
-            // not 0, so a slave that treats BitCheck 0 and LSSNext 0 as the switch stays in the scan.
+            // CiA 305 §6.7.3: after the bit cycles the complete number is sent once more, always,
+            // whether its last bit is 1 or not (#787). That request alone carries the LSSNext of
+            // the number that follows, and 0 for the last one, which is what switches the slave
+            // that matched the whole address into configuration (§6.7.3 with its corrigendum 1). Every
+            // request before it names this number as LSSNext, so a slave stays on it until here.
             byte lssNext = next >= 4 ? (byte)0 : (byte)next;
-            var scanned = await ScanFieldAsync(fields[index], (byte)index, lssNext, cancellationToken)
+            var scanned = await ScanFieldAsync(fields[index], (byte)index, cancellationToken)
                 .ConfigureAwait(false);
             if (!scanned.Matched)
                 return LssFastscanResult.NoMatch(AddressFrom(found));
-            // Bit 0 already carried this field's confirmation LSSNext (annex A.3.5). A slave
-            // that answered has stored that LSSNext as its position, or has switched into
-            // configuration when the value was 0, and will not answer the same frame again.
-            // A slave whose least significant bit is 1 did not answer, so it is still on this
-            // field and the complete number is sent once more (§6.7.3).
-            if (!scanned.Bit0Acknowledged
-                && !await ProbeAsync(scanned.Id, 0, (byte)index, lssNext, cancellationToken).ConfigureAwait(false))
+            if (!await ProbeAsync(scanned.Id, 0, (byte)index, lssNext, cancellationToken).ConfigureAwait(false))
                 return LssFastscanResult.NoMatch(AddressFrom(found));
             found[index] = scanned.Id;
             if (lssNext == 0)
@@ -83,8 +78,7 @@ internal sealed partial class LssMaster
         }
     }
 
-    private async Task<FieldScan> ScanFieldAsync(LssFastscanField field, byte lssSub, byte lssNextAtBit0,
-        CancellationToken cancellationToken)
+    private async Task<FieldScan> ScanFieldAsync(LssFastscanField field, byte lssSub, CancellationToken cancellationToken)
     {
         if (field.Mode == LssFastscanFieldMode.Match || field.KnownHighBitCount == 32)
             return FieldScan.Hit(field.Value);
@@ -108,38 +102,29 @@ internal sealed partial class LssMaster
         // The mask of the next step includes every bit already decided, so a slave that missed an
         // earlier bit cannot answer a later one. Slaves are not dropped on a single miss: the
         // "no response, set the bit" step has to reach the same slaves.
-        // Bit 0 is sent with the LSSNext of the following confirmation (annex A.3.5). For the
-        // vendor-id that value is the next field, never 0: BitCheck 0 together with LSSNext 0 is
-        // the completion that switches the slave, and sending it while the vendor-id is still
-        // being decided would leave the scan with nobody answering the later fields. An
-        // acknowledgement of bit 0 means the slave has already taken that LSSNext.
-        bool bit0Acknowledged = false;
+        // Bit 0 is a bit cycle like the others: LSSNext names this number, so a slave that
+        // acknowledges it stays on the number and answers the complete number that follows.
         for (int bit = firstUnknownBit; bit >= 0; bit--)
         {
-            byte lssNext = bit == 0 ? lssNextAtBit0 : lssSub;
-            if (!await ProbeAsync(id, (byte)bit, lssSub, lssNext, cancellationToken).ConfigureAwait(false))
+            if (!await ProbeAsync(id, (byte)bit, lssSub, lssSub, cancellationToken).ConfigureAwait(false))
                 id |= 1u << bit;
-            else if (bit == 0)
-                bit0Acknowledged = true;
         }
-        return FieldScan.Hit(id, bit0Acknowledged);
+        return FieldScan.Hit(id);
     }
 
     private readonly struct FieldScan
     {
-        private FieldScan(bool matched, uint id, bool bit0Acknowledged)
+        private FieldScan(bool matched, uint id)
         {
             Matched = matched;
             Id = id;
-            Bit0Acknowledged = bit0Acknowledged;
         }
 
         public bool Matched { get; }
         public uint Id { get; }
-        public bool Bit0Acknowledged { get; }
 
-        public static FieldScan Hit(uint id, bool bit0Acknowledged = false) => new(true, id, bit0Acknowledged);
-        public static FieldScan Miss() => new(false, 0, false);
+        public static FieldScan Hit(uint id) => new(true, id);
+        public static FieldScan Miss() => new(false, 0);
     }
 
     private async Task<bool> ProbeAsync(uint idNumber, byte bitCheck, byte lssSub, byte lssNext,

@@ -860,14 +860,133 @@ public class LssMasterTests : IClassFixture<VirtualAdapterFixture>
     [Fact]
     public async Task Fastscan_Finds_An_Address_Whose_Every_Field_Has_Bit_Zero_Clear()
     {
-        // BitCheck 0 and LSSNext 0 is the switch into configuration. The vendor-id's own bit 0
-        // must not be probed with that pair, including when every field really is zero.
+        // Every bit cycle is acknowledged, bit 0 included, and the complete number follows all the
+        // same (CiA 305 §6.7.3). The vendor-id's bit 0 goes out with LSSSub 0 and LSSNext 0, which
+        // by Figure 25 does not switch the slave: only the last message of the scan does.
         using var rig = new ClockedLssRig(Quick());
         var slave = rig.Add(new LssAddress(0, 0, 0, 0));
         var found = await rig.RunAsync(rig.Master.FastscanAsync());
         found.Succeeded.Should().BeTrue();
         found.Address.Should().Be(new LssAddress(0, 0, 0, 0));
         slave.State.Should().Be(LssState.Configuration);
+    }
+
+    // #787, CiA 305 §6.7.3 and Figure 26: 32 bit cycles and then the complete number, always.
+    // What the last bit is makes no difference to the number of requests.
+    [Theory]
+    [InlineData(0x11223344u, 0x55667788u, 0x00010002u, 0x0A0B0C0Eu)]
+    [InlineData(0x11223345u, 0x55667789u, 0x00010003u, 0x0A0B0C0Du)]
+    [InlineData(0x00000000u, 0xFFFFFFFFu, 0x00000001u, 0xFFFFFFFEu)]
+    public async Task Fastscan_Sends_33_Requests_For_Every_Lss_Number(uint vendor, uint product, uint revision, uint serial)
+    {
+        using var rig = new ClockedLssRig(Quick());
+        var address = new LssAddress(vendor, product, revision, serial);
+        var slave = rig.Add(address);
+        var requests = RecordFastscan(rig);
+
+        var found = await rig.RunAsync(rig.Master.FastscanAsync());
+
+        found.Succeeded.Should().BeTrue();
+        found.Address.Should().Be(address);
+        slave.State.Should().Be(LssState.Configuration);
+        requests[0].Should().Be((0u, LssCommand.FastscanReset, (byte)0, (byte)0), "the scan starts by resetting every slave");
+        requests.Should().HaveCount(1 + 4 * 33);
+        for (byte number = 0; number < 4; number++)
+        {
+            var cycles = requests.Skip(1 + number * 33).Take(33).ToArray();
+            cycles.Take(32).Select(r => r.BitCheck).Should().Equal(Enumerable.Range(0, 32).Select(bit => (byte)(31 - bit)),
+                "bits 31 to 0 are determined in 32 cycles");
+            cycles.Take(32).Should().OnlyContain(r => r.LssSub == number && r.LssNext == number,
+                "a bit cycle names its own number as the next one, so that a slave stays on it");
+            byte next = number == 3 ? (byte)0 : (byte)(number + 1);
+            cycles[32].Should().Be((address[number], (byte)0, number, next),
+                "cycle 33 is the complete number, and it alone moves the slave on");
+        }
+    }
+
+    [Fact]
+    public async Task Fastscan_With_A_Known_Prefix_A_Match_And_A_Skip_Closes_Every_Number_With_The_Complete_One()
+    {
+        using var rig = new ClockedLssRig(Quick());
+        var address = new LssAddress(0x11223344, 0x54731234, 0x00010001, 0x0A0B0C0E);
+        var slave = rig.Add(address);
+        var requests = RecordFastscan(rig);
+
+        var found = await rig.RunAsync(rig.Master.FastscanAsync(new LssFastscanRequest
+        {
+            ProductCode = new LssFastscanField { Value = 0x54730000, KnownHighBitCount = 16 },
+            RevisionNumber = new LssFastscanField { Mode = LssFastscanFieldMode.Match, Value = 0x00010001 },
+            SerialNumber = new LssFastscanField { Mode = LssFastscanFieldMode.Skip },
+        }));
+
+        found.Succeeded.Should().BeTrue();
+        slave.State.Should().Be(LssState.Configuration);
+        // Reset, 33 for the vendor-id, the prefix and 16 bits and the complete product code, and
+        // the one request that matches the revision number and ends the scan.
+        requests.Should().HaveCount(1 + 33 + (1 + 16 + 1) + 1);
+        requests[33].Should().Be((0x11223344u, (byte)0, (byte)0, (byte)1));
+        requests[34].Should().Be((0x54730000u, (byte)16, (byte)1, (byte)1), "annex A.3.4: the known bits in one request");
+        requests[51].Should().Be((0x54731234u, (byte)0, (byte)1, (byte)2));
+        requests[52].Should().Be((0x00010001u, (byte)0, (byte)2, (byte)0), "the last number that is not skipped ends the scan with LSSNext 0");
+    }
+
+    // #787: the complete number closes a scan among slaves that differ in exactly the bit the
+    // closing request is about. Only the slave found switches, and each later scan finds the next.
+    [Fact]
+    public async Task Fastscan_Among_Mixed_Slaves_Switches_Only_The_One_It_Found_Then_Finds_The_Next()
+    {
+        using var rig = new ClockedLssRig(Quick());
+        var master = rig.Master;
+        var even = new LssAddress(0x11223344, 0x55667788, 0x00010002, 0x0A0B0C0E);
+        var odd = new LssAddress(0x11223344, 0x55667788, 0x00010002, 0x0A0B0C0F);
+        var other = new LssAddress(0x11223345, 0, 0, 0);
+        var a = rig.Add(even);
+        var b = rig.Add(odd);
+        var c = rig.Add(other);
+        // The smallest address of all, but it has a node-ID and takes no part.
+        var configured = rig.Add(new LssAddress(0, 0, 0, 0), nodeId: 5);
+        var requests = RecordFastscan(rig);
+
+        async Task FindsAsync(LssAddress expected, ScriptedLssSlave found, byte nodeId)
+        {
+            requests.Clear();
+            var result = await rig.RunAsync(master.FastscanAsync());
+            result.Succeeded.Should().BeTrue();
+            result.Address.Should().Be(expected);
+            requests.Should().HaveCount(1 + 4 * 33);
+            new[] { a, b, c, configured }.Where(slave => slave.State == LssState.Configuration).Should().Equal(found);
+            (await master.ConfigureNodeIdAsync(nodeId)).Succeeded.Should().BeTrue();
+            await master.SwitchStateGlobalAsync(LssState.Waiting);
+            await WaitUntilAsync(() => found.State == LssState.Waiting);
+        }
+
+        // Bit 0 of the serial number: the even one acknowledges the bit cycle, both are still on
+        // the number, and the complete number is answered by the even one alone.
+        await FindsAsync(even, a, 0x21);
+        // Now nobody acknowledges bit 0, the bit is set, and the complete number finds the odd one.
+        await FindsAsync(odd, b, 0x22);
+        // The vendor-id's bit 0 decides between nobody else: one slave is left.
+        await FindsAsync(other, c, 0x23);
+
+        requests.Clear();
+        (await rig.RunAsync(master.FastscanAsync())).Status.Should().Be(LssFastscanStatus.NoUnconfiguredSlave);
+        requests.Should().ContainSingle("the configured slave does not answer the reset");
+        configured.State.Should().Be(LssState.Waiting);
+        (a.PendingNodeId, b.PendingNodeId, c.PendingNodeId).Should().Be(((byte)0x21, (byte)0x22, (byte)0x23));
+    }
+
+    private static List<(uint IdNumber, byte BitCheck, byte LssSub, byte LssNext)> RecordFastscan(ClockedLssRig rig)
+    {
+        var requests = new List<(uint, byte, byte, byte)>();
+        var send = rig.Service.Send;
+        rig.Service.Send = frame =>
+        {
+            var data = frame.Data.ToArray();
+            if (data[0] == LssCommand.Fastscan)
+                lock (requests) requests.Add((LssFrames.ReadU32(data), data[5], data[6], data[7]));
+            return send(frame);
+        };
+        return requests;
     }
 
     private static async Task EnterConfigurationAsync(Rig rig)

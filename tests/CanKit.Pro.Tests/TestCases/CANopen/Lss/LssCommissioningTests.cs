@@ -857,6 +857,37 @@ public class LssCommissioningTests : IClassFixture<VirtualAdapterFixture>
     }
 
     /// <summary>Adds one unconfigured slave per address to a virtual-clock rig, like <c>Bench.Unconfigured</c>.</summary>
+    // #787: the same against CanOpenNode slaves. The vendor-id ends in bit 0 = 0, so its bit cycle
+    // for bit 0 goes out with BitCheck 0, LSSSub 0 and LSSNext 0, which must not switch a slave
+    // (CiA 305 Figure 25); the serial numbers differ in bit 0 alone.
+    [Fact]
+    public async Task A_Scan_Among_Real_Slaves_That_Differ_In_Bit_0_Finds_Each_In_Order()
+    {
+        using var rig = new ClockedLssNodeRig(Quick());
+        var even = new LssAddress(0x11223344, 1, 1, 0x0A0B0C0E);
+        var odd = new LssAddress(0x11223344, 1, 1, 0x0A0B0C0F);
+        var other = new LssAddress(0x11223345, 1, 1, 0);
+        var nodes = Unconfigured(rig, null, odd, other, even);
+        var configured = rig.Add(nodeId: 5);
+        SetIdentity(configured, new LssAddress(0, 1, 1, 0));
+
+        var assigned = await rig.RunAsync(new LssCommissioning(rig.Master).ScanUnconfiguredAsync(new LssUnconfiguredScan
+        {
+            Fastscan = new LssFastscanRequest
+            {
+                ProductCode = new LssFastscanField { Mode = LssFastscanFieldMode.Match, Value = 1 },
+                RevisionNumber = new LssFastscanField { Mode = LssFastscanFieldMode.Match, Value = 1 },
+            },
+            AssignFromNodeId = 0x21,
+        }));
+
+        assigned.Stop.Should().Be(LssScanStop.NoUnconfiguredSlave);
+        assigned.Slaves.Select(slave => slave.Address).Should().Equal(even, odd, other);
+        assigned.Slaves.Select(slave => slave.NodeId).Should().Equal((byte)0x21, (byte)0x22, (byte)0x23);
+        nodes.Select(node => node.NodeId).Should().Equal((byte)0x22, (byte)0x23, (byte)0x21);
+        configured.NodeId.Should().Be(5);
+    }
+
     private static ICanOpenNode[] Unconfigured(ClockedLssNodeRig rig, ILssConfigurationStore? store,
         params LssAddress[] addresses)
     {
