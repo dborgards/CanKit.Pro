@@ -442,9 +442,10 @@ internal sealed class ScriptedLssSlave : IDisposable
         var idNumber = LssFrames.ReadU32(data);
         if ((Address[lssSub] & mask) != (idNumber & mask)) return null;
         _fastscanPos = lssNext == 4 ? 0 : lssNext;
-        // BitCheck 0 and LSSNext 0 is the switch into configuration, including when LSSSub is 0.
-        // LSSNext below LSSSub is the same switch as used by slaves that compare the two.
-        if (bitCheck == 0 && (lssNext == 0 || lssNext < lssSub || (lssNext == 4 && lssSub == 3)))
+        // CiA 305 Figure 25: BitCheck 0 switches into configuration when LSSNext is below LSSSub.
+        // The vendor-id's own bit 0, sent with LSSSub 0 and LSSNext 0, therefore leaves the slave
+        // in the scan (#787). LSSNext 4 on the serial number is the corrigendum's same completion.
+        if (bitCheck == 0 && (lssNext < lssSub || (lssNext == 4 && lssSub == 3)))
             State = LssState.Configuration;
         return LssFrames.Command(LssCommand.IdentifySlave);
     }

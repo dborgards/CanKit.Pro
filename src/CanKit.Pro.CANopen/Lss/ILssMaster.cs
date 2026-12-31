@@ -157,6 +157,13 @@ public interface ILssMaster : IDisposable, IAsyncDisposable
     /// <paramref name="request"/> scans all four LSS numbers from bit 31. On success that slave
     /// is in LSS configuration and the service LSS switch state selective is not required.
     /// </summary>
+    /// <remarks>
+    /// A scanned number takes 33 requests (§6.7.3): 32 bit cycles, then always the complete number.
+    /// Each occupies <see cref="LssMasterOptions.FastscanTimeout"/>, so a scan of all four numbers
+    /// lasts 133 of these windows. The bit cycles name their own number as LSSNext, the vendor-id
+    /// included; a slave has to switch into configuration only on BitCheck 0 with an LSSNext below
+    /// the LSSSub (Figure 25), which the last request of the scan is.
+    /// </remarks>
     /// <exception cref="ArgumentException">The vendor-id is skipped, or more than two LSS numbers
     /// are skipped. A partial scan must still select one slave (§6.7, annex A.3.4).</exception>
     /// <exception cref="ArgumentOutOfRangeException">A field mode is undefined or its known-high-bit count is outside 0..32.</exception>
