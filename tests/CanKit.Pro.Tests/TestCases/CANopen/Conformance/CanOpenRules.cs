@@ -320,7 +320,7 @@ internal static class CanOpenRules
     // What CiA 301 v4.2.0 clause 7.2.7 asks of an emergency producer, with the objects it depends
     // on: 1001h, 1003h, 1014h and 1015h. The application decides what an error is and reports it.
     // The emergency consumer is a role of its own.
-    internal static readonly ReplayRegister EmcyProducer = new("cia301.emcy.producer", 2,
+    internal static readonly ReplayRegister EmcyProducer = new("cia301.emcy.producer", 3,
     [
         // Emergency state machine and protocol, clause 7.2.7.
         E("EMCY.FREE", "7.2.7.1 transition 0", "Power-on without an error", "Observe the device",
@@ -358,9 +358,11 @@ internal static class CanOpenRules
 
         // NMT states, clause 7.3.2.2.
         E("STATE.STOPPED", "7.3.2.2.4, 7.3.2.2.5 Table 37", "Stopped", "Report an error", "No emergency object while the device is in Stopped"),
-        E("INHIBIT", "7.2.7.2.1, 7.5.2.18", "1015h set to n", "Report two errors in a row",
-            "At least n times 100 microseconds between the two emergency objects. 0 disables the inhibit time",
-            excluded: "The adapter cannot tell an emergency that waits for its inhibit time from one in flight. CanOpenEmcyInhibitTests covers it"),
+        // The inhibit time, clauses 4.4.1 and 7.5.2.18. Object 1015h is optional.
+        E("INHIBIT", "4.4.1, 7.2.7.2.1, 7.5.2.18", "1015h set to n", "Report errors in a row",
+            "At least n times 100 microseconds between two emergency objects, the one that reports an error reset included. 0 disables the inhibit time"),
+        E("INHIBIT.OBJECT", "7.5.2.18", "A device with object 1015h", "Read and write it",
+            "UNSIGNED16, read and written, 0 by default and again after a reset of the communication. A value of another length is refused"),
         // Bus-off is the communication error replayed here. The heartbeat event is replayed as
         // BEHAVIOUR.DEFAULT, BEHAVIOUR.NONE and BEHAVIOUR.STOPPED of cia301.heartbeat.consumer,
         // the life guarding event as BEHAVIOUR.LIFE of cia301.nmt.slave.
@@ -378,6 +380,20 @@ internal static class CanOpenRules
             "An emergency object with 8120h and the communication bit of the register when error passive is read, ended with 0000h when error active is read. Without the option nothing is sent"),
         EP("P-CONTROLLER.RECOVERED", "7.2.7.1 Table 26 / CanOpenNodeOptions.EmitBusOffRecoveryEmcy", "A device with that option", "Let the CAN controller go bus-off and recover",
             "An emergency object with 8140h when the recovery is read, followed at once by 0000h: the recovery is an event and no lasting error. Without the option nothing is sent"),
+        EP("P-INHIBIT.OPT-IN", "7.5.2.18 / CanOpenNodeOptions.EnableEmcyInhibit", "A device without EnableEmcyInhibit", "Read 1015h and report errors in a row",
+            "The optional object does not exist, abort 0602 0000h, and no emergency object waits"),
+        EP("P-INHIBIT.ORDER", "7.5.2.18 / SendWithEmcyInhibitAsync", "An inhibit time", "Report several errors within it",
+            "Every emergency object leaves, in the order reported, one per inhibit time. None is dropped and none replaces another, unlike the events of a PDO"),
+        EP("P-INHIBIT.PROMPT", "7.5.2.18 / WaitForEmcySlot", "An inhibit time", "Report an error when the time has passed since the last emergency object, or as the first after boot-up",
+            "The emergency object leaves at once: the inhibit time delays nothing it does not have to"),
+        EP("P-INHIBIT.CHANGE", "7.5.2.18 / ApplyEmcyInhibitConfiguration", "An emergency object waits for its inhibit time", "Write another value to 1015h",
+            "The new value counts for the one that waits, from the emergency object before it: it leaves at once where that time has passed, and waits for the rest where not"),
+        EP("P-INHIBIT.STOPPED", "7.3.2.2.5 Table 37, 7.5.2.18 / WaitForEmcySlot", "An emergency object waits for its inhibit time", "Command the device to Stopped and, later, out of it",
+            "It keeps waiting in Stopped, however long, and leaves when the device leaves Stopped and the inhibit time has passed. The one kept back in Stopped, P-PENDING, follows an inhibit time later"),
+        EP("P-INHIBIT.RESET", "7.5.2.18 / ICanOpenNode.SendEmcyAsync", "An emergency object waits for its inhibit time", "Reset the communication or the node",
+            "The one that waits is dropped. After the boot-up the inhibit time starts afresh: the next emergency object leaves at once"),
+        EP("P-INHIBIT.DISABLED", "7.5.2.17, 7.5.2.18 / WaitForEmcySlot", "An emergency object waits for its inhibit time", "Set bit 31 of 1014h",
+            "The one that waits is released without a frame, and 1001h keeps what the last emergency object carried"),
         EP("P-PENDING", "7.3.2.2.4 / SendEmcyAsync", "Errors reported in Stopped", "Leave Stopped",
             "The most recent one is transmitted, the earlier ones are not"),
         EP("P-DISABLED", "7.5.2.17 / SendEmcyAsync", "Bit 31 of 1014h set", "Report an error", "The application is told that the report was not taken"),

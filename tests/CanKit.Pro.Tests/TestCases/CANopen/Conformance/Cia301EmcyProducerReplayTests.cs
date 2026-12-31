@@ -241,4 +241,124 @@ public class Cia301EmcyProducerReplayTests
         await RunOn(new CanOpenNodeOptions(), "P-CONTROLLER.RECOVERED", "without-the-option", PowerOn, Controller(BusOff), Wait(50),
             Controller(ErrorActive).Act(), Wait(500).Act(), Read8(0x1001, 0, 0x00).Check());
     }
+
+    // The inhibit time of the emergency object, clauses 4.4.1 and 7.5.2.18. The device has object
+    // 1015h; the script is the application that reports errors faster than the inhibit time allows.
+    private static CanOpenNodeOptions Inhibiting => new() { EnableEmcyInhibit = true, ErrorHistoryCapacity = 4 };
+
+    private const string Current = "1023030000000000", Voltage = "1032050000000000", BootUp = "00";
+
+    // Expedited download of two bytes to 1015h:00h, in multiples of 100 microseconds.
+    private static EmcyStep Inhibit(ushort units, params string[] emergencies) =>
+        new(new NodeReplay.Receive(0x62A, $"2B151000{units & 0xFF:X2}{units >> 8:X2}0000"),
+            new[] { On(0x5AA, "6015100000000000") }.Concat(emergencies.Select(data => On(0x0AA, data))).ToArray());
+
+    private static EmcyStep ReadInhibit(ushort units) => Sdo("4015100000000000", $"4B151000{units & 0xFF:X2}{units >> 8:X2}0000");
+
+    [Fact]
+    public async Task Emergency_Objects_Keep_The_Inhibit_Time_Apart()
+    {
+        await RunOn(Inhibiting, "INHIBIT", "10-ms", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic).Act(), Raise(0x2310, 0x03).Act(), Wait(9).Check(),
+            Wait(1, Current).Check(), Wait(100).Check());
+        await RunOn(Inhibiting, "INHIBIT", "1-ms", PowerOn, Inhibit(10), Raise(0x1000, 0x01, Generic).Act(), Raise(0x2310, 0x03).Act(), Wait(1, Current).Check());
+        await RunOn(Inhibiting, "INHIBIT", "6553-5-ms", PowerOn, Inhibit(0xFFFF), Raise(0x1000, 0x01, Generic).Act(), Raise(0x2310, 0x03).Act(), Wait(6553).Check(),
+            Wait(1, Current).Check());
+        await RunOn(Inhibiting, "INHIBIT", "reported-9-ms-after", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Wait(9), Raise(0x2310, 0x03).Act(),
+            Wait(1, Current).Check());
+        await RunOn(Inhibiting, "INHIBIT", "error-reset-counts", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x0000, 0x00).Act(), Wait(9).Check(),
+            Wait(1, NoError).Check(), Raise(0x1000, 0x01).Check(), Wait(9).Check(), Wait(1, Generic).Check());
+        await RunOn(Inhibiting, "INHIBIT", "0-by-default", PowerOn, Raise(0x1000, 0x01, Generic).Act(), Raise(0x2310, 0x03, Current).Act(),
+            Raise(0x3210, 0x05, Voltage).Act());
+        await RunOn(Inhibiting, "INHIBIT", "0-written", PowerOn, Inhibit(100), Inhibit(0), Raise(0x1000, 0x01, Generic).Act(), Raise(0x2310, 0x03, Current).Act(),
+            Raise(0x3210, 0x05, Voltage).Act());
+    }
+
+    [Fact]
+    public async Task Object_1015h_Holds_The_Inhibit_Time()
+    {
+        await RunOn(Inhibiting, "INHIBIT.OBJECT", "default-write-read", PowerOn, ReadInhibit(0).Act(), Inhibit(100).Act(), ReadInhibit(100).Check(),
+            Inhibit(0xFFFF).Check(), ReadInhibit(0xFFFF).Check());
+        await RunOn(Inhibiting, "INHIBIT.OBJECT", "reset-communication", PowerOn, Inhibit(100), Cmd("822A", On(0x72A, BootUp)).Act(), ReadInhibit(0).Check());
+        await RunOn(Inhibiting, "INHIBIT.OBJECT", "another-length", PowerOn, Inhibit(100), Sdo("2F15100032000000", "8015100013000706").Act(),
+            Sdo("2315100032000000", "8015100012000706").Act(), ReadInhibit(100).Check(), Raise(0x1000, 0x01, Generic).Check(), Raise(0x2310, 0x03).Check(),
+            Wait(9).Check(), Wait(1, Current).Check());
+    }
+
+    [Fact]
+    public async Task Without_The_Option_There_Is_No_Inhibit_Time()
+    {
+        await Run("P-INHIBIT.OPT-IN", "no-object", PowerOn, ReadAborted(0x1015, 0, 0x06020000).Act(),
+            Sdo("2B15100064000000", "8015100000000206").Act(), Raise(0x1000, 0x01, Generic).Check(), Raise(0x2310, 0x03, Current).Check());
+    }
+
+    [Fact]
+    public async Task Waiting_Emergency_Objects_Leave_In_Order_One_Per_Inhibit_Time()
+    {
+        await RunOn(Inhibiting, "P-INHIBIT.ORDER", "three-in-a-row", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic).Act(), Raise(0x2310, 0x03).Act(),
+            Raise(0x3210, 0x05).Act(), Wait(10, Current).Check(), Read8(0x1001, 0, 0x03).Check(), Wait(9).Check(), Wait(1, Voltage).Check(),
+            Read8(0x1001, 0, 0x05).Check(), Read8(0x1003, 0, 3).Check(), Wait(100).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.ORDER", "the-same-error-twice", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic).Act(), Raise(0x2310, 0x03).Act(),
+            Raise(0x2310, 0x03).Act(), Wait(10, Current).Check(), Wait(10, Current).Check(), Wait(100).Check());
+    }
+
+    [Fact]
+    public async Task The_Inhibit_Time_Delays_Nothing_It_Does_Not_Have_To()
+    {
+        await RunOn(Inhibiting, "P-INHIBIT.PROMPT", "after-the-time", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Wait(10), Raise(0x2310, 0x03, Current).Act(),
+            Raise(0x3210, 0x05).Check(), Wait(10, Voltage).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.PROMPT", "first-after-boot-up", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic).Act());
+        await RunOn(Inhibiting, "P-INHIBIT.PROMPT", "long-after", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Wait(60000), Raise(0x2310, 0x03, Current).Act());
+    }
+
+    [Fact]
+    public async Task A_New_Inhibit_Time_Counts_For_The_One_That_Waits()
+    {
+        await RunOn(Inhibiting, "P-INHIBIT.CHANGE", "to-0", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Wait(4),
+            Inhibit(0, Current).Act(), Wait(100).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.CHANGE", "shorter-and-passed", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Wait(6),
+            Inhibit(50, Current).Act(), Wait(100).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.CHANGE", "shorter-and-not-passed", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Wait(4),
+            Inhibit(50).Act(), Wait(1, Current).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.CHANGE", "longer", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Wait(6),
+            Inhibit(200).Act(), Wait(4).Check(), Wait(9).Check(), Wait(1, Current).Check());
+    }
+
+    [Fact]
+    public async Task A_Waiting_Emergency_Object_Waits_Through_Stopped()
+    {
+        await RunOn(Inhibiting, "P-INHIBIT.STOPPED", "long-in-stopped", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Cmd("022A").Act(),
+            Wait(1000).Act(), Cmd("012A", On(0x0AA, Current)).Act(), Wait(100).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.STOPPED", "short-in-stopped", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Cmd("022A").Act(),
+            Wait(4).Act(), Cmd("012A").Act(), Wait(5).Check(), Wait(1, Current).Check());
+        // The application writes the object in its own dictionary: Stopped has no SDO.
+        await RunOn(Inhibiting, "P-INHIBIT.STOPPED", "0-written-in-stopped", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Cmd("022A").Act(),
+            new EmcyStep(new NodeReplay.Set(0x1015, 0, 0)).Act(), Wait(100).Act(), Cmd("012A", On(0x0AA, Current)).Act(), Wait(100).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.STOPPED", "one-reported-in-stopped", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03),
+            Cmd("022A").Act(), Wait(100).Act(), Raise(0x3210, 0x05).Act(), Cmd("012A", On(0x0AA, Current)).Act(), Wait(9).Check(), Wait(1, Voltage).Check());
+    }
+
+    [Fact]
+    public async Task A_Reset_Drops_The_Emergency_Object_That_Waits()
+    {
+        await RunOn(Inhibiting, "P-INHIBIT.RESET", "reset-communication", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03),
+            Cmd("822A", On(0x72A, BootUp)).Act(), Wait(100).Check(), Inhibit(100).Check(), Raise(0x3210, 0x05, Voltage).Check(), Raise(0x1000, 0x01).Check(),
+            Wait(10, Generic).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.RESET", "two-that-wait", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03), Raise(0x3210, 0x05),
+            Cmd("822A", On(0x72A, BootUp)).Act(), Wait(100).Check(), Read8(0x1003, 0, 1).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.RESET", "the-next-at-once", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03),
+            Cmd("822A", On(0x72A, BootUp)).Act(), Raise(0x3210, 0x05, Voltage).Check(), Wait(100).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.RESET", "reset-node", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03),
+            Cmd("812A", On(0x72A, BootUp)).Act(), Wait(100).Check(), Inhibit(100).Check(), Raise(0x3210, 0x05, Voltage).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.RESET", "afresh-with-no-time-passed", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic),
+            Cmd("822A", On(0x72A, BootUp)).Act(), Inhibit(100).Check(), Raise(0x3210, 0x05, Voltage).Check());
+    }
+
+    [Fact]
+    public async Task Switching_The_Producer_Off_Releases_The_Emergency_Object_That_Waits()
+    {
+        await RunOn(Inhibiting, "P-INHIBIT.DISABLED", "bit-31", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03),
+            WriteCobId(0x800000AA).Act(), Wait(100).Check(), Read8(0x1001, 0, 0x01).Check(), WriteCobId(0x000000AA).Check(), Wait(100).Check());
+        await RunOn(Inhibiting, "P-INHIBIT.DISABLED", "on-again-within-the-time", PowerOn, Inhibit(100), Raise(0x1000, 0x01, Generic), Raise(0x2310, 0x03),
+            WriteCobId(0x800000AA).Act(), WriteCobId(0x000000AA).Check(), Wait(100).Check(), Read8(0x1001, 0, 0x01).Check());
+    }
 }

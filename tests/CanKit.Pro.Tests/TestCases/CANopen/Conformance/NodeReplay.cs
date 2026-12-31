@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.Serialization;
 using System.Threading;
 using System.Threading.Channels;
@@ -201,6 +202,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     private readonly Channel<Observation> _pdos = Channel.CreateUnbounded<Observation>();
     private readonly Channel<Observation> _others = Channel.CreateUnbounded<Observation>();
     private readonly SemaphoreSlim _fence = new(0);
+    private readonly List<Task> _waiting = new();
 
     internal CanOpenNode Node { get; }
 
@@ -235,6 +237,8 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     {
         Node.Dispose();
         _bus.Dispose();
+        // The disposal ends the calls that still waited. How is not part of any vector.
+        foreach (var call in _waiting) call.ContinueWith(static ended => _ = ended.Exception, TaskScheduler.Default);
     }
 
     async Task<Observation[]> IReplayAdapter<Input, Observation>.ApplyAsync(Input input, CancellationToken stop)
@@ -243,9 +247,17 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         switch (input)
         {
             case Raise raise:
+                // An emergency that has to wait, for the inhibit time or for the device to leave
+                // Stopped, is not sent in this step. Its call ends in the step that sends it.
+                var raised = Node.SendEmcyAsync(raise.Code, raise.Register, SdoReplay.Bytes(raise.Field), stop);
+                if (await CanOpenTransmitBarrier.DrainEmcyOrWaitAsync(Node) && !raised.IsCompleted)
+                {
+                    _waiting.Add(raised);
+                    break;
+                }
                 try
                 {
-                    await Node.SendEmcyAsync(raise.Code, raise.Register, SdoReplay.Bytes(raise.Field), stop).WithTimeoutAsync(SdoReplay.Guard);
+                    await raised.WithTimeoutAsync(SdoReplay.Guard);
                 }
                 catch (InvalidOperationException)
                 {
@@ -335,6 +347,12 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         await DrainAsync();
         await FenceAsync(stop);
         await DrainAsync();
+        // A call that waited and has ended since tells what became of it, here as in its own step.
+        foreach (var ended in _waiting.Where(call => call.IsCompleted).ToArray())
+        {
+            _waiting.Remove(ended);
+            await ended;
+        }
         // Frames in wire order, then the SYNCs the node took, then what it told the application
         // about its RPDOs, then about the heartbeats and emergencies of other nodes, in the order it told it. The
         // order between a frame and an indication, or between two of these groups, is not observed.
@@ -375,7 +393,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
 
     private async Task DrainAsync()
     {
-        await CanOpenTransmitBarrier.DrainEmcyAsync(Node);
+        await CanOpenTransmitBarrier.DrainEmcyOrWaitAsync(Node);
         await CanOpenTransmitBarrier.DrainHeartbeatAsync(Node);
         await CanOpenTransmitBarrier.DrainSyncAsync(Node);
     }
