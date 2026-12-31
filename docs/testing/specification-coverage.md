@@ -18,8 +18,13 @@ vector names its rules. That list is the denominator.
 
 Each replayed vector names one rule and marks its steps: those that establish the
 precondition, those that apply the action and those that only check afterwards.
-Every step is compared with its expected observations. The run leaves one evidence
-line with one of four outcomes.
+Every step is compared with its expected observations, in the order they are
+listed. A step may leave that order open (`InAnyOrder`): its observations are then
+all expected, each as often as it is listed, in whatever order they come. That is
+for observations the device under test does not order among themselves — two
+frames that leave on different paths from one request — and for nothing else; what
+has an order stays in a step of its own. The run leaves one evidence line with one
+of four outcomes.
 
 | Outcome | Meaning | Covers the rule |
 | --- | --- | --- |

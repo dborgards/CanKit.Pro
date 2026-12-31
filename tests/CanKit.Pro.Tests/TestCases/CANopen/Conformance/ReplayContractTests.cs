@@ -317,6 +317,54 @@ public class ReplayContractTests
         Assert.Equal(["pass", "act", "check", "early", "untagged"], scratch.Log.Evidence().Select(e => e.Vector));
     }
 
+    // #784: a step may leave the order of its observations open. Everything else stays expected.
+    private static Probe Says(params int[] observations) => new((_, _) => Task.FromResult(observations));
+
+    [Fact]
+    public async Task A_Step_In_Any_Order_Takes_Its_Observations_In_Whatever_Order_They_Come()
+    {
+        using var scratch = new Scratch();
+        await Run("swapped", () => Says(2, 1, 2), scratch, new Step(0, 1, 2, 2).InAnyOrder().Act());
+        await Run("as-listed", () => Says(1, 2, 2), scratch, new Step(0, 1, 2, 2).InAnyOrder().Act());
+        Assert.All(scratch.Log.Evidence(), evidence => Assert.Equal(ReplayEvidence.Passed, evidence.Outcome));
+        Assert.Empty(scratch.Saved);
+
+        // Without the mark the same observations are a difference, as before.
+        var strict = await Assert.ThrowsAsync<InvalidOperationException>(() => Run("strict", () => Says(2, 1, 2), scratch, new Step(0, 1, 2, 2).Act()));
+        Assert.Contains("observation 1: expected 1, got 2", strict.Message);
+    }
+
+    [Theory]
+    [InlineData("one-too-few", new[] { 2, 1 }, 3, "missing 2")]
+    [InlineData("none", new int[0], 1, "missing 1")]
+    [InlineData("one-too-many", new[] { 2, 1, 2, 2 }, 4, "unexpected 2")]
+    [InlineData("another", new[] { 2, 3, 1 }, 2, "unexpected 3")]
+    [InlineData("the-wrong-one-twice", new[] { 1, 1, 2 }, 2, "unexpected 1")]
+    public async Task A_Step_In_Any_Order_Still_Expects_Each_Observation_As_Often_As_Listed(string vector, int[] said, int at, string difference)
+    {
+        using var scratch = new Scratch();
+        Task Replay(Step[] steps) => Run(vector, () => Says(said), scratch, steps);
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => Replay([new Step(0, 1, 2, 2).InAnyOrder().Act()]));
+        Assert.Contains($"observation {at}: {difference}", thrown.Message);
+        Assert.Equal((ReplayEvidence.Failed, at, difference), (scratch.Last.Outcome, scratch.Last.Observation, scratch.Last.Difference));
+
+        // The saved failure carries the mark, so the replay from the file differs in the same place.
+        var failure = ReplayFailure<int, int>.Load(Assert.Single(scratch.Saved));
+        Assert.True(Assert.Single(failure.Prefix).AnyOrder);
+        Assert.Equal(ReplayPhase.Act, failure.Prefix[0].Phase);
+        var repeated = await Assert.ThrowsAsync<InvalidOperationException>(() => Replay(failure.Prefix));
+        Assert.Contains($"observation {at}: {difference}", repeated.Message);
+    }
+
+    [Fact]
+    public async Task A_Step_With_Fewer_Than_Two_Observations_Has_No_Order_To_Leave_Open()
+    {
+        using var scratch = new Scratch();
+        await Assert.ThrowsAsync<ArgumentException>(() => Run("one", Echo, scratch, new Step(1, 1).InAnyOrder().Act()));
+        await Assert.ThrowsAsync<ArgumentException>(() => Run("none", Echo, scratch, new Step(1).InAnyOrder().Act()));
+        Assert.Empty(scratch.Log.Evidence());
+    }
+
     [Fact]
     public async Task Phases_Run_From_Precondition_Through_Action_To_Checks()
     {
