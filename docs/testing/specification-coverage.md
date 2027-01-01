@@ -58,6 +58,11 @@ text, clause by clause for one role, are the inventories of
 first. A register that restates part of an existing suite says so in
 [CanOpenRules.cs](https://github.com/dborgards/CanKit.Pro/blob/main/tests/CanKit.Pro.Tests/TestCases/CANopen/Conformance/CanOpenRules.cs).
 
+The registers of CANopen FD (CiA 1301), `cia1301.*`, are in
+[CanOpenFdRules.cs](https://github.com/dborgards/CanKit.Pro/blob/main/tests/CanKit.Pro.Tests/TestCases/CANopenFd/Conformance/CanOpenFdRules.cs).
+They grow with the package, slice by slice
+([#788](https://github.com/dborgards/CanKit.Pro/issues/788)).
+
 ## Read it locally
 
 ```sh

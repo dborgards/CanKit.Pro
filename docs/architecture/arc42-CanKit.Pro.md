@@ -1377,6 +1377,31 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   und die neue Option `CanOpenApplicationRequirements.DisableDefaultRpdos` deaktiviert. Bei einer EDS oder DCF
   gelten die Zuordnungen der Gerätebeschreibung.
 
+### ADR-15 (in Arbeit): CANopen FD als eigenes Paket neben dem klassischen Stack
+- **Kontext:** CANopen FD (CiA 1301) behält Objektverzeichnis und NMT-Zustände der CiA 301 und
+  ändert auf dem Bus fast alles: jedes Kommunikationsobjekt ist ein CAN-FD-Frame, USDO ersetzt SDO
+  durch ein adressiertes und geroutetes Protokoll, die Emergency-Nachricht hat einen anderen Aufbau,
+  Node Guarding und das gemultiplexte PDO entfallen, und die NMT-Zustandsmaschine wartet auf die
+  bestätigte Boot-up-Nachricht. `CanKit.Pro.CANopen` ist eine Knotenklasse von rund 34.000 Zeilen
+  um die CiA 301; ein zweites Busformat darin setzte vor jeden Dienst eine Betriebsartenweiche.
+- **Entscheidung:** ein Paket `CanKit.Pro.CANopenFd` mit eigenem Knoten (`CanOpenFdNode`,
+  `ICanOpenFdNode`). Es referenziert `CanKit.Pro.CANopen` für das, was beide per Definition teilen,
+  jetzt die Typen für NMT-Zustand und -Kommando, später das Objektverzeichnis, und nutzt keine
+  Interna davon. Jeder Dienst entsteht mit beiden Rollen. Das Paket wächst scheibenweise in `main`
+  und wird erst gepackt, wenn der in #788 vereinbarte Umfang steht (`IsPackable` false); damit trägt
+  kein Release eine halbfertige API, und seine Oberfläche steht noch nicht unter der API-Freigabe.
+  Jede Scheibe bringt ein aus der CiA 1301 geschriebenes Register des Replay-Vertrags mit
+  (`cia1301.*`).
+- **Alternativen:** *Eine CAN-FD-Betriebsart von `CanOpenNode`.* Verworfen: der klassische Knoten
+  bleibt für seine Nutzer, wie er ist, und zwei Protokolle in einer Klasse lassen sich nicht
+  getrennt testen. *Eine gemeinsame Basisklasse.* Vorerst verworfen: gemeinsam sind Daten (das
+  Verzeichnis), nicht der Ablauf; sie lässt sich herausziehen, wenn der zweite Knoten zeigt, was
+  sich wiederholt.
+- **Konsequenzen:** Etwas Struktur wiederholt sich (Reader, Aktor, Dispose). Ein Gerät, das beide
+  Protokolle an zwei Bussen spricht, öffnet zwei Knoten.
+- **Status:** In Arbeit. Die erste Scheibe ist NMT mit der Boot-up-Nachricht (FR-COFD-001,
+  FR-COFD-002); die folgenden Scheiben stehen in #788.
+
 ---
 
 # 10. Qualitätsanforderungen
