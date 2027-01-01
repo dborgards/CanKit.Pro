@@ -419,7 +419,11 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
     {
         if (State == state) return;
         Volatile.Write(ref _state, (int)state);
-        if (!UsdoAvailable) EndExchanges();
+        if (!UsdoAvailable)
+        {
+            EndExchanges();
+            EndServed();
+        }
         // On the bus first, then to the application: what a handler does with the new state
         // comes after its announcement.
         if (announce) AnnounceState();

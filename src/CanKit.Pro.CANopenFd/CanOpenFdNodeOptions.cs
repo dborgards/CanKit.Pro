@@ -59,6 +59,28 @@ public sealed class CanOpenFdNodeOptions
     /// </summary>
     public TimeSpan UsdoResponseTimeout { get; init; } = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// How long the device waits as USDO server for the next part of a segmented transfer before
+    /// it aborts the transfer with 12h. CiA 1301 asks a server for such a time-out for the bulk
+    /// transfer (§8.5.3.3.8) and leaves it open for the segmented one; without it a client that
+    /// has gone would keep its data element from every other client. It should be longer than
+    /// the response time-out of the clients. Defaults to 5 seconds.
+    /// </summary>
+    public TimeSpan UsdoServerTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How many segmented transfers the device serves at once as USDO server. A request for one
+    /// more is aborted with 70h (CiA 1301 §8.5.3.1). Defaults to 16.
+    /// </summary>
+    public int MaxUsdoServerTransfers { get; init; } = 16;
+
+    /// <summary>
+    /// The most bytes a segmented transfer may bring to the device: a download to its object
+    /// dictionary, or an upload it requested as USDO client. A transfer that announces more, or
+    /// brings more, is aborted with 16h. Defaults to 1 MiB.
+    /// </summary>
+    public int MaxUsdoTransferBytes { get; init; } = 1024 * 1024;
+
     internal static void ValidateResponseTimeout(TimeSpan value, string parameter)
     {
         if (value <= TimeSpan.Zero || value > TimeSpan.FromMilliseconds(int.MaxValue))
@@ -86,6 +108,11 @@ public sealed class CanOpenFdNodeOptions
             _ = HeartbeatTime(consumer.Value, nameof(HeartbeatConsumers), allowZero: false);
         }
         ValidateResponseTimeout(UsdoResponseTimeout, nameof(UsdoResponseTimeout));
+        ValidateResponseTimeout(UsdoServerTimeout, nameof(UsdoServerTimeout));
+        if (MaxUsdoServerTransfers < 1)
+            throw new ArgumentOutOfRangeException(nameof(MaxUsdoServerTransfers), MaxUsdoServerTransfers, "Must be at least 1.");
+        if (MaxUsdoTransferBytes < 1)
+            throw new ArgumentOutOfRangeException(nameof(MaxUsdoTransferBytes), MaxUsdoTransferBytes, "Must be at least 1.");
         if (NetworkId > 0x7F)
             throw new ArgumentOutOfRangeException(nameof(NetworkId), NetworkId, "A network-ID is 00h to 7Fh.");
         if (BootUpRetryInterval <= TimeSpan.Zero || BootUpRetryInterval > TimeSpan.FromMilliseconds(int.MaxValue))

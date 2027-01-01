@@ -10,8 +10,8 @@ using CanKit.Pro.RawCan;
 
 namespace CanKit.Pro.CANopenFd;
 
-// USDO, CiA 1301 §8.5: the expedited transfers in unicast and the abort, as USDO server
-// (FR-COFD-005) and as USDO client (FR-COFD-006).
+// USDO, CiA 1301 §8.5, as USDO client (FR-COFD-006): the expedited and the segmented transfers
+// in unicast and the abort. The server is in CanOpenFdNode.UsdoServer.cs.
 internal sealed partial class CanOpenFdNode
 {
     // Actor only. The transfers the device requested as client and that have not ended, by
@@ -27,103 +27,35 @@ internal sealed partial class CanOpenFdNode
     // §5.4.5 Table 5: USDO in pre-operational and operational.
     private bool UsdoAvailable => State is NmtState.PreOperational or NmtState.Operational;
 
-    // ---- Server ----
-
-    private void OnUsdoRequest(byte client, byte[] field)
-    {
-        // A frame on 600h + the device's own node-ID is its own request, handed back by the bus,
-        // or another device with its node-ID (§8.5.3.1). Neither is a request to this server.
-        if (!UsdoAvailable || client == NodeId || Volatile.Read(ref _disposed) != 0) return;
-        // A data field without destination and command specifier is not the protocol. 00h, all
-        // servers, is the broadcast, which this device does not serve yet.
-        if (field.Length < 2 || field[0] != NodeId) return;
-        byte commandSpecifier = field[1];
-        // An expedited transfer is over with its response: there is nothing of it left to abort.
-        if (commandSpecifier == UsdoFrame.Abort) return;
-        byte session = field.Length > 2 ? field[2] : (byte)0;
-        // §8.5.3.3.10: index and sub-index 0 where the device cannot tell them.
-        bool addressed = field.Length >= UsdoFrame.Header;
-        ushort index = addressed ? UsdoFrame.Index(field) : (ushort)0;
-        byte subIndex = addressed ? field[3] : (byte)0;
-        var refused = commandSpecifier switch
-        {
-            UsdoFrame.UploadRequest => addressed ? Upload(client, session, index, subIndex) : UsdoAbortCode.UnexpectedLength,
-            UsdoFrame.DownloadRequest => addressed ? Download(field, client, session, index, subIndex) : UsdoAbortCode.UnexpectedLength,
-            _ => UsdoAbortCode.UnknownCommandSpecifier,
-        };
-        if (refused is { } code)
-            EmitUsdo(UsdoFrame.ServerBase + NodeId, UsdoFrame.AbortOf(client, session, index, subIndex, code));
-    }
-
-    // §8.5.3.3.2. The abort code, or null when the response went out.
-    private UsdoAbortCode? Upload(byte client, byte session, ushort index, byte subIndex)
-    {
-        if (!ObjectDictionary.TryGet(index, subIndex, out var entry)) return Missing(index);
-        if ((entry.Access & OdAccess.ReadOnly) == 0) return UsdoAbortCode.ReadOfWriteOnly;
-        var data = entry.GetRawValue();
-        // More than an expedited transfer carries is a segmented one, which the device does not
-        // serve yet.
-        if (data.Length > UsdoFrame.MaxExpedited) return UsdoAbortCode.NoTransferToApplication;
-        EmitUsdo(UsdoFrame.ServerBase + NodeId,
-            UsdoFrame.WithData(client, UsdoFrame.UploadResponse, session, index, subIndex, UsdoFrame.DataType(entry.DataType), data));
-        return null;
-    }
-
-    // §8.5.3.3.3.
-    private UsdoAbortCode? Download(byte[] field, byte client, byte session, ushort index, byte subIndex)
-    {
-        // The data type, the size, and as many bytes as the size says. What follows is padding.
-        if (field.Length < UsdoFrame.DataAt || field.Length < UsdoFrame.DataAt + field[7]) return UsdoAbortCode.UnexpectedLength;
-        byte dataType = field[6];
-        var value = field.AsSpan(UsdoFrame.DataAt, field[7]).ToArray();
-        // One transaction of the dictionary: the data element the request is verified against is
-        // the one the value is stored in. The application may replace an element while the
-        // device runs, and between a verification and a store of their own the value would go
-        // into an element that nobody verified it against (Bugbot and Codex on #805).
-        UsdoAbortCode? refused = null;
-        ObjectDictionary.Transaction(() => refused = Store(index, subIndex, dataType, value));
-        if (refused is null)
-            EmitUsdo(UsdoFrame.ServerBase + NodeId, UsdoFrame.Request(client, UsdoFrame.DownloadResponse, session, index, subIndex));
-        return refused;
-    }
-
-    // What §8.5.2.3.3 has the server verify, and the write. Inside a transaction of the dictionary.
-    private UsdoAbortCode? Store(ushort index, byte subIndex, byte dataType, byte[] value)
-    {
-        if (!ObjectDictionary.TryGet(index, subIndex, out var entry)) return Missing(index);
-        if ((entry.Access & OdAccess.WriteOnly) == 0) return UsdoAbortCode.WriteOfReadOnly;
-        // 00h indicates no data type, and there is nothing to verify then.
-        if (dataType != 0 && dataType != UsdoFrame.DataType(entry.DataType)) return UsdoAbortCode.DataTypeMismatch;
-        int fixedSize = OdEntryLayout.FixedSize(entry.DataType);
-        if (fixedSize > 0 && value.Length != fixedSize) return UsdoAbortCode.IncorrectDataSize;
-        ObjectDictionary.WriteRaw(index, subIndex, value);
-        return null;
-    }
-
-    private UsdoAbortCode Missing(ushort index) =>
-        ObjectDictionary.ContainsIndex(index) ? UsdoAbortCode.SubIndexDoesNotExist : UsdoAbortCode.ObjectDoesNotExist;
-
     // ---- Client ----
 
     /// <inheritdoc />
     public Task<UsdoData> UsdoUploadAsync(byte nodeId, ushort index, byte subIndex, TimeSpan? timeout = null,
         CancellationToken cancellationToken = default)
     {
-        var exchange = new UsdoExchange(Server(nodeId), UsdoFrame.UploadResponse, index, subIndex);
-        return ExchangeAsync(exchange, UsdoFrame.Request(nodeId, UsdoFrame.UploadRequest, 0, index, subIndex),
-            ResponseTimeout(timeout), cancellationToken);
+        // One request for both protocols: the server says by its response which one carries
+        // the data (§8.5.3.3.2, §8.5.3.3.6).
+        var exchange = new UsdoExchange(Server(nodeId), index, subIndex, ResponseTimeout(timeout)) { Upload = true };
+        return ExchangeAsync(exchange, UsdoFrame.Request(nodeId, UsdoFrame.UploadRequest, 0, index, subIndex), cancellationToken);
     }
 
     /// <inheritdoc />
     public Task UsdoDownloadAsync(byte nodeId, ushort index, byte subIndex, ReadOnlyMemory<byte> data, OdDataType? dataType = null,
         TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
-        if (data.Length > UsdoFrame.MaxExpedited)
-            throw new ArgumentException("An expedited transfer carries up to 56 bytes, and the device requests no segmented transfer yet.", nameof(data));
-        var exchange = new UsdoExchange(Server(nodeId), UsdoFrame.DownloadResponse, index, subIndex);
+        byte type = dataType is { } given ? UsdoFrame.DataType(given) : (byte)0;
+        var exchange = new UsdoExchange(Server(nodeId), index, subIndex, ResponseTimeout(timeout));
+        if (data.Length <= UsdoFrame.MaxExpedited)
+        {
+            return ExchangeAsync(exchange,
+                UsdoFrame.WithData(nodeId, UsdoFrame.DownloadRequest, 0, index, subIndex, type, data.Span), cancellationToken);
+        }
+        // More than an expedited transfer carries goes in segments (§8.5.3.3.7). The data is the
+        // device's own copy from here on: the caller may change its buffer while the transfer runs.
+        exchange.Segmented = true;
+        exchange.Data = data.ToArray();
         return ExchangeAsync(exchange,
-            UsdoFrame.WithData(nodeId, UsdoFrame.DownloadRequest, 0, index, subIndex, dataType is { } type ? UsdoFrame.DataType(type) : (byte)0, data.Span),
-            ResponseTimeout(timeout), cancellationToken);
+            UsdoFrame.Initiate(nodeId, UsdoFrame.DownloadInitiate, 0, index, subIndex, type, (uint)data.Length), cancellationToken);
     }
 
     private byte Server(byte nodeId)
@@ -142,9 +74,9 @@ internal sealed partial class CanOpenFdNode
         return given;
     }
 
-    private async Task<UsdoData> ExchangeAsync(UsdoExchange exchange, byte[] request, TimeSpan timeout, CancellationToken cancellationToken)
+    private async Task<UsdoData> ExchangeAsync(UsdoExchange exchange, byte[] request, CancellationToken cancellationToken)
     {
-        await _actor.PostAsync(() => BeginExchange(exchange, request, timeout), cancellationToken).ConfigureAwait(false);
+        await _actor.PostAsync(() => BeginExchange(exchange, request), cancellationToken).ConfigureAwait(false);
         // Ended by the caller's token or by the disposal of the device, whichever comes first.
         using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop);
         using var registration = either.Token.Register(
@@ -159,15 +91,16 @@ internal sealed partial class CanOpenFdNode
         }
         catch (OperationCanceledException)
         {
-            // The caller gave up. The transfer is not aborted on the bus for it: an expedited
-            // transfer is over for the server with its response. The client forgets it, and a
-            // response that still comes finds no transfer, as one that came too late.
-            _actor.Post(() => Forget(exchange));
+            // The caller gave up. The client forgets the transfer, and a response that still
+            // comes finds none, as one that came too late. An expedited transfer is not aborted
+            // on the bus for it: it is over for the server with its response. A segmented one
+            // the server holds until it is told (§8.5.2.1.2).
+            _actor.Post(() => GiveUp(exchange, UsdoAbortCode.Unknown));
             throw;
         }
     }
 
-    private void BeginExchange(UsdoExchange exchange, byte[] request, TimeSpan timeout)
+    private void BeginExchange(UsdoExchange exchange, byte[] request)
     {
         // Asked here and nowhere before: an actor of the device's own refuses the work once the
         // device is disposed, and one it shares still does it.
@@ -188,19 +121,31 @@ internal sealed partial class CanOpenFdNode
         exchange.Session = session;
         request[2] = session;
         _exchanges.Add(Key(exchange.Server, session), exchange);
+        Request(exchange, request);
+    }
+
+    // Sends a request of a transfer and begins the wait for its response. Each request has the
+    // time-out for itself (§8.5.2.1.5), and what was held for the one before is not for this one.
+    private void Request(UsdoExchange exchange, byte[] request)
+    {
+        exchange.Timer?.Dispose();
+        exchange.Timer = null;
+        exchange.Deadline = 0;
+        exchange.NotBefore = 0;
+        exchange.Held.Clear();
         Interlocked.Increment(ref _pending);
-        _ = RequestAsync(exchange, request, timeout);
+        _ = RequestAsync(exchange, request);
     }
 
     private static int Key(byte server, byte session) => server << 8 | session;
 
-    private async Task RequestAsync(UsdoExchange exchange, byte[] request, TimeSpan timeout)
+    private async Task RequestAsync(UsdoExchange exchange, byte[] request)
     {
         var sending = SendAsync(UsdoFrame.ClientBase + NodeId, request, _stop);
         await Ended(sending).ConfigureAwait(false);
         try
         {
-            await _actor.PostAsync(() => RequestEnded(exchange, sending, timeout), CancellationToken.None).ConfigureAwait(false);
+            await _actor.PostAsync(() => RequestEnded(exchange, sending), CancellationToken.None).ConfigureAwait(false);
         }
         catch (ObjectDisposedException)
         {
@@ -212,7 +157,7 @@ internal sealed partial class CanOpenFdNode
         }
     }
 
-    private void RequestEnded(UsdoExchange exchange, Task<TxConfirmation> sending, TimeSpan timeout)
+    private void RequestEnded(UsdoExchange exchange, Task<TxConfirmation> sending)
     {
         // Ended meanwhile, by a change of the NMT state or by its caller, or the device is gone.
         if (!Waiting(exchange) || Volatile.Read(ref _disposed) != 0) return;
@@ -230,7 +175,7 @@ internal sealed partial class CanOpenFdNode
         long sent = result.HostTransmitTimestamp;
         if (sent > 0 || failed is null)
         {
-            exchange.Deadline = TickMath.DueAt(sent > 0 ? sent : clock.GetTimestamp(), timeout, clock.Frequency);
+            exchange.Deadline = TickMath.DueAt(sent > 0 ? sent : clock.GetTimestamp(), exchange.Timeout, clock.Frequency);
             // And nothing the bus took before it was handed the request answers that request: it
             // is left over from an earlier transfer with that server that had the session-ID.
             exchange.NotBefore = result.HostHandoffTimestamp;
@@ -250,13 +195,16 @@ internal sealed partial class CanOpenFdNode
             End(exchange, failed);
             return;
         }
-        exchange.Timer = _actor.ScheduleAt(exchange.Deadline, () => OnUsdoDeadline(exchange, timeout));
+        // The request this deadline belongs to: one that is due after the transfer has gone on
+        // to its next request is not that one's.
+        long deadline = exchange.Deadline;
+        exchange.Timer = _actor.ScheduleAt(deadline, () => OnUsdoDeadline(exchange, deadline));
     }
 
     // The time-out of a transfer is due. That ends the time for a response to arrive, and what
     // arrived within it may still be on its way to the device: in the subscription, or with the
     // reader. It is brought in first, and the transfer ends behind it unless it was among it.
-    private void OnUsdoDeadline(UsdoExchange exchange, TimeSpan timeout)
+    private void OnUsdoDeadline(UsdoExchange exchange, long deadline)
     {
         try
         {
@@ -281,14 +229,20 @@ internal sealed partial class CanOpenFdNode
             {
                 _actor.Post(() =>
                 {
-                    if (Waiting(exchange)) End(exchange, TimedOut(exchange, timeout));
+                    if (!Waiting(exchange) || exchange.Deadline != deadline) return;
+                    // §8.5.3.1 lets the client say so in unicast or be silent. It is silent for
+                    // an expedited transfer and tells the server of a segmented one, which the
+                    // server would hold otherwise.
+                    var failure = TimedOut(exchange);
+                    GiveUp(exchange, UsdoAbortCode.TimeOut);
+                    exchange.Done.TrySetException(failure);
                 });
             }
         }
     }
 
-    private static TimeoutException TimedOut(UsdoExchange exchange, TimeSpan timeout) =>
-        new($"No USDO response from node {exchange.Server:X2}h within {timeout.TotalMilliseconds} ms.");
+    private static TimeoutException TimedOut(UsdoExchange exchange) =>
+        new($"No USDO response from node {exchange.Server:X2}h within {exchange.Timeout.TotalMilliseconds} ms.");
 
     // Whether a response can be the one to the request, by the instant the bus took it, which is
     // not the instant the device gets to it: not before the bus was handed the request, and not
@@ -333,29 +287,118 @@ internal sealed partial class CanOpenFdNode
             End(exchange, Aborted(exchange, (UsdoAbortCode)field[6], byServer: true));
             return;
         }
-        if (Refused(exchange, commandSpecifier, field) is { } code)
-        {
-            // The client ends the transfer and tells the server why (§8.5.2.1.2).
-            EmitUsdo(UsdoFrame.ClientBase + NodeId, UsdoFrame.AbortOf(exchange.Server, exchange.Session, exchange.Index, exchange.SubIndex, code));
-            End(exchange, Aborted(exchange, code, byServer: false));
-            return;
-        }
-        End(exchange, commandSpecifier == UsdoFrame.UploadResponse
-            ? new UsdoData(field[6], field.AsSpan(UsdoFrame.DataAt, field[7]).ToArray())
-            : UsdoData.None);
+        var refused = exchange.Upload ? TakeUpload(exchange, commandSpecifier, field) : TakeDownload(exchange, commandSpecifier, field);
+        if (refused is not { } code) return;
+        // What the client cannot take it aborts towards the server (§8.5.3.3.10).
+        EmitUsdo(UsdoFrame.ClientBase + NodeId, UsdoFrame.AbortOf(exchange.Server, exchange.Session, exchange.Index, exchange.SubIndex, code));
+        End(exchange, Aborted(exchange, code, byServer: false));
     }
 
-    // What is wrong with a response, or null.
-    private static UsdoAbortCode? Refused(UsdoExchange exchange, byte commandSpecifier, byte[] field)
+    // The response to a request of an upload: it ends the transfer, or the next segment is
+    // requested, or the abort code says why the client cannot take it.
+    private UsdoAbortCode? TakeUpload(UsdoExchange exchange, byte commandSpecifier, byte[] field)
     {
-        // Another response than the one to this request, a segmented upload among them, which the
-        // device does not take yet.
-        if (commandSpecifier != exchange.Expected) return UsdoAbortCode.UnknownCommandSpecifier;
+        if (!exchange.Segmented)
+        {
+            if (commandSpecifier is not (UsdoFrame.UploadResponse or UsdoFrame.UploadInitiateResponse))
+                return UsdoAbortCode.UnknownCommandSpecifier;
+            if (Multiplexer(exchange, field) is { } code) return code;
+            if (commandSpecifier == UsdoFrame.UploadResponse)
+            {
+                if (field.Length < UsdoFrame.DataAt || field.Length < UsdoFrame.DataAt + field[7]) return UsdoAbortCode.UnexpectedLength;
+                End(exchange, new UsdoData(field[6], field.AsSpan(UsdoFrame.DataAt, field[7]).ToArray()));
+                return null;
+            }
+            // §8.5.3.3.6: the server carries the data in segments, and says first what is to come.
+            if (field.Length < UsdoFrame.InitiateLength) return UsdoAbortCode.UnexpectedLength;
+            exchange.Segmented = true;
+            exchange.DataType = field[6];
+            exchange.Size = UsdoFrame.Size(field);
+            if (exchange.Size != UsdoFrame.UnknownSize && exchange.Size > (uint)Options.MaxUsdoTransferBytes) return UsdoAbortCode.OutOfMemory;
+            Request(exchange, UsdoFrame.Segment(exchange.Server, UsdoFrame.UploadSegment, exchange.Session, exchange.Counter));
+            return null;
+        }
+        switch (commandSpecifier)
+        {
+            case UsdoFrame.UploadSegmentResponse:
+                // A segment that is not the last fills its frame.
+                if (field.Length != UsdoFrame.Full) return UsdoAbortCode.UnexpectedLength;
+                if (field[3] != exchange.Counter) return UsdoAbortCode.InvalidCounter;
+                if (Received(exchange, field.AsSpan(UsdoFrame.SegmentAt)) is { } early) return early;
+                exchange.Counter++;
+                Request(exchange, UsdoFrame.Segment(exchange.Server, UsdoFrame.UploadSegment, exchange.Session, exchange.Counter));
+                return null;
+            case UsdoFrame.UploadEndResponse:
+                if (field.Length < UsdoFrame.SegmentAt) return UsdoAbortCode.UnexpectedLength;
+                if (!UsdoFrame.IsLastSegment(field)) return UsdoAbortCode.ProtocolError;
+                if (Received(exchange, field.AsSpan(UsdoFrame.SegmentAt, field[3])) is { } late) return late;
+                if (exchange.Size != UsdoFrame.UnknownSize && exchange.Buffer.Count != exchange.Size) return UsdoAbortCode.IncorrectDataSize;
+                End(exchange, new UsdoData(exchange.DataType, exchange.Buffer.ToArray()));
+                return null;
+            default:
+                return UsdoAbortCode.UnknownCommandSpecifier;
+        }
+    }
+
+    private UsdoAbortCode? Received(UsdoExchange exchange, ReadOnlySpan<byte> data)
+    {
+        long length = (long)exchange.Buffer.Count + data.Length;
+        if (exchange.Size != UsdoFrame.UnknownSize && length > exchange.Size) return UsdoAbortCode.IncorrectDataSize;
+        if (length > Options.MaxUsdoTransferBytes) return UsdoAbortCode.OutOfMemory;
+        exchange.Buffer.AddRange(data.ToArray());
+        return null;
+    }
+
+    // The response to a request of a download.
+    private UsdoAbortCode? TakeDownload(UsdoExchange exchange, byte commandSpecifier, byte[] field)
+    {
+        if (!exchange.Segmented)
+        {
+            if (commandSpecifier != UsdoFrame.DownloadResponse) return UsdoAbortCode.UnknownCommandSpecifier;
+            if (Multiplexer(exchange, field) is { } code) return code;
+            End(exchange, UsdoData.None);
+            return null;
+        }
+        // §8.5.3.3.7: the initial request is confirmed, then each segment with its counter, then
+        // the last.
+        if (!exchange.Confirmed)
+        {
+            if (commandSpecifier != UsdoFrame.DownloadInitiateResponse) return UsdoAbortCode.UnknownCommandSpecifier;
+            if (Multiplexer(exchange, field) is { } code) return code;
+            exchange.Confirmed = true;
+        }
+        else if (!exchange.Last)
+        {
+            if (commandSpecifier != UsdoFrame.DownloadSegmentResponse) return UsdoAbortCode.UnknownCommandSpecifier;
+            if (field.Length < UsdoFrame.SegmentAt) return UsdoAbortCode.UnexpectedLength;
+            if (field[3] != exchange.Counter) return UsdoAbortCode.InvalidCounter;
+            exchange.Counter++;
+        }
+        else
+        {
+            if (commandSpecifier != UsdoFrame.DownloadEndResponse) return UsdoAbortCode.UnknownCommandSpecifier;
+            End(exchange, UsdoData.None);
+            return null;
+        }
+        var next = exchange.Data.AsSpan(exchange.Offset);
+        if (next.Length > UsdoFrame.SegmentData)
+        {
+            exchange.Offset += UsdoFrame.SegmentData;
+            Request(exchange, UsdoFrame.Segment(exchange.Server, UsdoFrame.DownloadSegment, exchange.Session, exchange.Counter,
+                next.Slice(0, UsdoFrame.SegmentData)));
+            return null;
+        }
+        // The last segment says how many bytes it has instead of its counter.
+        exchange.Offset = exchange.Data.Length;
+        exchange.Last = true;
+        Request(exchange, UsdoFrame.Segment(exchange.Server, UsdoFrame.DownloadEnd, exchange.Session, (byte)next.Length, next));
+        return null;
+    }
+
+    private static UsdoAbortCode? Multiplexer(UsdoExchange exchange, byte[] field)
+    {
         if (field.Length < UsdoFrame.Header) return UsdoAbortCode.UnexpectedLength;
-        if (UsdoFrame.Index(field) != exchange.Index || field[3] != exchange.SubIndex) return UsdoAbortCode.UnexpectedMultiplexer;
-        if (commandSpecifier == UsdoFrame.DownloadResponse) return null;
-        // An upload: the data type, the size, and as many bytes as the size says.
-        return field.Length < UsdoFrame.DataAt || field.Length < UsdoFrame.DataAt + field[7] ? UsdoAbortCode.UnexpectedLength : null;
+        return UsdoFrame.Index(field) != exchange.Index || field[3] != exchange.SubIndex ? UsdoAbortCode.UnexpectedMultiplexer : null;
     }
 
     private static UsdoAbortException Aborted(UsdoExchange exchange, UsdoAbortCode code, bool byServer) =>
@@ -379,9 +422,19 @@ internal sealed partial class CanOpenFdNode
 
     // Whatever ended the transfer first has taken it out; whoever comes second changes nothing,
     // least of all for another transfer that has the session-ID by now.
-    private void Forget(UsdoExchange exchange)
+    // The client ends a transfer on its own account. The server of a segmented one is told, so
+    // that it does not hold the transfer and its data element until its own time-out.
+    private void GiveUp(UsdoExchange exchange, UsdoAbortCode code)
     {
         if (!Waiting(exchange)) return;
+        if (exchange.Segmented)
+            EmitUsdo(UsdoFrame.ClientBase + NodeId, UsdoFrame.AbortOf(exchange.Server, exchange.Session, exchange.Index, exchange.SubIndex, code));
+        Forget(exchange);
+    }
+
+    // Of a transfer that waits: whoever ends one has seen to that.
+    private void Forget(UsdoExchange exchange)
+    {
         exchange.Timer?.Dispose();
         _exchanges.Remove(Key(exchange.Server, exchange.Session));
     }
@@ -424,30 +477,57 @@ internal sealed partial class CanOpenFdNode
         }
     }
 
-    private sealed class UsdoExchange(byte server, byte expected, ushort index, byte subIndex)
+    private sealed class UsdoExchange(byte server, ushort index, byte subIndex, TimeSpan timeout)
     {
         public byte Server { get; } = server;
-
-        // The command specifier of the response that ends the transfer.
-        public byte Expected { get; } = expected;
 
         public ushort Index { get; } = index;
 
         public byte SubIndex { get; } = subIndex;
 
+        // The time the server has for the response to each request of the transfer.
+        public TimeSpan Timeout { get; } = timeout;
+
+        public bool Upload { get; init; }
+
         public byte Session { get; set; }
 
         public IDisposable? Timer { get; set; }
 
-        // The window a response has to fall into, on the actor's clock: from the instant the bus
-        // was handed the request to the end of the time-out. Known once the bus has confirmed
-        // the request; the deadline is zero until then.
+        // The window of the response to the request that is out, in readings of the actor's
+        // clock: not before the bus was handed the request, and not after the deadline. The
+        // deadline is 0 until the bus has said when the request was on it.
         public long NotBefore { get; set; }
 
         public long Deadline { get; set; }
 
-        // The responses that arrived before that, each with the instant the bus took it.
+        // Responses that were here before the bus had answered for the request, in their order.
         public List<(byte[] Field, long Arrival)> Held { get; } = new();
+
+        // A segmented transfer: a download of more than an expedited transfer carries, from its
+        // first request on, or an upload once the server has said that it answers in segments.
+        public bool Segmented { get; set; }
+
+        // The counter of the next segment: 0 for the first, and 0 again after 255.
+        public byte Counter { get; set; }
+
+        // A segmented download: the data, of which Offset bytes have gone out, whether the
+        // server has confirmed the initial request, and whether the last segment is out.
+        public byte[] Data { get; set; } = [];
+
+        public int Offset { get; set; }
+
+        public bool Confirmed { get; set; }
+
+        public bool Last { get; set; }
+
+        // A segmented upload: the data type and the size the server indicated, and what has
+        // come in.
+        public byte DataType { get; set; }
+
+        public uint Size { get; set; }
+
+        public List<byte> Buffer { get; } = new();
 
         public TaskCompletionSource<UsdoData> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
