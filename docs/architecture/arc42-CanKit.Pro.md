@@ -1399,8 +1399,11 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   sich wiederholt.
 - **Konsequenzen:** Etwas Struktur wiederholt sich (Reader, Aktor, Dispose). Ein Gerät, das beide
   Protokolle an zwei Bussen spricht, öffnet zwei Knoten.
-- **Status:** In Arbeit. Die erste Scheibe ist NMT mit der Boot-up-Nachricht (FR-COFD-001,
-  FR-COFD-002); die folgenden Scheiben stehen in #788.
+- **Status:** In Arbeit. In `main`: NMT mit der Boot-up-Nachricht (FR-COFD-001, FR-COFD-002)
+  und der Heartbeat als Producer und Consumer (FR-COFD-003, FR-COFD-004). Der Heartbeat zählt
+  auf der Uhr des Actors, die `CanKit.Pro.Actor` diesem Paket wie den anderen Protokollschichten
+  öffnet; das ist die Nahtstelle des Actors und kein Internum von `CanKit.Pro.CANopen`. Die
+  folgenden Scheiben stehen in #788.
 
 ---
 
