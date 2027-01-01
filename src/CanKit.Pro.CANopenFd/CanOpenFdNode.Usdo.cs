@@ -69,31 +69,34 @@ internal sealed partial class CanOpenFdNode
         return null;
     }
 
-    // §8.5.3.3.3, with what §8.5.2.3.3 has the server verify.
+    // §8.5.3.3.3.
     private UsdoAbortCode? Download(byte[] field, byte client, byte session, ushort index, byte subIndex)
     {
         // The data type, the size, and as many bytes as the size says. What follows is padding.
         if (field.Length < UsdoFrame.DataAt || field.Length < UsdoFrame.DataAt + field[7]) return UsdoAbortCode.UnexpectedLength;
         byte dataType = field[6];
-        int size = field[7];
+        var value = field.AsSpan(UsdoFrame.DataAt, field[7]).ToArray();
+        // One transaction of the dictionary: the data element the request is verified against is
+        // the one the value is stored in. The application may replace an element while the
+        // device runs, and between a verification and a store of their own the value would go
+        // into an element that nobody verified it against (Bugbot and Codex on #805).
+        UsdoAbortCode? refused = null;
+        ObjectDictionary.Transaction(() => refused = Store(index, subIndex, dataType, value));
+        if (refused is null)
+            EmitUsdo(UsdoFrame.ServerBase + NodeId, UsdoFrame.Request(client, UsdoFrame.DownloadResponse, session, index, subIndex));
+        return refused;
+    }
+
+    // What §8.5.2.3.3 has the server verify, and the write. Inside a transaction of the dictionary.
+    private UsdoAbortCode? Store(ushort index, byte subIndex, byte dataType, byte[] value)
+    {
         if (!ObjectDictionary.TryGet(index, subIndex, out var entry)) return Missing(index);
         if ((entry.Access & OdAccess.WriteOnly) == 0) return UsdoAbortCode.WriteOfReadOnly;
         // 00h indicates no data type, and there is nothing to verify then.
         if (dataType != 0 && dataType != UsdoFrame.DataType(entry.DataType)) return UsdoAbortCode.DataTypeMismatch;
-        // The size is verified by the write itself: the dictionary refuses a value that has not
-        // the length of a data type of fixed length, against the data element as it is when the
-        // value is stored. Verified here beforehand, the element could be another by then, since
-        // the application may replace it while the device runs, and the refusal would be a
-        // failure of the device where the client is owed an abort (Bugbot on #805).
-        try
-        {
-            ObjectDictionary.WriteRaw(index, subIndex, field.AsSpan(UsdoFrame.DataAt, size).ToArray());
-        }
-        catch (InvalidOperationException)
-        {
-            return UsdoAbortCode.IncorrectDataSize;
-        }
-        EmitUsdo(UsdoFrame.ServerBase + NodeId, UsdoFrame.Request(client, UsdoFrame.DownloadResponse, session, index, subIndex));
+        int fixedSize = OdEntryLayout.FixedSize(entry.DataType);
+        if (fixedSize > 0 && value.Length != fixedSize) return UsdoAbortCode.IncorrectDataSize;
+        ObjectDictionary.WriteRaw(index, subIndex, value);
         return null;
     }
 
