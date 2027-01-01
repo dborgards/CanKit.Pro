@@ -26,7 +26,9 @@ await node.SendNmtCommandAsync(NmtCommand.Stop, nodeId: 0x0B);
 ```
 
 Several devices can share one bus service, as with the classical node: what one sends reaches
-the others. Requests are sent one at a time, in the order they were made.
+the others where the adapter hands back what the host sends. Requests are sent one at a time,
+in the order they were made. The device's own request for all devices, or for itself, it carries
+out by the echo of the frame, or at once on a bus that confirms without one.
 
 Any device can request the NMT service. Whether it is the NMT manager of its network is not
 decided by the device yet: NMT startup (1F80h) comes with the object dictionary.

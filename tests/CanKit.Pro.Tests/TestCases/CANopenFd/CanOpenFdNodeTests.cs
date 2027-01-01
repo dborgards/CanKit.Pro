@@ -26,7 +26,8 @@ public class CanOpenFdNodeTests
     // A hang guard. It asserts nothing about time.
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
 
-    private static readonly TxConfirmation Confirmed = new() { Confirmed = true },
+    // Confirmed as a bus without echoes does it, by accepting the frame; and not confirmed.
+    private static readonly TxConfirmation Confirmed = new() { Confirmed = true, IsApproximated = true },
         TimedOut = new() { Confirmed = false, FailureReason = TxConfirmFailureReason.Timeout };
 
     // A bus that records what it is handed and confirms it.
@@ -150,12 +151,34 @@ public class CanOpenFdNodeTests
         cancellation.Cancel();
         var waited = () => up.WaitAsync(Guard);
         (await waited.Should().ThrowAsync<OperationCanceledException>()).Which.CancellationToken.Should().Be(cancellation.Token);
+        up.IsCanceled.Should().BeTrue();
 
         // The device goes on coming up.
         Volatile.Write(ref confirms, true);
         await clock.AdvanceAsync(TimeSpan.FromSeconds(1));
         await node.SettleForTestsAsync();
         node.State.Should().Be(NmtState.PreOperational);
+        // And the waiting that was cancelled stays cancelled, whatever the device does later.
+        node.Dispose();
+        up.IsCanceled.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_Waiting_That_Was_Cancelled_Stays_Cancelled_When_The_Device_Is_Disposed_Before_It_Is_Up()
+    {
+        using var service = new LssTestService();
+        service.Send = _ => Task.FromResult(TimedOut);
+        using var node = new CanOpenFdNode(service, Id);
+        using var cancellation = new CancellationTokenSource();
+
+        var up = node.StartAsync(cancellation.Token);
+        await node.SettleForTestsAsync();
+        cancellation.Cancel();
+        node.Dispose();
+
+        var waited = () => up.WaitAsync(Guard);
+        await waited.Should().ThrowAsync<OperationCanceledException>();
+        up.IsCanceled.Should().BeTrue();
     }
 
     [Fact]
@@ -403,10 +426,13 @@ public class CanOpenFdNodeTests
         node.State.Should().Be(NmtState.Initializing);
     }
 
+    // Confirmed, or failed by the bus: either way nothing of it reaches anyone any more.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_Boot_Up_Message_Confirmed_After_The_Disposal_Changes_Nothing(bool ownActor)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task A_Boot_Up_Message_That_Ends_After_The_Disposal_Changes_And_Reports_Nothing(bool ownActor, bool fails)
     {
         using var clock = new VirtualClock();
         var confirmation = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -426,7 +452,8 @@ public class CanOpenFdNodeTests
         await handed.Task.WaitAsync(Guard);
 
         node.Dispose();
-        confirmation.SetResult(Confirmed);
+        if (fails) confirmation.SetException(new InvalidOperationException("driver"));
+        else confirmation.SetResult(Confirmed);
         await clock.SettleAsync();
         // The boot-up path has ended when its count is back: on an actor of its own, which the
         // disposal took, as on one that is still there.
@@ -443,13 +470,31 @@ public class CanOpenFdNodeTests
         reported.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task A_Boot_Up_Message_That_Is_With_The_Bus_Is_Cancelled_With_The_Device()
+    {
+        var answer = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var service = new RecordingService { Answer = answer.Task };
+        using var node = new CanOpenFdNode(service, Id);
+        _ = node.StartAsync();
+        await node.SettleForTestsAsync(static () => 1);
+        service.Token.CanBeCanceled.Should().BeTrue();
+        service.Token.IsCancellationRequested.Should().BeFalse();
+
+        node.Dispose();
+
+        // A bus service ends an outstanding send when it is asked to.
+        service.Token.IsCancellationRequested.Should().BeTrue();
+        answer.SetCanceled();
+    }
+
     // ---- What was on its way to the actor when the device was disposed ----
 
     // An actor that does nothing until the test lets it: what is posted meanwhile queues behind.
     private static ManualResetEventSlim Block(Actor.ProtocolActor actor)
     {
         var gate = new ManualResetEventSlim();
-        var blocked = new ManualResetEventSlim();
+        using var blocked = new ManualResetEventSlim();
         actor.Post(() =>
         {
             blocked.Set();
@@ -531,12 +576,28 @@ public class CanOpenFdNodeTests
     public async Task A_Disposal_From_Anywhere_Else_Waits_For_The_Reader()
     {
         using var service = Bus([]);
-        var node = new CanOpenFdNode(service, Id) { ReaderShutdownTimeout = Timeout.InfiniteTimeSpan };
+        using var node = new CanOpenFdNode(service, Id) { ReaderShutdownTimeout = Timeout.InfiniteTimeSpan };
         await node.StartAsync().WaitAsync(Guard);
+        // The reader is held inside its read until the test lets it go on.
+        using var reading = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        service.Subscription.BeforeRead = () =>
+        {
+            reading.Set();
+            release.Wait(Guard).Should().BeTrue("the test lets the reader go on");
+        };
+        _ = service.Subscription.Enqueue(Received(CanFrameType.CanFd, 0x000, FrameFlags.None, 0x80, Id));
+        reading.Wait(Guard).Should().BeTrue("the reader has begun to read");
 
-        node.Dispose();
+        var disposal = Task.Run(node.Dispose);
+        // A disposal that waits cannot end while the reader is held, however long this looks: no
+        // load on the host makes the assertion fail. The interval only bounds how quickly a
+        // disposal that does not wait is caught.
+        (await Task.WhenAny(disposal, Task.Delay(TimeSpan.FromMilliseconds(250)))).Should().NotBeSameAs(disposal, "the reader has not ended");
 
-        node.ReaderForTests.IsCompleted.Should().BeTrue("the disposal returns when the reader has ended");
+        release.Set();
+        await disposal.WaitAsync(Guard);
+        node.ReaderForTests.IsCompleted.Should().BeTrue();
     }
 
     // ---- A request that follows the boot-up message ----
@@ -575,6 +636,87 @@ public class CanOpenFdNodeTests
         await node.SettleForTestsAsync();
 
         node.State.Should().Be(carriedOut ? NmtState.Operational : NmtState.PreOperational);
+    }
+
+    // The reader is held while the boot-up message is confirmed, so the frame it holds is handled
+    // when the device is in pre-operational already. What counts is when the bus service took it.
+    [Theory]
+    [InlineData(100, 99, false)]
+    [InlineData(100, 100, true)]
+    [InlineData(100, 150, true)]
+    [InlineData(100, 0, true)]
+    [InlineData(0, 50, true)]
+    public async Task A_Request_From_Before_The_Boot_Up_Message_Is_Not_Carried_Out_However_Late_It_Is_Handled(
+        long handedOver, long arrival, bool carriedOut)
+    {
+        var confirmation = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var service = new LssTestService();
+        service.Send = _ => confirmation.Task;
+        using var node = new CanOpenFdNode(service, Id);
+        using var reading = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        service.Subscription.BeforeRead = () =>
+        {
+            reading.Set();
+            release.Wait(Guard).Should().BeTrue("the test lets the reader go on");
+        };
+        var delivered = service.Subscription.Enqueue(new CanFrameEvent(
+            new CanFrameView(CanFrameType.CanFd, 0x000, new byte[] { 0x01, Id }, FrameFlags.None), false, TimeSpan.Zero, arrival));
+        reading.Wait(Guard).Should().BeTrue("the reader holds the frame");
+
+        var up = node.StartAsync();
+        confirmation.SetResult(new TxConfirmation { Confirmed = true, IsApproximated = true, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = handedOver });
+        await up.WaitAsync(Guard);
+        node.State.Should().Be(NmtState.PreOperational);
+
+        release.Set();
+        await delivered.WaitAsync(Guard);
+        await node.SettleForTestsAsync();
+
+        node.State.Should().Be(carriedOut ? NmtState.Operational : NmtState.PreOperational);
+    }
+
+    // ---- A task of switching on that nobody waits for ----
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void StartAndDisposeWithoutWaiting(bool withToken)
+    {
+        using var source = new CancellationTokenSource();
+        using var service = new LssTestService();
+        service.Send = _ => Task.FromResult(TimedOut);
+        using var node = new CanOpenFdNode(service, Id);
+        _ = withToken ? node.StartAsync(source.Token) : node.StartAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_Device_Disposed_Before_It_Is_Up_Leaves_No_Unobserved_Failure_Behind(bool withToken)
+    {
+        var unobserved = new List<Exception>();
+        void Collect(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            // Only what this package leaves behind: other tests run beside this one.
+            foreach (var inner in e.Exception.Flatten().InnerExceptions)
+                if (inner is ObjectDisposedException { ObjectName: nameof(CanOpenFdNode) })
+                    lock (unobserved) unobserved.Add(inner);
+        }
+
+        TaskScheduler.UnobservedTaskException += Collect;
+        try
+        {
+            for (int i = 0; i < 20; i++) StartAndDisposeWithoutWaiting(withToken);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= Collect;
+        }
+
+        lock (unobserved) unobserved.Should().BeEmpty();
     }
 
     // ---- Failures of the bus ----
@@ -911,6 +1053,10 @@ public class CanOpenFdNodeTests
         private readonly LssTestService _inner = new();
 
         public bool? IncludeEcho { get; private set; }
+
+        // What the last send was given to be cancelled by, and what it is answered with.
+        public CancellationToken Token { get; private set; }
+        public Task<TxConfirmation> Answer { get; set; } = Task.FromResult(Confirmed);
         public ICanBus Bus => _inner.Bus;
         public int SubscriptionCount => _inner.SubscriptionCount;
 
@@ -931,8 +1077,11 @@ public class CanOpenFdNodeTests
 
         public IReadOnlyList<FilterOverlap> FindOverlappingFilterSubscriptions() => _inner.FindOverlappingFilterSubscriptions();
 
-        public Task<TxConfirmation> SendConfirmedAsync(CanFrame frame, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Confirmed);
+        public Task<TxConfirmation> SendConfirmedAsync(CanFrame frame, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        {
+            Token = cancellationToken;
+            return Answer;
+        }
 
         public void Dispose() => _inner.Dispose();
     }

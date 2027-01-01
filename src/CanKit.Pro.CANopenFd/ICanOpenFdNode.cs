@@ -72,8 +72,8 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// An NMT request can follow the boot-up message faster than its confirmation is handled. The
     /// device keeps what arrives while the boot-up message is with the bus and, once that is
     /// confirmed, carries out what the bus service took no earlier than it handed the boot-up
-    /// message over. Without those two instants from the service, such a request is not carried
-    /// out.
+    /// message over. A request the service took before that instant is one from initialization,
+    /// whenever the device gets to handle it, and is not carried out.
     /// </para>
     /// </remarks>
     /// <param name="cancellationToken">Ends the waiting, not the device: it goes on coming up. A
@@ -90,27 +90,32 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A request to all devices, or to this device's own node-ID, is carried out by this device as
-    /// well, once it has been transmitted: a manager controls its own state by local services
-    /// (§8.2.2.1), and this is the one the device offers. When the task has ended, the device has
-    /// carried the request out.
+    /// A request to all devices, or to this device's own node-ID, is one to this device as well:
+    /// a manager controls its own state by local services (§8.2.2.1), and this is the one the
+    /// device offers. It carries the request out as an NMT server would, which in initialization
+    /// is not at all. When it does so depends on how the bus confirms a transmission.
+    /// </para>
+    /// <para>
+    /// A bus that confirms by the echo of the frame hands that echo to the device, and the device
+    /// carries it out like the request of any other device: once, and where it stands on the bus
+    /// among the requests of others. That can be shortly after this task has ended; where the
+    /// state matters, wait for <see cref="NmtStateChanged"/>. A bus that confirms by accepting the
+    /// frame (<c>TxConfirmation.IsApproximated</c>) hands nothing back, so the device carries the
+    /// request out when the transmission is confirmed, and has done so when the task has ended.
+    /// </para>
+    /// <para>
+    /// A request the bus did not confirm ends in <see cref="CanOpenTransportException"/> and is
+    /// not carried out. Should its frame reach the bus after all, the device carries it out when
+    /// the echo arrives, as every other device on the bus does.
     /// </para>
     /// <para>
     /// One request at a time: a request is sent when the one before it has ended, so requests that
-    /// overlap reach the bus and this device in the order they were made. A request that is
-    /// cancelled while it waits for the one before it ends as cancelled when its turn comes.
+    /// overlap reach the bus in the order they were made. A request that is cancelled while it
+    /// waits for the one before it ends as cancelled when its turn comes.
     /// </para>
     /// <para>
-    /// The device carries its own request out when the transmission is confirmed. Against a
-    /// request of another device that arrives at that very time, the order is that of the
-    /// confirmation and not necessarily that of the two frames on the bus.
-    /// </para>
-    /// <para>
-    /// A bus that confirms a transmission by its echo hands the request back to the device. The
-    /// device recognises it and does not carry it out a second time. A bus that hands frames back
-    /// without marking them as its own, a loop-back in hardware, cannot be told from another
-    /// device: for start, stop and enter pre-operational that changes nothing, since a request for
-    /// the current state is ignored, and a reset can run a second time there.
+    /// Devices that share one bus service hear each other where the adapter hands back what the
+    /// host sends. On an adapter that hands nothing back they do not, as with the classical node.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="command"/> is not one of the
