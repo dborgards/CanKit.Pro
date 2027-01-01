@@ -1404,12 +1404,20 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   Protokolle an zwei Bussen spricht, öffnet zwei Knoten.
 - **Status:** In Arbeit. In `main`: NMT mit der Boot-up-Nachricht (FR-COFD-001, FR-COFD-002),
   der Heartbeat als Producer und Consumer (FR-COFD-003, FR-COFD-004) und USDO als Server und
-  Client für die Expedited-Transfers im Unicast (FR-COFD-005, FR-COFD-006). Der Heartbeat zählt
+  Client für die Expedited- und die segmentierten Transfers im Unicast (FR-COFD-005, FR-COFD-006). Der Heartbeat zählt
   auf der Uhr des Actors, die `CanKit.Pro.Actor` diesem Paket wie den anderen Protokollschichten
   öffnet; das ist die Nahtstelle des Actors und kein Internum von `CanKit.Pro.CANopen`. Der
   USDO-Server liest und schreibt das `ObjectDictionary` aus `CanKit.Pro.CANopen` und prüft einen
   Download innerhalb einer Transaktion des Verzeichnisses, damit das geprüfte Datenelement
-  dasjenige ist, in das er schreibt. Die Abort-Codes von USDO sind eigene des Pakets
+  dasjenige ist, in das er schreibt. Für die segmentierten Transfers entscheidet der Server
+  drei Dinge, die die Spezifikation offen lässt oder der Konformitätstestplan anders liest
+  (#788): Wer auf einen Subindex zugreift, auf den gerade ein Transfer zugreift, wird mit 20h
+  abgewiesen, und jener Transfer läuft weiter, wie Tabelle 31 der CiA 1301 den Code beschreibt,
+  während CiA 1310-1 in drei Upload-Fällen das Gegenteil verlangt; eine Anfrage, die einen
+  Transfer unter einer Session-ID beginnt, unter der ihr Client noch einen Transfer hat, beendet
+  den alten mit 21h; und ein Transfer, dessen nächster Teil ausbleibt, wird nach einem Timeout
+  des Servers mit 12h abgebrochen, den CiA 1301 nur beim Bulk-Transfer verlangt. Die
+  Abort-Codes von USDO sind eigene des Pakets
   (`UsdoAbortCode`); wie die Kommunikationsobjekte validiert werden, was der klassische Knoten
   mit SDO-Abort-Codes in das Verzeichnis einhängt, wird mit der Scheibe entschieden, die diese
   Objekte bringt. Die folgenden Scheiben stehen in #788.
