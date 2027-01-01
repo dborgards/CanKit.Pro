@@ -24,17 +24,17 @@
       "preset": "conventionalcommits",
       "presetConfig": {
         "types": [
-          { "type": "feat", "section": "Features" },
-          { "type": "fix", "section": "Bug Fixes" },
-          { "type": "perf", "section": "Performance" },
-          { "type": "revert", "section": "Reverts" },
-          { "type": "build", "section": "Build & Dependencies" },
-          { "type": "docs", "section": "Documentation", "hidden": false },
-          { "type": "refactor", "section": "Refactoring", "hidden": false },
-          { "type": "test", "section": "Tests", "hidden": true },
-          { "type": "ci", "section": "CI", "hidden": true },
-          { "type": "chore", "section": "Chores", "hidden": true },
-          { "type": "style", "section": "Styling", "hidden": true }
+          { "type": "feat", "section": "Features", "effect": "bump" },
+          { "type": "fix", "section": "Bug Fixes", "effect": "bump" },
+          { "type": "perf", "section": "Performance", "effect": "bump" },
+          { "type": "revert", "section": "Reverts", "effect": "bump" },
+          { "type": "build", "section": "Build & Dependencies", "effect": "changelog" },
+          { "type": "docs", "section": "Documentation", "effect": "changelog" },
+          { "type": "refactor", "section": "Refactoring", "effect": "changelog" },
+          { "type": "test", "section": "Tests", "effect": "hidden" },
+          { "type": "ci", "section": "CI", "effect": "hidden" },
+          { "type": "chore", "section": "Chores", "effect": "hidden" },
+          { "type": "style", "section": "Styling", "effect": "hidden" }
         ]
       }
     }],
