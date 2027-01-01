@@ -441,7 +441,16 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     private void Begin(byte server, ushort index, byte subIndex, Func<CancellationToken, Task<string>> transfer)
     {
         var given = new CancellationTokenSource();
-        _transfers.Add(new Requested(OutcomeAsync(transfer, given.Token), given, server, index, subIndex));
+        try
+        {
+            _transfers.Add(new Requested(OutcomeAsync(transfer, given.Token), given, server, index, subIndex));
+        }
+        catch
+        {
+            // Not handed over, so still this method's to dispose.
+            given.Dispose();
+            throw;
+        }
     }
 
     private static async Task<string> OutcomeAsync(Func<CancellationToken, Task<string>> transfer, CancellationToken given)
