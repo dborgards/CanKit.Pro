@@ -211,8 +211,7 @@ internal sealed partial class CanOpenFdNode
         UsdoAbortCode? refused = null;
         ObjectDictionary.Transaction(() =>
         {
-            if (!ObjectDictionary.TryGet(index, subIndex, out var entry)) refused = Missing(index);
-            else refused = Verify(entry, dataType, (uint)value.Length);
+            refused = ObjectDictionary.TryGet(index, subIndex, out var entry) ? Verify(entry, dataType, (uint)value.Length) : Missing(index);
             if (refused is null) ObjectDictionary.WriteRaw(index, subIndex, value);
         });
         return refused;
@@ -252,15 +251,29 @@ internal sealed partial class CanOpenFdNode
     private void Watch(UsdoServed served)
     {
         Unwatch(served);
-        served.Timer = _actor.Schedule(Options.UsdoServerTimeout, () =>
-        {
-            // A transfer that ends takes its timer with it, so this is one that still runs. But
-            // on an actor the device shares the timer outlives the device.
-            if (Volatile.Read(ref _disposed) == 0) Refuse(served, UsdoAbortCode.TimeOut);
-        });
+        int wait = served.Wait;
+        served.Timer = _actor.Schedule(Options.UsdoServerTimeout, () => OnServedDeadline(served, wait));
     }
 
-    private static void Unwatch(UsdoServed served) => served.Timer?.Dispose();
+    // The wait for a part is over: its timer goes, and a time-out that is due for it all the
+    // same finds that it is not the wait it was armed for.
+    private static void Unwatch(UsdoServed served)
+    {
+        served.Timer?.Dispose();
+        served.Wait++;
+    }
+
+    // The next part may have arrived in time and not have been read yet, or the NMT command that
+    // ends the service. It is brought in first, and the transfer is aborted behind it if it is
+    // then still in the wait this time-out was armed for: a part that was taken has begun the
+    // next wait, and the end of the transfer has ended this one.
+    private void OnServedDeadline(UsdoServed served, int wait)
+    {
+        BringIn(() =>
+        {
+            if (served.Wait == wait) Refuse(served, UsdoAbortCode.TimeOut);
+        });
+    }
 
     // The transfer ends, and its client is told why.
     private void Refuse(UsdoServed served, UsdoAbortCode code)
@@ -339,5 +352,9 @@ internal sealed partial class CanOpenFdNode
         public byte Counter { get; set; }
 
         public IDisposable? Timer { get; set; }
+
+        // Counts the waits for a part of the transfer: the one a time-out was armed for is
+        // over when this has moved on.
+        public int Wait { get; set; }
     }
 }

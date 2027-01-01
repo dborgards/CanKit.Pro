@@ -202,9 +202,27 @@ internal sealed partial class CanOpenFdNode
     }
 
     // The time-out of a transfer is due. That ends the time for a response to arrive, and what
-    // arrived within it may still be on its way to the device: in the subscription, or with the
-    // reader. It is brought in first, and the transfer ends behind it unless it was among it.
+    // arrived within it may still be on its way to the device. It is brought in first, and the
+    // transfer ends behind it unless it was among it.
     private void OnUsdoDeadline(UsdoExchange exchange, long deadline)
+    {
+        BringIn(() =>
+        {
+            if (!Waiting(exchange) || exchange.Deadline != deadline) return;
+            // §8.5.3.1 lets the client say so in unicast or be silent. It is silent for an
+            // expedited transfer and tells the server of a segmented one, which the server
+            // would hold otherwise.
+            var failure = TimedOut(exchange);
+            GiveUp(exchange, UsdoAbortCode.TimeOut);
+            exchange.Done.TrySetException(failure);
+        });
+    }
+
+    // Hands the actor what the bus holds for the device and has not been read yet: in the
+    // subscription, or with the reader. What is to happen once that is handled comes behind it.
+    // A time-out of the device uses this, so that it does not pass judgement on a frame that
+    // arrived in time and that the device has only not got to.
+    private void BringIn(Action then)
     {
         try
         {
@@ -215,29 +233,17 @@ internal sealed partial class CanOpenFdNode
         }
         catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
         {
-            // On an actor the device shares, the time-out of a transfer outlives the device, and
-            // the device can be disposed while this runs. The subscription is gone then, and so
-            // is everybody the transfer could be ended for: its refusal is no failure of anyone.
+            // On an actor the device shares, a time-out outlives the device, and the device can
+            // be disposed while this runs. The subscription is gone then, and so is everybody
+            // the time-out could matter to: its refusal is no failure of anyone.
         }
         finally
         {
             // Whatever else the subscription throws is its failure, and the actor reports it.
-            // The transfer times out all the same: nothing was taken for it within its time,
-            // and its caller is not left waiting for a device that reads no more. A device that
-            // is disposed has ended its transfers itself, and its actor may be gone with it.
-            if (Volatile.Read(ref _disposed) == 0)
-            {
-                _actor.Post(() =>
-                {
-                    if (!Waiting(exchange) || exchange.Deadline != deadline) return;
-                    // §8.5.3.1 lets the client say so in unicast or be silent. It is silent for
-                    // an expedited transfer and tells the server of a segmented one, which the
-                    // server would hold otherwise.
-                    var failure = TimedOut(exchange);
-                    GiveUp(exchange, UsdoAbortCode.TimeOut);
-                    exchange.Done.TrySetException(failure);
-                });
-            }
+            // The time-out is handled all the same: nothing was taken within its time, and
+            // nobody is left waiting for a device that reads no more. A device that is disposed
+            // has ended what it had itself, and its actor may be gone with it.
+            if (Volatile.Read(ref _disposed) == 0) _actor.Post(then);
         }
     }
 
