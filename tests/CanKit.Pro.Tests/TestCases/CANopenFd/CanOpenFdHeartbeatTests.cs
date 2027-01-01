@@ -233,6 +233,33 @@ public class CanOpenFdHeartbeatTests
     }
 
     [Fact]
+    public async Task A_Time_Set_While_The_Device_Is_Being_Switched_On_Is_Refused_And_One_Set_After_Is_Kept()
+    {
+        using var rig = new Rig();
+        // Between the call that switches the device on and its power-on reset: a time taken here
+        // would be handled before the reset, and lost to it.
+        bool asked = false;
+        rig.Node.BeforePowerOnForTests = () =>
+        {
+            asked = true;
+            ((Action)(() => rig.Node.StartHeartbeatProducer(Ms(100)))).Should().Throw<InvalidOperationException>();
+            ((Action)(() => rig.Node.AddHeartbeatConsumer(B, Ms(100)))).Should().Throw<InvalidOperationException>();
+        };
+
+        var up = rig.Node.StartAsync();
+        asked.Should().BeTrue();
+        // Set right behind the call, before the device has handled anything: behind the reset.
+        rig.Node.StartHeartbeatProducer(Ms(100));
+        await up.WaitAsync(Guard);
+        await SettleAsync(rig.Node);
+
+        await rig.AdvanceAsync(99);
+        rig.Beats().Should().BeEmpty();
+        await rig.AdvanceAsync(1);
+        rig.Beats().Should().Equal(0x7F);
+    }
+
+    [Fact]
     public async Task What_The_Application_Sets_Is_Refused_Before_Anything_Is_Changed()
     {
         using var rig = new Rig(new CanOpenFdNodeOptions { ProducerHeartbeatTime = Ms(100) });

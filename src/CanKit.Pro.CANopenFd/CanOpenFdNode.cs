@@ -79,7 +79,11 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
 
     private int _state = (int)NmtState.Initializing;
     private int _pending;
-    private int _started;
+
+    // Off, being switched on, or on: on from when the power-on reset is with the actor, so that
+    // whatever the application writes to a device that is on is handled behind that reset.
+    private const int Off = 0, SwitchingOn = 1, On = 2;
+    private int _power;
     private int _disposed;
 
     // Opened through CanOpenFd.OpenNode. Tests open it with the defaults here.
@@ -154,9 +158,11 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
     {
         ThrowIfDisposed();
         if (cancellationToken.IsCancellationRequested) return Task.FromCanceled(cancellationToken);
-        if (Interlocked.Exchange(ref _started, 1) != 0)
+        if (Interlocked.CompareExchange(ref _power, SwitchingOn, Off) != Off)
             throw new InvalidOperationException("The device is switched on already.");
+        BeforePowerOnForTests?.Invoke();
         _actor.Post(EnterResetApplication);
+        Volatile.Write(ref _power, On);
         return cancellationToken.CanBeCanceled ? UnlessCancelled(_cameUp.Task, cancellationToken) : _cameUp.Task;
     }
 
@@ -506,6 +512,10 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
 
     // Test seam: called by a disposal right before it waits for the reader.
     internal Action? BeforeReaderJoinForTests { get; set; }
+
+    // Test seam: called while the device is being switched on, before its power-on reset is
+    // with the actor.
+    internal Action? BeforePowerOnForTests { get; set; }
 
     // Test seam: the sends and requests of the device that have not ended yet.
     internal int PendingForTests => Volatile.Read(ref _pending);

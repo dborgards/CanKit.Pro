@@ -182,7 +182,7 @@ internal static class CanOpenFdRules
             "With the producer on a heartbeat with the new state leaves at once and the cycle does not move. With the producer off nothing is sent",
             "Leave the new state to the next heartbeat of the cycle"),
         PP("P-BUSY", "8.4.3 / OnHeartbeatDue", "A heartbeat is with a bus that has not answered yet", "Let places of the cycle fall due, or change the NMT state",
-            "One heartbeat is with the bus at a time. A place of the cycle that falls due meanwhile is left out. A change of state meanwhile is announced when that heartbeat has ended, once, with the state the device has then, unless the device was reset or the producer switched off meanwhile",
+            "One heartbeat is with the bus at a time, across a reset of the device as well. A place of the cycle that falls due meanwhile is left out. A change of state meanwhile is announced when that heartbeat has ended, once, with the state the device has then, unless the device was reset or the producer switched off meanwhile",
             "Hand every heartbeat to the bus as it falls due. Behind a bus that takes its time they pile up and leave together"),
         PP("P-RETIME", "9.6.20 / HeartbeatCycle.Set", "A producer heartbeat time other than 0, its cycle running", "Set the same time again, and another",
             "The same time leaves the cycle where it is. Another starts it anew, the first heartbeat one new producer heartbeat time after the time was set"),

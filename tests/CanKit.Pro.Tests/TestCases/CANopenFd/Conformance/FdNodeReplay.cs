@@ -74,9 +74,10 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         [property: DataMember] bool Holds = false, [property: DataMember] bool Defers = false,
         [property: DataMember] bool Unmarked = false) : Input;
 
-    // The bus answers the oldest send it deferred, as the Bus input in force when it was sent said.
+    // The bus answers a send it deferred, as the Bus input in force when it was sent said: the
+    // oldest, or with Newest the one it was handed last.
     [DataContract]
-    internal sealed record Confirm : Input;
+    internal sealed record Confirm([property: DataMember] bool Newest = false) : Input;
 
     // The bus hands back the frames it held. They arrive now.
     [DataContract]
@@ -169,7 +170,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     private bool _on;
     private readonly List<Func<CanFrameEvent>> _held = new();
     private readonly List<Task> _delivered = new();
-    private readonly Queue<Action> _deferred = new();
+    private readonly List<Action> _deferred = new();
     private volatile bool _confirms = true, _echoes, _holds, _defers, _unmarked;
 
     // One instant per event on the bus, in its order: when the bus was handed a frame, and when
@@ -209,7 +210,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                 if (!_defers) return Task.FromResult(Answer());
                 var answer = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
                 _seen.Add(new Handed(id, data, format));
-                _deferred.Enqueue(() => answer.SetResult(Answer()));
+                _deferred.Add(() => answer.SetResult(Answer()));
                 return answer.Task;
             }
         };
@@ -289,9 +290,15 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                 _defers = bus.Defers;
                 _unmarked = bus.Unmarked;
                 return [];
-            case Confirm:
+            case Confirm confirm:
                 _ = Node;
-                lock (_seen) _deferred.Dequeue()();
+                lock (_seen)
+                {
+                    int index = confirm.Newest ? _deferred.Count - 1 : 0;
+                    var answer = _deferred[index];
+                    _deferred.RemoveAt(index);
+                    answer();
+                }
                 break;
             case Release:
                 _ = Node;

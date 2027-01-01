@@ -215,35 +215,28 @@ public class CanOpenFdVirtualBusTests
         string session = VirtualAdapterFixture.NewSession("canopenfd");
         using var producerBus = OpenBus(session, 0);
         using var consumerBus = OpenBus(session, 1);
-        var producer = CanOpenFd.OpenNode(producerBus, 0x0B, new CanOpenFdNodeOptions { ProducerHeartbeatTime = TimeSpan.FromMilliseconds(20) });
-        try
+        using var producer = CanOpenFd.OpenNode(producerBus, 0x0B, new CanOpenFdNodeOptions { ProducerHeartbeatTime = TimeSpan.FromMilliseconds(20) });
+        using var consumer = CanOpenFd.OpenNode(consumerBus, 0x0A,
+            new CanOpenFdNodeOptions { HeartbeatConsumers = new Dictionary<byte, TimeSpan> { [0x0B] = TimeSpan.FromMilliseconds(500) } });
+        var watched = new Watched(consumer);
+        var heartbeat = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        consumer.HeartbeatReceived += (_, received) =>
         {
-            using var consumer = CanOpenFd.OpenNode(consumerBus, 0x0A,
-                new CanOpenFdNodeOptions { HeartbeatConsumers = new Dictionary<byte, TimeSpan> { [0x0B] = TimeSpan.FromMilliseconds(500) } });
-            var watched = new Watched(consumer);
-            var heartbeat = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            consumer.HeartbeatReceived += (_, received) =>
-            {
-                if (received == new CanOpenFdHeartbeat(0x0B, NmtState.PreOperational)) heartbeat.TrySetResult(true);
-            };
+            if (received == new CanOpenFdHeartbeat(0x0B, NmtState.PreOperational)) heartbeat.TrySetResult(true);
+        };
 
-            await consumer.StartAsync().WaitAsync(Guard);
-            await producer.StartAsync().WaitAsync(Guard);
-            await heartbeat.Task.WaitAsync(Guard);
+        await consumer.StartAsync().WaitAsync(Guard);
+        await producer.StartAsync().WaitAsync(Guard);
+        await heartbeat.Task.WaitAsync(Guard);
 
-            // The producer announces its new state, and the consumer finds it unexpected.
-            await producer.ApplyNmtCommandAsync(NmtCommand.Start).WaitAsync(Guard);
-            await watched.SeenAsync(static indicated => indicated is
-            { NodeId: 0x0B, Status: HeartbeatEventStatus.Occurred, Reason: HeartbeatEventReason.StateChange, State: NmtState.Operational });
+        // The producer announces its new state, and the consumer finds it unexpected.
+        await producer.ApplyNmtCommandAsync(NmtCommand.Start).WaitAsync(Guard);
+        await watched.SeenAsync(static indicated => indicated is
+        { NodeId: 0x0B, Status: HeartbeatEventStatus.Occurred, Reason: HeartbeatEventReason.StateChange, State: NmtState.Operational });
 
-            // The producer is gone, and is missed.
-            producer.Dispose();
-            await watched.SeenAsync(static indicated => indicated is
-            { NodeId: 0x0B, Status: HeartbeatEventStatus.Occurred, Reason: HeartbeatEventReason.TimeOut });
-        }
-        finally
-        {
-            producer.Dispose();
-        }
+        // The producer is gone, and is missed.
+        await producer.DisposeAsync();
+        await watched.SeenAsync(static indicated => indicated is
+        { NodeId: 0x0B, Status: HeartbeatEventStatus.Occurred, Reason: HeartbeatEventReason.TimeOut });
     }
 }

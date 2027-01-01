@@ -63,6 +63,9 @@ public class Cia1301HeartbeatProducerReplayTests
 
     private static Step Confirm(params Node.Observation[] seen) => new(new Node.Confirm(), seen);
 
+    // The bus answers the send it was handed last, and leaves the older one unanswered.
+    private static Step ConfirmNewest(params Node.Observation[] seen) => new(new Node.Confirm(Newest: true), seen);
+
     // The steps that bring a device that is up into a state, with the producer off.
     private static Step[] Into(string state) => state switch
     {
@@ -374,6 +377,30 @@ public class Cia1301HeartbeatProducerReplayTests
             Confirm(BootUp(), Enters(Node.PreOperational)).Check(),
             Wait(100, WithTheBus()).Check(),
             Confirm(Beat()).Check());
+        await Run("P-BUSY", "heartbeat-from-before-a-reset-stays-with-the-bus", PowerOnTime(100),
+            Up(),
+            Bus(confirms: true, defers: true),
+            Wait(100, WithTheBus()),
+            Nmt(ResetComm, Enters(Node.Initialization), new Node.Handed(CanId, "00")).Act(),
+            // The bus answers the boot-up message and not yet the heartbeat from before it.
+            ConfirmNewest(BootUp(), Enters(Node.PreOperational)).Act(),
+            Wait(100).Check(),
+            Wait(100).Check(),
+            Confirm(Beat(Node.PreOperational)).Check(),
+            // The next place after the answer, on the grid that counts from the entry into pre-operational.
+            Wait(99).Check(),
+            Wait(1, WithTheBus()).Check());
+        await Run("P-BUSY", "producer-switched-off-and-on-again-meanwhile", PowerOnTime(100),
+            Up(),
+            Bus(confirms: true, defers: true),
+            Wait(100, WithTheBus()),
+            Nmt(Start, Enters(Node.Operational)).Act(),
+            Time(0, Done).Act(),
+            Time(100, Done).Act(),
+            // What the producer owed when it was switched off is not announced by the one switched on after it.
+            Confirm(Beat(Node.PreOperational)).Check(),
+            Wait(99).Check(),
+            Wait(1, WithTheBus(Node.Operational)).Check());
         await Run("P-BUSY", "producer-switched-off-meanwhile", PowerOnTime(100),
             Up(),
             Bus(confirms: true, defers: true),

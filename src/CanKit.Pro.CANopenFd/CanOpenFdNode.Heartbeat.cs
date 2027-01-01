@@ -40,7 +40,13 @@ internal sealed partial class CanOpenFdNode
     }
 
     /// <inheritdoc />
-    public void StopHeartbeatProducer() => Configure(() => _cycle.Set(TimeSpan.Zero, Communicating));
+    public void StopHeartbeatProducer() => Configure(() =>
+    {
+        // A producer that is off announces nothing, and not later what it owed when it was
+        // switched off.
+        _stateOwed = false;
+        _cycle.Set(TimeSpan.Zero, Communicating);
+    });
 
     /// <inheritdoc />
     public void AddHeartbeatConsumer(byte producerNodeId, TimeSpan time)
@@ -68,11 +74,12 @@ internal sealed partial class CanOpenFdNode
 
     // A write to a communication parameter by the application. Before the device is switched on
     // there is nothing to write to: power-on sets the parameters to their power-on values
-    // (§5.4.3.2.3.3), which are the options'.
+    // (§5.4.3.2.3.3), which are the options'. That includes the moment in which it is being
+    // switched on: a write taken then would be handled before the reset, and lost to it.
     private void Configure(Action write)
     {
         ThrowIfDisposed();
-        if (Volatile.Read(ref _started) == 0)
+        if (Volatile.Read(ref _power) != On)
             throw new InvalidOperationException("The device is not switched on. The power-on values are in its options.");
         _actor.Post(write);
     }
@@ -96,7 +103,8 @@ internal sealed partial class CanOpenFdNode
         if (Volatile.Read(ref _disposed) != 0) return false;
         // A place of the grid that falls due while the heartbeat before it is still with the
         // bus is left out: that heartbeat stands for it, and nothing piles up behind a bus that
-        // takes its time.
+        // takes its time. That holds across a reset as well: a heartbeat from before it that
+        // the bus has not answered yet is still the one heartbeat with the bus.
         if (!_heartbeatWithTheBus) EmitHeartbeat();
         return true;
     }
@@ -145,9 +153,9 @@ internal sealed partial class CanOpenFdNode
             Report(sending.Exception?.GetBaseException() ?? new TaskCanceledException(sending));
         if (!_stateOwed) return;
         _stateOwed = false;
-        // Announced now, unless the producer was switched off meanwhile, or what was just
-        // reported made a listener dispose the device.
-        if (Volatile.Read(ref _disposed) == 0) AnnounceState();
+        // Announced now, unless what was just reported made a listener dispose the device. A
+        // reset or the end of the producer meanwhile has taken back what was owed.
+        if (Volatile.Read(ref _disposed) == 0) EmitHeartbeat();
     }
 
     // ---- Consumer ----
