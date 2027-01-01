@@ -14,7 +14,7 @@ using Xunit;
 
 namespace CanKit.Pro.Tests.TestCases.CANopenFd;
 
-// FR-COFD-001, FR-COFD-002, NFR-010. Devices opened through the factory on the virtual adapter of
+// FR-COFD-001 to FR-COFD-004, NFR-010. Devices opened through the factory on the virtual adapter of
 // CanKit, in CAN FD mode: the real bus service, its reader and its confirmations. What is waited
 // for is an event of a device, under a hang guard that asserts nothing about time.
 public class CanOpenFdVirtualBusTests
@@ -177,5 +177,66 @@ public class CanOpenFdVirtualBusTests
         bus.FaultSubscriberCount.Should().Be(before + 1);
         node.Dispose();
         bus.FaultSubscriberCount.Should().Be(before, "the device takes its own service with it");
+    }
+
+    // The heartbeat events a device indicates, and a way to wait for one.
+    private sealed class Watched
+    {
+        private readonly List<CanOpenFdHeartbeatEvent> _events = new();
+        private readonly List<(Func<CanOpenFdHeartbeatEvent, bool> Wanted, TaskCompletionSource<bool> Seen)> _waiting = new();
+
+        internal Watched(ICanOpenFdNode node) => node.HeartbeatEventIndicated += (_, indicated) =>
+        {
+            lock (_events)
+            {
+                _events.Add(indicated);
+                foreach (var (wanted, seen) in _waiting)
+                    if (wanted(indicated)) seen.TrySetResult(true);
+            }
+        };
+
+        internal Task SeenAsync(Func<CanOpenFdHeartbeatEvent, bool> wanted)
+        {
+            var seen = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_events)
+            {
+                if (_events.Exists(indicated => wanted(indicated))) return Task.CompletedTask;
+                _waiting.Add((wanted, seen));
+            }
+            return seen.Task.WaitAsync(Guard);
+        }
+    }
+
+    // On the host's clock, so nothing here says when: the test waits for what the consumer
+    // indicates, and a host that stalls can only make it indicate more.
+    [Fact]
+    public async Task A_Device_On_One_Channel_Watches_The_Heartbeat_Of_A_Device_On_Another()
+    {
+        string session = VirtualAdapterFixture.NewSession("canopenfd");
+        using var producerBus = OpenBus(session, 0);
+        using var consumerBus = OpenBus(session, 1);
+        using var producer = CanOpenFd.OpenNode(producerBus, 0x0B, new CanOpenFdNodeOptions { ProducerHeartbeatTime = TimeSpan.FromMilliseconds(20) });
+        using var consumer = CanOpenFd.OpenNode(consumerBus, 0x0A,
+            new CanOpenFdNodeOptions { HeartbeatConsumers = new Dictionary<byte, TimeSpan> { [0x0B] = TimeSpan.FromMilliseconds(500) } });
+        var watched = new Watched(consumer);
+        var heartbeat = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        consumer.HeartbeatReceived += (_, received) =>
+        {
+            if (received == new CanOpenFdHeartbeat(0x0B, NmtState.PreOperational)) heartbeat.TrySetResult(true);
+        };
+
+        await consumer.StartAsync().WaitAsync(Guard);
+        await producer.StartAsync().WaitAsync(Guard);
+        await heartbeat.Task.WaitAsync(Guard);
+
+        // The producer announces its new state, and the consumer finds it unexpected.
+        await producer.ApplyNmtCommandAsync(NmtCommand.Start).WaitAsync(Guard);
+        await watched.SeenAsync(static indicated => indicated is
+        { NodeId: 0x0B, Status: HeartbeatEventStatus.Occurred, Reason: HeartbeatEventReason.StateChange, State: NmtState.Operational });
+
+        // The producer is gone, and is missed.
+        await producer.DisposeAsync();
+        await watched.SeenAsync(static indicated => indicated is
+        { NodeId: 0x0B, Status: HeartbeatEventStatus.Occurred, Reason: HeartbeatEventReason.TimeOut });
     }
 }

@@ -13,6 +13,11 @@ stands. Until then its API can change with every pull request.
   NMT server, and can request it as an NMT manager (`SendNmtCommandAsync`), with a local service
   for its own state (`ApplyNmtCommandAsync`). `StartAsync` switches it on and ends when it is in
   pre-operational.
+- The heartbeat of clause 8.4 in both roles. As producer the device sends its NMT state every
+  producer heartbeat time, on a grid that a late heartbeat does not move, and announces a change
+  of its state at once. As consumer it indicates every heartbeat it receives and watches the
+  producers it has a consumer heartbeat time for: a producer that falls silent, is heard again
+  or indicates another state is a heartbeat event.
 
 Everything it sends is a CAN FD frame in base format; classical frames are neither sent nor
 taken (clause 7.2).
@@ -26,6 +31,28 @@ await node.SendNmtCommandAsync(NmtCommand.Start);             // the NMT service
 await node.SendNmtCommandAsync(NmtCommand.Stop, nodeId: 0x0B);
 await node.ApplyNmtCommandAsync(NmtCommand.Start);            // the local service: this device, nothing sent
 ```
+
+```csharp
+var options = new CanOpenFdNodeOptions
+{
+    ProducerHeartbeatTime = TimeSpan.FromMilliseconds(100),                                   // 1017h at power-on
+    HeartbeatConsumers = new Dictionary<byte, TimeSpan> { [0x0B] = TimeSpan.FromMilliseconds(250) },   // 1016h at power-on
+};
+using var node = CanOpenFd.OpenNode(service, nodeId: 0x0A, options);
+node.HeartbeatReceived += (_, heartbeat) => Console.WriteLine($"{heartbeat.NodeId:X2}h is {heartbeat.State}");
+node.HeartbeatEventIndicated += (_, e) => Console.WriteLine($"{e.NodeId:X2}h: {e.Status}, {e.Reason}");
+await node.StartAsync();
+
+node.AddHeartbeatConsumer(0x0C, TimeSpan.FromMilliseconds(500));   // at run time, until the next reset
+node.StartHeartbeatProducer(TimeSpan.FromMilliseconds(50));
+```
+
+The times in the options are the power-on values: the device has them when it is switched on and
+again after every reset of the communication or of the node (§5.4.3.2.3.3). What the application
+sets at run time holds until then. A watch starts with the first heartbeat of its producer, so a
+device that never appears is not reported by it. A time out is indicated once and stands until
+the producer is heard again. The device's own NMT state does not react to a heartbeat event yet
+(§9.6.33).
 
 `SendNmtCommandAsync` only sends. The device carries out what it receives, and on a bus whose
 adapter hands back what the host sends that includes its own request for all devices: once,
@@ -41,10 +68,12 @@ decided by the device yet: NMT startup (1F80h) comes with the object dictionary.
 
 ## What is not there yet
 
-Heartbeat, USDO, EMCY, SYNC, TIME, PDO, the object dictionary of clause 9, LSS FD (CiA 1305) and
-device descriptions (CiA 1311-1).
+USDO, EMCY, SYNC, TIME, PDO, the object dictionary of clause 9, the error behaviour of clause
+9.6.33, LSS FD (CiA 1305) and device descriptions (CiA 1311-1). Until the object dictionary is
+there, the heartbeat times are options and calls and not the objects 1016h and 1017h.
 
 ## Conformance
 
 Every slice comes with a register of the replay contract, written from the specification:
-`cia1301.nmt` for this one. See `docs/testing/specification-coverage.md`.
+`cia1301.nmt.server`, `cia1301.nmt.manager`, `cia1301.heartbeat.producer` and
+`cia1301.heartbeat.consumer` so far. See `docs/testing/specification-coverage.md`.

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CanKit.Abstractions.API.Can.Definitions;
@@ -7,6 +8,7 @@ using CanKit.Abstractions.API.Common.Definitions;
 using CanKit.Pro.Actor;
 using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopen.Nmt;
+using CanKit.Pro.CANopenFd.Heartbeat;
 using CanKit.Pro.RawCan;
 
 namespace CanKit.Pro.CANopenFd;
@@ -31,7 +33,7 @@ namespace CanKit.Pro.CANopenFd;
 /// does for the classical node.
 /// </para>
 /// </remarks>
-internal sealed class CanOpenFdNode : ICanOpenFdNode
+internal sealed partial class CanOpenFdNode : ICanOpenFdNode
 {
     private const byte StartRemoteNode = 0x01, StopRemoteNode = 0x02, EnterPreOperational = 0x80,
         ResetApplication = 0x81, ResetCommunication = 0x82;
@@ -96,8 +98,15 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
         options.Validate();
         NodeId = nodeId;
         _ownsService = ownsService;
+        if (options.HeartbeatConsumers.ContainsKey(nodeId))
+            throw new ArgumentException("A device does not watch its own heartbeat (CiA 1301 §9.6.19).", nameof(options));
+        _producerTimeAtPowerOn = CanOpenFdNodeOptions.HeartbeatTime(options.ProducerHeartbeatTime, nameof(options), allowZero: true);
+        _watchedAtPowerOn = [.. options.HeartbeatConsumers.Select(static watch =>
+            new KeyValuePair<byte, TimeSpan>(watch.Key, CanOpenFdNodeOptions.HeartbeatTime(watch.Value, nameof(options), allowZero: false)))];
         _ownsActor = actor is null;
         _actor = actor ?? new ProtocolActor();
+        _cycle = new HeartbeatCycle(_actor, OnHeartbeatDue);
+        _watch = new HeartbeatWatch(_actor, OnSilent);
         try
         {
             // Echoes included, as for the classical node: several devices may share one service,
@@ -147,7 +156,8 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
         if (cancellationToken.IsCancellationRequested) return Task.FromCanceled(cancellationToken);
         if (Interlocked.Exchange(ref _started, 1) != 0)
             throw new InvalidOperationException("The device is switched on already.");
-        _actor.Post(EnterResetApplication);
+        BeforePowerOnForTests?.Invoke();
+        _actor.Post(PowerOn);
         return cancellationToken.CanBeCanceled ? UnlessCancelled(_cameUp.Task, cancellationToken) : _cameUp.Task;
     }
 
@@ -268,6 +278,17 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
 
     // ---- NMT state machine, §5.4.3. Actor only. ----
 
+    private void PowerOn()
+    {
+        EnterResetApplication();
+        // What the application wrote between the call that switched the device on and this reset
+        // reached the actor first and was kept. It is a write to a device that is on, and is
+        // carried out now, behind the reset that would have undone it.
+        var early = _writtenEarly!;
+        _writtenEarly = null;
+        foreach (var write in early) write();
+    }
+
     private void EnterResetApplication()
     {
         // The application-related parameters are reset here. There are none yet.
@@ -278,8 +299,10 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
     {
         SetState(NmtState.Initializing);
         // Waiting for node-ID and resetting: the node-ID and the network-ID are in range since the
-        // device was opened, and there are no communication parameters to reset yet. What is left
-        // is the sub-state request boot-up, which the device leaves only when the message is out.
+        // device was opened, and the communication parameters there are go back to their power-on
+        // values. What is left is the sub-state request boot-up, which the device leaves only
+        // when the message is out.
+        ResetErrorControl();
         RequestBootUp();
     }
 
@@ -331,6 +354,9 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
         }
 
         _announcedAt = confirmation.HostHandoffTimestamp;
+        // §8.4.3: in a device that communicates the heartbeat starts. The boot-up message stands
+        // for the first one, and the cycle counts from here.
+        _cycle.Begin();
         SetState(NmtState.PreOperational);
         _cameUp.TrySetResult(true);
 
@@ -380,24 +406,26 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
         if (State == NmtState.Initializing || Volatile.Read(ref _disposed) != 0) return;
         switch (commandSpecifier)
         {
-            case StartRemoteNode: SetState(NmtState.Operational); break;
-            case StopRemoteNode: SetState(NmtState.Stopped); break;
-            case EnterPreOperational: SetState(NmtState.PreOperational); break;
+            case StartRemoteNode: SetState(NmtState.Operational, announce: true); break;
+            case StopRemoteNode: SetState(NmtState.Stopped, announce: true); break;
+            case EnterPreOperational: SetState(NmtState.PreOperational, announce: true); break;
             case ResetApplication: EnterResetApplication(); break;
             case ResetCommunication: EnterResetCommunication(); break;
         }
     }
 
-    private void SetState(NmtState state)
+    private void SetState(NmtState state, bool announce = false)
     {
         if (State == state) return;
         Volatile.Write(ref _state, (int)state);
-        Raise(state);
+        // On the bus first, then to the application: what a handler does with the new state
+        // comes after its announcement.
+        if (announce) AnnounceState();
+        Raise(NmtStateChanged, state);
     }
 
-    private void Raise(NmtState state)
+    private void Raise<T>(EventHandler<T>? handlers, T argument)
     {
-        var handlers = NmtStateChanged;
         if (handlers is null) return;
         // One subscriber at a time: one that throws is reported and keeps nothing from the others.
         foreach (var subscriber in handlers.GetInvocationList())
@@ -405,7 +433,7 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
             // Asked before each: a handler may have disposed the device, and nothing is raised for
             // a disposed one.
             if (Volatile.Read(ref _disposed) != 0) return;
-            Call((EventHandler<NmtState>)subscriber, state, reported: true);
+            Call((EventHandler<T>)subscriber, argument, reported: true);
         }
     }
 
@@ -433,8 +461,12 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
     {
         var frame = received.Frame;
         return frame.FrameKind == CanFrameType.CanFd && !frame.IsErrorFrame && !frame.IsExtendedFrame
-            && (uint)frame.ID == CanOpenCobId.NmtCommand;
+            && ((uint)frame.ID == CanOpenCobId.NmtCommand || IsErrorControl((uint)frame.ID));
     }
+
+    // 700h + node-ID, for a node-ID of 01h to 7Fh (§8.3.2, §8.4.3).
+    private static bool IsErrorControl(uint canId) =>
+        canId > CanOpenCobId.HeartbeatBase && canId <= CanOpenCobId.HeartbeatBase + CanOpenCobId.MaxNodeId;
 
     private async Task<TxConfirmation> SendAsync(uint canId, byte[] payload, CancellationToken cancellationToken)
     {
@@ -450,10 +482,12 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
             {
                 while (_subscription.TryRead(out var received))
                 {
-                    // The filter of the subscription has let only NMT through so far.
+                    // The filter of the subscription lets NMT and error control through.
                     var data = received.Frame.Data.ToArray();
+                    uint canId = (uint)received.Frame.ID;
                     long arrival = received.HostArrivalTimestamp;
-                    _actor.Post(() => OnNmt(data, arrival));
+                    if (canId == CanOpenCobId.NmtCommand) _actor.Post(() => OnNmt(data, arrival));
+                    else _actor.Post(() => OnErrorControl((byte)(canId - CanOpenCobId.HeartbeatBase), data));
                 }
             }
         }
@@ -484,6 +518,10 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
 
     // Test seam: called by a disposal right before it waits for the reader.
     internal Action? BeforeReaderJoinForTests { get; set; }
+
+    // Test seam: called while the device is being switched on, before its power-on reset is
+    // handed to the actor.
+    internal Action? BeforePowerOnForTests { get; set; }
 
     // Test seam: the sends and requests of the device that have not ended yet.
     internal int PendingForTests => Volatile.Read(ref _pending);

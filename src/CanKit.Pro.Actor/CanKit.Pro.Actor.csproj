@@ -39,6 +39,12 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>CanKit.Pro.J1939Tp</_Parameter1>
     </AssemblyAttribute>
+    <!-- CANopen FD keeps the grid of its heartbeat producer and the times of its heartbeat
+         consumer on the same source, for the same reason as the classical stack: a due instant
+         is counted from the one before it, not from a second reading of the clock. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>CanKit.Pro.CANopenFd</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 
 </Project>

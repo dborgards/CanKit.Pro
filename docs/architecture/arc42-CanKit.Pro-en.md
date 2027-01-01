@@ -1395,8 +1395,11 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   out when the second node shows what repeats.
 - **Consequences:** Some structure repeats (reader, actor, disposal). A device that speaks both
   protocols on two buses opens two nodes.
-- **Status:** In progress. The first slice is NMT with the boot-up message (FR-COFD-001,
-  FR-COFD-002); the slices that follow are listed on #788.
+- **Status:** In progress. In `main`: NMT with the boot-up message (FR-COFD-001, FR-COFD-002)
+  and the heartbeat as producer and consumer (FR-COFD-003, FR-COFD-004). The heartbeat counts
+  on the actor's clock, which `CanKit.Pro.Actor` opens to this package as it does to the other
+  protocol layers; that is the actor's seam and no internal of `CanKit.Pro.CANopen`. The slices
+  that follow are listed on #788.
 
 ---
 
