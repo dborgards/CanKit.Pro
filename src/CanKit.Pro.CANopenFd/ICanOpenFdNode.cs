@@ -43,8 +43,15 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// is disposed.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// A failure inside the bus service itself is reported by the service, which the application
     /// holds, and not a second time by every device on it.
+    /// </para>
+    /// <para>
+    /// After a failure that ended the reception of frames the device hears nothing any more: it
+    /// carries out no request, and on a bus that hands its own requests back as echoes not its own
+    /// either. Dispose it and open another.
+    /// </para>
     /// </remarks>
     event EventHandler<Exception>? BackgroundExceptionOccurred;
 
@@ -90,28 +97,36 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A request to all devices, or to this device's own node-ID, is one to this device as well:
-    /// a manager controls its own state by local services (§8.2.2.1), and this is the one the
-    /// device offers. It carries the request out as an NMT server would, which in initialization
-    /// is not at all. When it does so depends on how the bus confirms a transmission.
+    /// This is the service on the bus, and only that: the device sends the request and changes
+    /// nothing about its own state. A manager controls its own state by a local service
+    /// (§8.2.2.1), which is <see cref="ApplyNmtCommandAsync"/>.
     /// </para>
     /// <para>
-    /// A bus that confirms by the echo of the frame hands that echo to the device, and the device
-    /// carries it out like the request of any other device: once, and where it stands on the bus
-    /// among the requests of others. That can be shortly after this task has ended; where the
-    /// state matters, wait for <see cref="NmtStateChanged"/>. A bus that confirms by accepting the
-    /// frame (<c>TxConfirmation.IsApproximated</c>) hands nothing back, so the device carries the
-    /// request out when the transmission is confirmed, and has done so when the task has ended.
+    /// The device carries out every NMT request it receives for all devices or for its node-ID,
+    /// and on many buses that includes its own: an adapter that hands back what the host sends,
+    /// marked as an echo or not, hands back this request too, and the device cannot and need not
+    /// tell it from the request of another device. So on such a bus a request for all devices
+    /// reaches this device through the bus, once, where it stands among the requests of others,
+    /// shortly after the task has ended. On a bus that hands nothing back it does not reach this
+    /// device at all, and the application calls <see cref="ApplyNmtCommandAsync"/> for it. Which
+    /// kind a bus is depends on the adapter and its work mode, and the bus service does not say
+    /// it reliably; doing both on a bus that hands frames back carries a reset out twice.
     /// </para>
     /// <para>
-    /// A request the bus did not confirm ends in <see cref="CanOpenTransportException"/> and is
-    /// not carried out. Should its frame reach the bus after all, the device carries it out when
-    /// the echo arrives, as every other device on the bus does.
+    /// The task ends when the request was transmitted. A request that follows a reset of this
+    /// device at once is therefore on the bus before the device has come up again, and the device
+    /// does not carry it out, like every other device that was reset: wait for the boot-up
+    /// messages first.
+    /// </para>
+    /// <para>
+    /// A request the bus did not confirm ends in <see cref="CanOpenTransportException"/>. Its frame
+    /// can reach the bus after all; every device that then receives it carries it out.
     /// </para>
     /// <para>
     /// One request at a time: a request is sent when the one before it has ended, so requests that
     /// overlap reach the bus in the order they were made. A request that is cancelled while it
-    /// waits for the one before it ends as cancelled when its turn comes.
+    /// waits for the one before it ends as cancelled when its turn comes. A request that is with
+    /// the bus when the device is disposed is cancelled there.
     /// </para>
     /// <para>
     /// Devices that share one bus service hear each other where the adapter hands back what the
@@ -123,5 +138,26 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// <exception cref="InvalidOperationException">The device is in NMT state initialization, where
     /// the NMT service is not available (§5.4.5).</exception>
     /// <exception cref="CanOpenTransportException">The transmission was not confirmed.</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed, or is disposed while the
+    /// request is with the bus.</exception>
     Task SendNmtCommandAsync(NmtCommand command, byte nodeId = 0, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The local NMT service: carries <paramref name="command"/> out on this device, as if it had
+    /// been received for its node-ID, and sends nothing. This is how a device that acts as NMT
+    /// manager controls its own NMT state (§8.2.2.1). The task ends when the device has carried
+    /// the command out.
+    /// </summary>
+    /// <remarks>
+    /// The rules are those of a received request: a command for the state the device is in
+    /// changes nothing, and a reset sends the boot-up message again. See
+    /// <see cref="SendNmtCommandAsync"/> for when a request on the bus reaches this device by
+    /// itself.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="command"/> is not one of the
+    /// five the protocol defines.</exception>
+    /// <exception cref="InvalidOperationException">The device is in NMT state initialization, where
+    /// the NMT service is not available (§5.4.5).</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    Task ApplyNmtCommandAsync(NmtCommand command, CancellationToken cancellationToken = default);
 }

@@ -45,8 +45,10 @@ public class Cia1301NmtManagerReplayTests
 
     private static Step Bus(bool confirms) => new(new Node.Bus(confirms));
 
-    // A bus that confirms by the echo of the frame and hands the echo back, at once or when released.
-    private static Step EchoingBus(bool holds = false) => new(new Node.Bus(Confirms: true, Echoes: true, Holds: holds));
+    // A bus that hands back what the device sends: marked as sent by this host or not, at once or
+    // when released.
+    private static Step ReturningBus(bool marked = true, bool holds = false) =>
+        new(new Node.Bus(Confirms: true, Echoes: true, Holds: holds, Unmarked: !marked));
 
     private static Step Release(params Node.Observation[] seen) => new(new Node.Release(), seen);
 
@@ -54,15 +56,19 @@ public class Cia1301NmtManagerReplayTests
     private static Step Sibling(byte commandSpecifier, byte address, params Node.Observation[] seen) =>
         new(new Node.Frame(0x000, $"{commandSpecifier:X2}{address:X2}", Node.Fd, Echo: true), seen);
 
+    private static Step Local(byte commandSpecifier, params Node.Observation[] seen) => new(new Node.Local(commandSpecifier), seen);
+
     private static readonly Node.Observation[] Reset = [Enters(Node.Initialization), BootUp, Enters(Node.PreOperational)];
 
-    // What the device makes of a request it carries out itself, from pre-operational.
-    private static Node.Observation[] Own(byte commandSpecifier) => commandSpecifier switch
+    private static readonly byte[] Commands = [Start, Stop, PreOp, ResetNode, ResetComm];
+
+    // What the device makes of a command it carries out, from a state.
+    private static Node.Observation[] Effect(byte commandSpecifier, string from = Node.PreOperational) => commandSpecifier switch
     {
-        Start => [Enters(Node.Operational)],
-        Stop => [Enters(Node.Stopped)],
-        PreOp => [],
-        _ => [Enters(Node.Initialization), BootUp, Enters(Node.PreOperational)],
+        Start => from == Node.Operational ? [] : [Enters(Node.Operational)],
+        Stop => from == Node.Stopped ? [] : [Enters(Node.Stopped)],
+        PreOp => from == Node.PreOperational ? [] : [Enters(Node.PreOperational)],
+        _ => Reset,
     };
 
     private static string After(byte commandSpecifier) => commandSpecifier switch
@@ -93,8 +99,7 @@ public class Cia1301NmtManagerReplayTests
     [InlineData(ResetNode)]
     [InlineData(ResetComm)]
     public Task A_Request_For_All_Devices_Carries_The_Address_0(byte commandSpecifier) =>
-        Run("REQUEST.ALL", $"{commandSpecifier:x2}", Up(),
-            Request(commandSpecifier, All, [Sent(commandSpecifier, All), .. Own(commandSpecifier), Done]).Act());
+        Run("REQUEST.ALL", $"{commandSpecifier:x2}", Up(), Leaves(commandSpecifier, All).Act());
 
     [Fact]
     public async Task A_Request_Is_A_Can_Fd_Frame_In_Base_Format_Two_Bytes_Long()
@@ -108,7 +113,7 @@ public class Cia1301NmtManagerReplayTests
     [Fact]
     public Task Requests_Leave_In_The_Order_Requested_And_Wait_For_No_Response() =>
         Run("REQUEST.UNCONFIRMED", "five-in-a-row", Up(),
-            Leaves(Start, Other).Act(), Leaves(Stop, 0x0C).Act(), Leaves(PreOp, Other).Act(), Leaves(ResetNode, 0x0C).Act(),
+            Leaves(Start, Other).Act(), Leaves(Stop, 0x0C).Act(), Leaves(PreOp, All).Act(), Leaves(ResetNode, 0x0C).Act(),
             Leaves(ResetComm, 0x7F).Act(), Is(Node.PreOperational).Check());
 
     [Fact]
@@ -162,55 +167,47 @@ public class Cia1301NmtManagerReplayTests
                 Is(Node.PreOperational).Check());
     }
 
-    // ---- The manager's own state ----
+    // ---- The request is the service on the bus ----
 
     [Theory]
     [InlineData(Start)]
     [InlineData(Stop)]
-    [InlineData(PreOp)]
     [InlineData(ResetNode)]
     [InlineData(ResetComm)]
-    public async Task The_Device_Carries_Out_Its_Own_Request(byte commandSpecifier)
+    public async Task On_A_Bus_That_Hands_Nothing_Back_A_Request_Leaves_The_Devices_Own_State(byte commandSpecifier)
     {
-        await Run("P-REQUEST.OWN", $"{commandSpecifier:x2}-to-its-node-id", Up(),
-            Request(commandSpecifier, Id, [Sent(commandSpecifier, Id), .. Own(commandSpecifier), Done]).Act(), Is(After(commandSpecifier)).Check());
-        await Run("P-REQUEST.OWN", $"{commandSpecifier:x2}-to-all", Up(),
-            Request(commandSpecifier, All, [Sent(commandSpecifier, All), .. Own(commandSpecifier), Done]).Act(), Is(After(commandSpecifier)).Check());
+        foreach (byte address in new byte[] { All, Id, Other, 0x01, 0x7F })
+            await Run("P-REQUEST.ONLY", $"{commandSpecifier:x2}-to-{address:x2}", Up(), Leaves(commandSpecifier, address).Act(),
+                Is(Node.PreOperational).Check());
     }
-
-    [Fact]
-    public Task The_Device_Carries_Out_Its_Own_Requests_One_After_The_Other() =>
-        Run("P-REQUEST.OWN", "start-stop-start-pre-operational", Up(),
-            Request(Start, All, Sent(Start, All), Enters(Node.Operational), Done).Act(),
-            Request(Stop, Id, Sent(Stop, Id), Enters(Node.Stopped), Done).Act(),
-            // The state it is in: the frame leaves all the same, and the device ignores it as a server would.
-            Request(Stop, All, Sent(Stop, All), Done).Act(),
-            Request(Start, Id, Sent(Start, Id), Enters(Node.Operational), Done).Act(),
-            Request(PreOp, All, Sent(PreOp, All), Enters(Node.PreOperational), Done).Act(),
-            Is(Node.PreOperational).Check());
-
-    // ---- The device's own request, handed back by the bus ----
 
     [Theory]
-    [InlineData(Start)]
-    [InlineData(Stop)]
-    [InlineData(PreOp)]
-    [InlineData(ResetNode)]
-    [InlineData(ResetComm)]
-    public async Task On_A_Bus_That_Echoes_The_Device_Carries_Out_Its_Own_Request_Once(byte commandSpecifier)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task On_A_Bus_That_Hands_The_Frame_Back_The_Device_Carries_Its_Own_Request_Out_Once(bool marked)
     {
-        foreach (byte address in new[] { All, Id })
-            await Run("P-REQUEST.ECHO", $"{commandSpecifier:x2}-to-{address:x2}", Up(), EchoingBus(),
-                Request(commandSpecifier, address, [Sent(commandSpecifier, address), .. Own(commandSpecifier), Done]).Act(),
-                Is(After(commandSpecifier)).Check());
+        string kind = marked ? "marked" : "unmarked";
+        foreach (byte commandSpecifier in Commands)
+            foreach (byte address in new[] { All, Id })
+                await Run("P-REQUEST.BACK", $"{commandSpecifier:x2}-to-{address:x2}-{kind}", Up(), ReturningBus(marked),
+                    Request(commandSpecifier, address, [Sent(commandSpecifier, address), .. Effect(commandSpecifier), Done]).Act(),
+                    Is(After(commandSpecifier)).Check());
+
+        // For another device: what comes back concerns this one no more than the request did.
+        await Run("P-REQUEST.BACK", $"for-another-device-{kind}", Up(), ReturningBus(marked),
+            Leaves(ResetNode, Other).Act(), Is(Node.PreOperational).Check());
     }
 
-    [Fact]
-    public async Task The_Device_Carries_Its_Own_Request_Out_When_It_Handles_The_Echo()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_Device_Carries_Its_Own_Request_Out_When_It_Handles_What_Came_Back(bool marked)
     {
-        // The request returns when the bus has confirmed it. The echo is still to come, and with
-        // it what the device makes of its own request.
-        await Run("P-REQUEST.ECHO", "the-echo-comes-later", Up(), EchoingBus(holds: true),
+        string kind = marked ? "marked" : "unmarked";
+
+        // The request returns when the bus has confirmed it. The frame is still to come back, and
+        // with it what the device makes of its own request.
+        await Run("P-REQUEST.BACK", $"it-comes-back-later-{kind}", Up(), ReturningBus(marked, holds: true),
             Request(ResetNode, All, Sent(ResetNode, All), Done).Act(),
             Is(Node.PreOperational).Act(),
             Release(Reset).Act(),
@@ -218,56 +215,25 @@ public class Cia1301NmtManagerReplayTests
 
         // In the order in which the frames reach the device: the stop of another device first,
         // then the device's own start.
-        await Run("P-REQUEST.ECHO", "behind-another-devices-request", Up(), EchoingBus(holds: true),
+        await Run("P-REQUEST.BACK", $"behind-another-devices-request-{kind}", Up(), ReturningBus(marked, holds: true),
             Request(Start, All, Sent(Start, All), Done).Act(),
             Received(Stop, Id, Enters(Node.Stopped)).Act(),
             Release(Enters(Node.Operational)).Act(),
             Is(Node.Operational).Check());
 
-        // Two requests with the same content are two frames, and each is carried out.
-        await Run("P-REQUEST.ECHO", "two-requests-two-echoes", Up(), EchoingBus(holds: true),
+        // Two resets behind each other on the bus. The second is there before the device has
+        // announced itself again, and is one from initialization for it as for every other device.
+        await Run("P-REQUEST.BACK", $"two-resets-in-a-row-{kind}", Up(), ReturningBus(marked, holds: true),
             Request(ResetComm, Id, Sent(ResetComm, Id), Done).Act(),
             Request(ResetComm, Id, Sent(ResetComm, Id), Done).Act(),
-            Release([.. Reset, .. Reset]).Act(),
+            Release(Reset).Act(),
             Is(Node.PreOperational).Check());
 
-        // And so is the same request of another device on the service, before or behind it.
-        await Run("P-REQUEST.ECHO", "and-another-devices-echo", Up(), EchoingBus(),
+        // The same request of another device on the service is a frame of its own, before and behind.
+        await Run("P-REQUEST.BACK", $"and-another-devices-request-{kind}", Up(), ReturningBus(marked),
             Sibling(ResetNode, All, Reset).Act(),
             Request(ResetNode, All, [Sent(ResetNode, All), .. Reset, Done]).Act(),
             Sibling(ResetNode, All, Reset).Act());
-    }
-
-    [Fact]
-    public async Task A_Request_The_Bus_Did_Not_Confirm_By_An_Echo_Waits_For_None()
-    {
-        // Confirmed by acceptance: carried out at once, and an echo that follows is another device's.
-        await Run("P-REQUEST.ECHO", "confirmed-by-acceptance", Up(),
-            Request(ResetNode, All, [Sent(ResetNode, All), .. Reset, Done]).Act(),
-            Sibling(ResetNode, All, Reset).Check());
-
-        // Not confirmed: not carried out. Its frame reaches the bus after all, and then it is.
-        await Run("P-REQUEST.ECHO", "not-confirmed-and-on-the-bus-after-all", Up(), Bus(confirms: false),
-            Request(ResetNode, Id, new Node.Unconfirmed(0x000, "810A"), NotTransmitted).Act(),
-            Is(Node.PreOperational).Act(),
-            Bus(confirms: true).Check(),
-            Sibling(ResetNode, Id, Reset).Check());
-
-        // For another device: its echo concerns this one no more than the request did.
-        await Run("P-REQUEST.ECHO", "for-another-device", Up(), EchoingBus(),
-            Leaves(ResetNode, Other).Act(), Is(Node.PreOperational).Check());
-    }
-
-    [Theory]
-    [InlineData(Start)]
-    [InlineData(Stop)]
-    [InlineData(ResetNode)]
-    [InlineData(ResetComm)]
-    public async Task A_Request_For_Another_Device_Leaves_The_Devices_Own_State(byte commandSpecifier)
-    {
-        foreach (byte nodeId in new byte[] { 0x01, Other, 0x7F })
-            await Run("P-REQUEST.OTHER", $"{commandSpecifier:x2}-to-{nodeId:x2}", Up(), Leaves(commandSpecifier, nodeId).Act(),
-                Is(Node.PreOperational).Check());
     }
 
     [Theory]
@@ -275,12 +241,73 @@ public class Cia1301NmtManagerReplayTests
     [InlineData(ResetNode, All)]
     [InlineData(Stop, Id)]
     [InlineData(Start, Other)]
-    public Task A_Request_That_Was_Not_Transmitted_Is_Reported_And_Not_Carried_Out(byte commandSpecifier, byte address) =>
+    public Task A_Request_That_Was_Not_Transmitted_Is_Reported(byte commandSpecifier, byte address) =>
         Run("P-REQUEST.FAILED", $"{commandSpecifier:x2}-to-{address:x2}", Up(),
             Bus(confirms: false),
             Request(commandSpecifier, address, new Node.Unconfirmed(0x000, $"{commandSpecifier:X2}{address:X2}"), NotTransmitted).Act(),
             Is(Node.PreOperational).Check(),
-            // And the next one, transmitted, is carried out as ever.
+            // And the next one, transmitted, leaves as ever.
             Bus(confirms: true).Check(),
-            Request(Start, All, Sent(Start, All), Enters(Node.Operational), Done).Check());
+            Leaves(Start, All).Check());
+
+    [Fact]
+    public Task A_Request_That_Was_Not_Confirmed_And_Is_On_The_Bus_After_All_Is_Carried_Out_When_It_Comes_Back() =>
+        Run("P-REQUEST.FAILED", "on-the-bus-after-all", Up(), Bus(confirms: false),
+            Request(ResetNode, Id, new Node.Unconfirmed(0x000, "810A"), NotTransmitted).Act(),
+            Is(Node.PreOperational).Act(),
+            Bus(confirms: true).Check(),
+            Sibling(ResetNode, Id, Reset).Check());
+
+    // ---- The local service ----
+
+    public static TheoryData<byte, string> LocalCommands()
+    {
+        var data = new TheoryData<byte, string>();
+        foreach (var (commandSpecifier, from) in Commands.SelectMany(commandSpecifier =>
+            new[] { Node.PreOperational, Node.Operational, Node.Stopped }.Select(from => (commandSpecifier, from))))
+            data.Add(commandSpecifier, from);
+        return data;
+    }
+
+    private static Step[] Into(string state) => state switch
+    {
+        Node.Operational => [Up(), Received(Start, Id, Enters(Node.Operational))],
+        Node.Stopped => [Up(), Received(Stop, Id, Enters(Node.Stopped))],
+        _ => [Up()],
+    };
+
+    [Theory]
+    [MemberData(nameof(LocalCommands))]
+    public Task The_Local_Service_Carries_A_Command_Out_On_The_Device_And_Sends_Nothing(byte commandSpecifier, string from) =>
+        Run("P-LOCAL.SERVICE", $"{commandSpecifier:x2}-in-{from}",
+            [.. Into(from), Local(commandSpecifier, [.. Effect(commandSpecifier, from), Done]).Act(), Is(After(commandSpecifier)).Check()]);
+
+    [Fact]
+    public Task The_Local_Service_And_The_Request_Together_Are_How_A_Manager_Starts_A_Network_On_A_Bus_That_Hands_Nothing_Back() =>
+        Run("P-LOCAL.SERVICE", "beside-a-request-for-all", Up(),
+            Leaves(Start, All).Act(), Local(Start, Enters(Node.Operational), Done).Act(),
+            Leaves(Stop, All).Act(), Local(Stop, Enters(Node.Stopped), Done).Act(),
+            Is(Node.Stopped).Check());
+
+    [Theory]
+    [InlineData(Start)]
+    [InlineData(ResetNode)]
+    public Task The_Local_Service_Is_Not_There_In_Initialization(byte commandSpecifier) =>
+        Run("P-LOCAL.INITIALIZATION", $"{commandSpecifier:x2}",
+            Bus(confirms: false),
+            new Step(new Node.PowerOn(), new Node.Unconfirmed(0x70A, "00")),
+            Local(commandSpecifier, Unavailable).Act(),
+            Is(Node.Initialization).Check(),
+            Bus(confirms: true).Check(),
+            new Step(new Node.Advance(1000), BootUp, Enters(Node.PreOperational)).Check(),
+            Is(Node.PreOperational).Check());
+
+    [Theory]
+    [InlineData(0x00)]
+    [InlineData(0x03)]
+    [InlineData(0x7F)]
+    [InlineData(0x83)]
+    [InlineData(0xFF)]
+    public Task The_Local_Service_Refuses_A_Reserved_Command_Specifier(byte commandSpecifier) =>
+        Run("P-LOCAL.CS", $"{commandSpecifier:x2}", Up(), Local(commandSpecifier, Refused).Act(), Is(Node.PreOperational).Check());
 }

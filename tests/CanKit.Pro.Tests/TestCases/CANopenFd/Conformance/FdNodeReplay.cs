@@ -34,7 +34,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         Operational = "operational", Stopped = "stopped";
 
     [DataContract, KnownType(typeof(PowerOn)), KnownType(typeof(Frame)), KnownType(typeof(Request)), KnownType(typeof(Bus)),
-        KnownType(typeof(Release)), KnownType(typeof(Confirm)), KnownType(typeof(Advance)), KnownType(typeof(Probe))]
+        KnownType(typeof(Release)), KnownType(typeof(Confirm)), KnownType(typeof(Advance)), KnownType(typeof(Probe)), KnownType(typeof(Local))]
     internal abstract record Input;
 
     [DataContract]
@@ -50,19 +50,25 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     [DataContract]
     internal sealed record Request([property: DataMember] byte CommandSpecifier, [property: DataMember] byte Address) : Input;
 
-    // How the bus treats what the device sends from here on. It confirms or not; it confirms by
-    // accepting the frame, or by the echo of the frame, which it then hands back to the device at
-    // once or, held, with the next Release.
+    // The application asks for the local NMT service of the device.
+    [DataContract]
+    internal sealed record Local([property: DataMember] byte CommandSpecifier) : Input;
+
+    // How the bus treats what the device sends from here on.
+    // Confirms: it confirms the transmission, or not.
+    // Echoes: it hands the frame back to the device, at once or, with Holds, at the next Release.
+    // Unmarked: what it hands back is not marked as sent by this host, as one adapter does it.
     // Defers: it answers a send only with the next Confirm. Until then the frame is with the bus.
     [DataContract]
     internal sealed record Bus([property: DataMember] bool Confirms, [property: DataMember] bool Echoes = false,
-        [property: DataMember] bool Holds = false, [property: DataMember] bool Defers = false) : Input;
+        [property: DataMember] bool Holds = false, [property: DataMember] bool Defers = false,
+        [property: DataMember] bool Unmarked = false) : Input;
 
     // The bus answers the oldest send it deferred, as the Bus input in force when it was sent said.
     [DataContract]
     internal sealed record Confirm : Input;
 
-    // The bus hands back the echoes it held.
+    // The bus hands back the frames it held. They arrive now.
     [DataContract]
     internal sealed record Release : Input;
 
@@ -135,10 +141,14 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     private readonly byte _nodeId;
     private readonly CanOpenFdNodeOptions _options;
     private CanOpenFdNode? _node;
-    private readonly List<CanFrameEvent> _held = new();
+    private readonly List<Func<CanFrameEvent>> _held = new();
     private readonly List<Task> _delivered = new();
     private readonly Queue<Action> _deferred = new();
-    private volatile bool _confirms = true, _echoes, _holds, _defers;
+    private volatile bool _confirms = true, _echoes, _holds, _defers, _unmarked;
+
+    // One instant per event on the bus, in its order: when the bus was handed a frame, and when
+    // it took one for the device. They are only ever compared with each other. Zero is none.
+    private long _instant;
 
     internal FdNodeReplay(byte nodeId = 0x0A, CanOpenFdNodeOptions? options = null)
     {
@@ -148,26 +158,25 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         _clock.Advance(TimeSpan.FromSeconds(1));
         _service.Send = frame =>
         {
-            long handedOver = _clock.Elapsed.Ticks;
-            bool confirmed = _confirms, echoed = confirmed && _echoes, holds = _holds;
+            long handedOver = Interlocked.Increment(ref _instant);
+            bool confirmed = _confirms, returned = confirmed && _echoes, holds = _holds, marked = !_unmarked;
             uint id = (uint)frame.ID;
             byte[] payload = frame.Data.ToArray();
             bool brs = frame.BitRateSwitch;
             string data = SdoReplay.Hex(payload), format = Format(frame);
 
+            // The frame comes back to the device, and arrives when this is called.
+            CanFrameEvent Back() => new(new CanFrameView(CanFrameType.CanFd, (int)id, payload, brs ? FrameFlags.Brs : FrameFlags.None),
+                marked, TimeSpan.Zero, Interlocked.Increment(ref _instant));
+
             // What the bus makes of the frame, now or when it is told to confirm. Under _seen.
             TxConfirmation Answer()
             {
                 _seen.Add(confirmed ? new Wire(id, data, format) : new Unconfirmed(id, data, format));
-                if (echoed)
-                {
-                    var echo = new CanFrameEvent(new CanFrameView(CanFrameType.CanFd, (int)id, payload,
-                        brs ? FrameFlags.Brs : FrameFlags.None), true, TimeSpan.Zero, _clock.Elapsed.Ticks);
-                    if (holds) _held.Add(echo);
-                    else _delivered.Add(_service.Subscription.Enqueue(echo));
-                }
+                if (returned && holds) _held.Add(Back);
+                else if (returned) _delivered.Add(_service.Subscription.Enqueue(Back()));
                 return confirmed
-                    ? new TxConfirmation { Confirmed = true, IsApproximated = !echoed, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = handedOver }
+                    ? new TxConfirmation { Confirmed = true, IsApproximated = !returned || !marked, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = handedOver }
                     : new TxConfirmation { Confirmed = false, FailureReason = TxConfirmFailureReason.Timeout };
             }
 
@@ -205,17 +214,22 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                 break;
             case Frame frame:
                 _ = Node;
-                await _service.Subscription.Enqueue(new CanFrameEvent(View(frame), frame.Echo, TimeSpan.Zero, _clock.Elapsed.Ticks));
+                await _service.Subscription.Enqueue(new CanFrameEvent(View(frame), frame.Echo, TimeSpan.Zero, Interlocked.Increment(ref _instant)))
+                    .WaitAsync(stop);
                 break;
             case Request request:
                 if (_defers) throw new NotSupportedException("A request is not scripted on a bus that defers: the step would not end.");
-                result = new Returned(await RequestAsync(request, stop));
+                result = new Returned(await CallAsync(() => Node.SendNmtCommandAsync((NmtCommand)request.CommandSpecifier, request.Address, stop)));
+                break;
+            case Local local:
+                result = new Returned(await CallAsync(() => Node.ApplyNmtCommandAsync((NmtCommand)local.CommandSpecifier, stop)));
                 break;
             case Bus bus:
                 _confirms = bus.Confirms;
                 _echoes = bus.Echoes;
                 _holds = bus.Holds;
                 _defers = bus.Defers;
+                _unmarked = bus.Unmarked;
                 return [];
             case Confirm:
                 _ = Node;
@@ -225,7 +239,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                 _ = Node;
                 lock (_seen)
                 {
-                    _delivered.AddRange(_held.Select(echo => _service.Subscription.Enqueue(echo)));
+                    _delivered.AddRange(_held.Select(back => _service.Subscription.Enqueue(back())));
                     _held.Clear();
                 }
                 break;
@@ -233,7 +247,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                 await _clock.AdvanceAsync(TimeSpan.FromMilliseconds(advance.Milliseconds));
                 break;
             case Probe:
-                await Node.SettleForTestsAsync(Deferred);
+                await Node.SettleForTestsAsync(Deferred, stop);
                 return [new Now(Name(Node.State))];
             default:
                 throw new ArgumentOutOfRangeException(nameof(input));
@@ -243,7 +257,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         // again: until nothing is on its way any more.
         while (true)
         {
-            await Node.SettleForTestsAsync(Deferred);
+            await Node.SettleForTestsAsync(Deferred, stop);
             Task[] echoes;
             lock (_seen)
             {
@@ -251,7 +265,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                 _delivered.Clear();
             }
             if (echoes.Length == 0) break;
-            await Task.WhenAll(echoes);
+            await Task.WhenAll(echoes).WaitAsync(stop);
         }
         lock (_seen)
         {
@@ -268,11 +282,11 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         lock (_seen) return _deferred.Count;
     }
 
-    private async Task<string> RequestAsync(Request request, CancellationToken stop)
+    private static async Task<string> CallAsync(Func<Task> service)
     {
         try
         {
-            await Node.SendNmtCommandAsync((NmtCommand)request.CommandSpecifier, request.Address, stop);
+            await service();
             return Returned.Done;
         }
         catch (ArgumentOutOfRangeException)

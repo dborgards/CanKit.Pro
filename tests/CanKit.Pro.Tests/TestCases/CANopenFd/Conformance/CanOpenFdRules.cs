@@ -96,8 +96,9 @@ internal static class CanOpenFdRules
         new(id, RuleKind.Policy, "CiA 1301", "1.1.0", clause, "NMT manager", when, act, expect, alternatives, ManagerSrs);
 
     // What CiA 1301 asks of a device that requests the NMT service: clauses 8.2.2 and 8.2.3 as the
-    // manager sees them. The NMT manager state machine of clause 5.4.4 is left to other documents
-    // by the text itself, and NMT startup (1F80h) is not part of this register.
+    // manager sees them, and the local service by which it controls its own state. The NMT
+    // manager state machine of clause 5.4.4 is left to other documents by the text itself, and
+    // NMT startup (1F80h) is not part of this register.
     internal static readonly ReplayRegister NmtManager = new("cia1301.nmt.manager", 1,
     [
         M("REQUEST.START", "8.2.2.2, 8.2.3 Figure 15 and Table 8", "A communicating state", "Request start remote node for a node-ID",
@@ -125,17 +126,22 @@ internal static class CanOpenFdRules
             "Refused, and nothing is sent"),
         MP("P-REQUEST.ADDRESS", "8.2.3 Table 8 / SendNmtCommandAsync", "A communicating state", "Request a service for an address above 7Fh",
             "Refused, and nothing is sent"),
-        MP("P-REQUEST.OWN", "8.2.2.1 / RequestAfterAsync", "A communicating state, on a bus that confirms a transmission by accepting the frame",
+        MP("P-REQUEST.ONLY", "8.2.2.1 / RequestAfterAsync", "A communicating state, on a bus that hands nothing back to the device",
+            "Request a service for all devices, for the device's own node-ID, and for another",
+            "The frame leaves, and the device's own state stays: the request is the service on the bus and nothing else",
+            "Carry a request for all devices or for the own node-ID out on the device as well. Whether its frame also comes back cannot be told from the bus service on every adapter, so a reset would run twice on some"),
+        MP("P-REQUEST.BACK", "8.2.2.1 / OnNmt", "A bus that hands back what the device sends, marked as sent by this host or not",
             "Request a service for all devices, or for the device's own node-ID",
-            "The frame leaves, and the device then carries the request out itself as an NMT server would. It has done so when the request returns",
-            "The text leaves the manager's own state to local services of the implementation"),
-        MP("P-REQUEST.ECHO", "8.2.2.1 / RequestAfterAsync, OnNmt", "A bus that confirms a transmission by its echo and hands the echo to the device",
-            "Request a service for all devices, or for the device's own node-ID",
-            "The frame leaves, and the device carries the request out when it handles the echo, as it does for the request of any other device: once, and in the order in which the frames reach it",
-            "Carry the request out at the confirmation and tell the echo by its content. Two frames with the same content cannot be told apart then"),
-        MP("P-REQUEST.OTHER", "8.2.2.1 / RequestAfterAsync", "A communicating state", "Request a service for the node-ID of another device",
-            "The device's own state stays"),
+            "The device carries the request out when it handles the frame that came back, as it does for the request of any other device: once, and in the order in which the frames reach it",
+            "Tell the returned frame by its content and leave it out. Two frames with the same content cannot be told apart"),
         MP("P-REQUEST.FAILED", "8.2.2.1 / RequestAfterAsync", "The bus does not confirm transmissions", "Request a service for all devices",
-            "The application is told that the request was not transmitted, and the device's own state stays"),
+            "The application is told that the request was not transmitted. Should the frame reach the bus after all and come back, it is carried out like any other"),
+        MP("P-LOCAL.SERVICE", "8.2.2.1 / ApplyNmtCommandAsync", "Each communicating state", "Ask for the local service with each command",
+            "Carried out as a received request for the device's node-ID would be, a command for the state the device is in not at all. Nothing is sent but the boot-up message of a reset",
+            "The text leaves the manager's own state to local services of the implementation"),
+        MP("P-LOCAL.INITIALIZATION", "5.4.5 Table 5 / ApplyNmtCommandAsync", "Reset communication, the boot-up message not yet transmitted", "Ask for the local service",
+            "Refused, as the NMT service is: nothing changes"),
+        MP("P-LOCAL.CS", "8.2.3 Table 8 / ApplyNmtCommandAsync", "A communicating state", "Ask for the local service with a command specifier other than 01h, 02h, 80h, 81h and 82h",
+            "Refused, and nothing changes"),
     ]);
 }

@@ -14,7 +14,7 @@ namespace CanKit.Pro.CANopenFd;
 /// <summary>
 /// A CANopen FD device on a CAN FD bus (CiA 1301 v1.1.0, FR-COFD-001). It runs the NMT state
 /// machine of §5.4.3, sends its boot-up message (§8.3), obeys the NMT service as NMT server and
-/// requests it as NMT manager (§8.2).
+/// requests it as NMT manager (§8.2), with a local service for its own state.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -105,7 +105,8 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
         {
             // Echoes included, as for the classical node: several devices may share one service,
             // and an adapter marks what one of them sends as this host's echo for the others. The
-            // device's own request comes back the same way and is carried out like theirs.
+            // device's own request comes back the same way, on some adapters without the mark, and
+            // is carried out like theirs: the two cannot be told apart, and need not be.
             _subscription = service.Subscribe(IsCommunicationObject, includeEcho: true);
         }
         catch
@@ -174,27 +175,42 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
     /// <inheritdoc />
     public Task SendNmtCommandAsync(NmtCommand command, byte nodeId = 0, CancellationToken cancellationToken = default)
     {
-        if (command is not (NmtCommand.Start or NmtCommand.Stop or NmtCommand.EnterPreOperational
-            or NmtCommand.ResetNode or NmtCommand.ResetCommunication))
-            throw new ArgumentOutOfRangeException(nameof(command), command, "The NMT protocol defines start, stop, enter pre-operational, reset node and reset communication.");
+        byte commandSpecifier = CommandSpecifier(command);
         if (nodeId > CanOpenCobId.MaxNodeId)
             throw new ArgumentOutOfRangeException(nameof(nodeId), nodeId, "An NMT address is 00h for all devices or a node-ID, 01h to 7Fh.");
         ThrowIfDisposed();
-        return RequestNmtAsync((byte)command, nodeId, cancellationToken);
-    }
-
-    private Task RequestNmtAsync(byte commandSpecifier, byte address, CancellationToken cancellationToken)
-    {
-        // One request at a time: the next is sent when the one before it was transmitted and, where
-        // it concerns this device, carried out. So requests that overlap reach the bus and this
-        // device in the order they were made, whatever the bus does with two sends at once.
+        // One request at a time: the next is sent when the one before it has ended. So requests
+        // that overlap reach the bus in the order they were made, whatever the bus does with two
+        // sends at once.
         lock (_requestGate)
         {
-            var request = RequestAfterAsync(_lastRequest, commandSpecifier, address, cancellationToken);
+            var request = RequestAfterAsync(_lastRequest, commandSpecifier, nodeId, cancellationToken);
             _lastRequest = request;
             return request;
         }
     }
+
+    /// <inheritdoc />
+    public Task ApplyNmtCommandAsync(NmtCommand command, CancellationToken cancellationToken = default)
+    {
+        byte commandSpecifier = CommandSpecifier(command);
+        ThrowIfDisposed();
+        return _actor.PostAsync(
+            () =>
+            {
+                ThrowIfDisposed();
+                // §5.4.5 Table 5: as for a request from the bus.
+                if (State == NmtState.Initializing)
+                    throw new InvalidOperationException("The NMT service is not available in NMT state initialization.");
+                Indicate(commandSpecifier);
+            },
+            cancellationToken);
+    }
+
+    private static byte CommandSpecifier(NmtCommand command) =>
+        command is NmtCommand.Start or NmtCommand.Stop or NmtCommand.EnterPreOperational or NmtCommand.ResetNode or NmtCommand.ResetCommunication
+            ? (byte)command
+            : throw new ArgumentOutOfRangeException(nameof(command), command, "The NMT protocol defines start, stop, enter pre-operational, reset node and reset communication.");
 
     private async Task RequestAfterAsync(Task previous, byte commandSpecifier, byte address, CancellationToken cancellationToken)
     {
@@ -203,33 +219,38 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
         {
             await Ended(previous).ConfigureAwait(false);
 
-            // §5.4.5 Table 5: the NMT service is there in pre-operational, operational and stopped.
-            // Asked and handed to the bus in one piece of the actor's work, so that the state
-            // cannot change in between.
-            var sending = await _actor.PostAsync(
-                () =>
-                {
-                    // Asked again here: the actor still does the work it was given before the
-                    // device was disposed.
-                    ThrowIfDisposed();
-                    return State == NmtState.Initializing ? null : SendAsync(CanOpenCobId.NmtCommand, new[] { commandSpecifier, address }, cancellationToken);
-                },
-                cancellationToken).ConfigureAwait(false);
-            if (sending is null)
-                throw new InvalidOperationException("The NMT service is not available in NMT state initialization.");
+            // Ended by the caller's token or by the disposal of the device, whichever comes first:
+            // a request that is with the bus does not outlive the device on a service it shares.
+            using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop);
+            try
+            {
+                // §5.4.5 Table 5: the NMT service is there in pre-operational, operational and
+                // stopped. Asked and handed to the bus in one piece of the actor's work, so that
+                // the state cannot change in between.
+                var sending = await _actor.PostAsync(
+                    () =>
+                    {
+                        // Asked again here: the actor still does the work it was given before the
+                        // device was disposed.
+                        ThrowIfDisposed();
+                        return State == NmtState.Initializing ? null : SendAsync(CanOpenCobId.NmtCommand, new[] { commandSpecifier, address }, either.Token);
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (sending is null)
+                    throw new InvalidOperationException("The NMT service is not available in NMT state initialization.");
 
-            var confirmation = await sending.ConfigureAwait(false);
-            if (!confirmation.Confirmed)
-                throw new CanOpenTransportException($"The NMT request 0x{commandSpecifier:X2} was not confirmed: {confirmation.FailureReason}.");
-
-            // §8.2.2.1: a manager controls its own state by local services. A request to all
-            // devices, or to this device's own node-ID, is one to this device as well. A bus that
-            // confirmed by the echo of the frame hands that echo to the device, which carries it
-            // out like the request of any other device: once, and where it stands on the bus. A
-            // bus that confirmed by accepting the frame hands nothing back, so the device carries
-            // the request out here.
-            if (confirmation.IsApproximated && (address == 0 || address == NodeId))
-                await _actor.PostAsync(() => Indicate(commandSpecifier), CancellationToken.None).ConfigureAwait(false);
+                // §8.2.2: the service is unconfirmed, so this is all of it. What the device itself
+                // makes of a request for all devices or for its own node-ID is not decided here:
+                // it carries out what the bus hands back, and the application has the local
+                // service for a bus that hands nothing back.
+                var confirmation = await sending.ConfigureAwait(false);
+                if (!confirmation.Confirmed)
+                    throw new CanOpenTransportException($"The NMT request 0x{commandSpecifier:X2} was not confirmed: {confirmation.FailureReason}.");
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && Volatile.Read(ref _disposed) != 0)
+            {
+                throw new ObjectDisposedException(nameof(CanOpenFdNode));
+            }
         }
         finally
         {
@@ -272,10 +293,12 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
         var sending = SendAsync(CanOpenCobId.HeartbeatBase + NodeId, new byte[] { 0x00 }, _stop);
         await Ended(sending).ConfigureAwait(false);
         // Not transmitted unless the bus confirmed it. What the bus or its driver threw instead,
-        // whatever it is, goes to whoever listens; the device stays where it is and asks again.
+        // whatever it is, goes to whoever listens, and so does a send the bus cancelled; the
+        // device stays where it is and asks again. Its own disposal cancels the send too, and is
+        // no news: nothing is reported for a disposed device.
         var confirmation = default(TxConfirmation);
         if (sending.Status == TaskStatus.RanToCompletion) confirmation = sending.Result;
-        else if (sending.Exception is { } failure) Report(failure.GetBaseException());
+        else Report(sending.Exception?.GetBaseException() ?? new TaskCanceledException(sending));
         try
         {
             await _actor.PostAsync(() => BootUpEnded(confirmation), CancellationToken.None).ConfigureAwait(false);
@@ -373,23 +396,23 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
         // One subscriber at a time: one that throws is reported and keeps nothing from the others.
         foreach (var subscriber in handlers.GetInvocationList())
         {
-            if (Call((EventHandler<NmtState>)subscriber, state) is { } failure) Report(failure);
+            Call((EventHandler<NmtState>)subscriber, state, reported: true);
         }
     }
 
-    // Calls one subscriber of an event and gives back what it threw, if anything.
-    private Exception? Call<T>(EventHandler<T> subscriber, T argument)
+    // Calls one subscriber of an event. What it throws is reported, or dropped where the event is
+    // itself the report.
+    private void Call<T>(EventHandler<T> subscriber, T argument, bool reported)
     {
         try
         {
             subscriber(this, argument);
-            return null;
         }
         catch (Exception error)
         {
             // Deliberately every exception: a subscriber is the application's code, and whatever
             // it throws must end neither the state machine nor the other subscribers' turn.
-            return error;
+            if (reported) Report(error);
         }
     }
 
@@ -450,12 +473,15 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
     // Test seam: how long a disposal waits for the reader to end.
     internal TimeSpan ReaderShutdownTimeout { get; set; } = TimeSpan.FromSeconds(2);
 
+    // Test seam: called by a disposal right before it waits for the reader.
+    internal Action? BeforeReaderJoinForTests { get; set; }
+
     // Test seam: the sends and requests of the device that have not ended yet.
     internal int PendingForTests => Volatile.Read(ref _pending);
 
     // Test seam: everything delivered so far has been handled, and nothing the device sent for it
     // is still on its way, except for the sends the bus says it holds. Reads no clock.
-    internal async Task SettleForTestsAsync(Func<int>? held = null)
+    internal async Task SettleForTestsAsync(Func<int>? held = null, CancellationToken stop = default)
     {
         held ??= static () => 0;
         do
@@ -463,9 +489,13 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
             // In and out: whatever the reader had taken when this was entered is with the actor.
             Monitor.Enter(_readGate);
             Monitor.Exit(_readGate);
-            await _actor.PostAsync(() => { }).ConfigureAwait(false);
-            while (Volatile.Read(ref _pending) != held()) await Task.Yield();
-            await _actor.PostAsync(() => { }).ConfigureAwait(false);
+            await _actor.PostAsync(() => { }, stop).ConfigureAwait(false);
+            while (Volatile.Read(ref _pending) != held())
+            {
+                stop.ThrowIfCancellationRequested();
+                await Task.Yield();
+            }
+            await _actor.PostAsync(() => { }, stop).ConfigureAwait(false);
         }
         while (Volatile.Read(ref _pending) != held());
     }
@@ -481,7 +511,10 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
         // the last place a failure is reported to, so there is nowhere left for a listener's own.
         foreach (var subscriber in handlers.GetInvocationList())
         {
-            _ = Call((EventHandler<Exception>)subscriber, error);
+            // Asked before each: a listener may have disposed the device, and nothing is raised
+            // for a disposed one.
+            if (Volatile.Read(ref _disposed) != 0) return;
+            Call((EventHandler<Exception>)subscriber, error, reported: false);
         }
     }
 
@@ -493,26 +526,55 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
     /// <inheritdoc />
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (!BeginDispose()) return;
+        if (JoinsReader())
+        {
+            BeforeReaderJoinForTests?.Invoke();
+            _reader.Wait(ReaderShutdownTimeout);
+        }
+        FinishDispose();
+    }
+
+    private bool BeginDispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return false;
         // Whoever waits for the device to come up learns that it will not. Read at once, so that
         // a task nobody waits for is not an unobserved failure later.
         _cameUp.TrySetException(new ObjectDisposedException(nameof(CanOpenFdNode)));
         _ = _cameUp.Task.Exception;
         _lifetime.Cancel();
         _subscription.Dispose();
-        // Not from inside the reader: a listener that disposes the device when the reader reports
-        // its failure would wait for the very task it runs in.
-        if (!ReferenceEquals(t_readerReporting, this)) _reader.Wait(ReaderShutdownTimeout);
+        return true;
+    }
+
+    // Not from inside the reader: a listener that disposes the device when the reader reports its
+    // failure would wait for the very task it runs in.
+    private bool JoinsReader() => !ReferenceEquals(t_readerReporting, this);
+
+    private void FinishDispose()
+    {
         _actor.BackgroundExceptionOccurred -= OnActorException;
         if (_ownsActor) _actor.Dispose();
         if (_ownsService) _service.Dispose();
-        _lifetime.Dispose();
+        // The token is the reader's until the reader has ended, which can be after a wait for it
+        // that ran out.
+        _reader.ContinueWith(static (_, lifetime) => ((CancellationTokenSource)lifetime!).Dispose(), _lifetime,
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     /// <inheritdoc />
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        Dispose();
-        return default;
+        if (!BeginDispose()) return;
+        if (JoinsReader())
+        {
+            BeforeReaderJoinForTests?.Invoke();
+            // As Dispose, without holding the caller's thread for it.
+            using var waited = new CancellationTokenSource();
+            await Task.WhenAny(_reader, Task.Delay(ReaderShutdownTimeout, waited.Token)).ConfigureAwait(false);
+            // Ends the delay when the reader was first, so that no timer outlives the disposal.
+            waited.Cancel();
+        }
+        FinishDispose();
     }
 }
