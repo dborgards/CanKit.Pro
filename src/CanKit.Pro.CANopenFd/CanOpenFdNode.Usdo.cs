@@ -216,34 +216,38 @@ internal sealed partial class CanOpenFdNode
     {
         // Ended meanwhile, by a change of the NMT state or by its caller, or the device is gone.
         if (!Waiting(exchange) || Volatile.Read(ref _disposed) != 0) return;
+        var result = sending.Status == TaskStatus.RanToCompletion ? sending.Result : default;
         var failed = sending.Status != TaskStatus.RanToCompletion ? sending.Exception?.GetBaseException() ?? new TaskCanceledException(sending)
-            : sending.Result.Confirmed ? null
-            : new CanOpenTransportException($"The USDO request was not confirmed: {sending.Result.FailureReason}.");
-        if (failed is not null)
-        {
-            // A response that is here already says that the request was on the bus, whatever the
-            // bus says about it. Without a confirmation there are no instants to hold it against.
-            if (exchange.Held.Count > 0) Take(exchange, exchange.Held[0].Field);
-            else End(exchange, failed);
-            return;
-        }
+            : result.Confirmed ? null
+            : new CanOpenTransportException($"The USDO request was not confirmed: {result.FailureReason}.");
         // §8.5.2.1.5, §8.5.3.1: the time within which the client takes a response. It counts from
-        // the instant the bus gives for the transmission, not from now: the confirmation gets
-        // here some time after the request was on the bus, and a time-out counted from here
-        // would take a response that was late for one in time. A bus that gives no instant
-        // leaves nothing but now.
+        // the instant the bus gives for the transmission, not from now: the answer of the bus
+        // gets here some time after the request was on the bus, and a time-out counted from here
+        // would take a response that was late for one in time. A confirmation without an instant
+        // leaves nothing but now. A bus that did not confirm the request may give the instants
+        // all the same, when its driver had taken the frame, and the window is the same then.
         var clock = _actor.TimeSource;
-        long sent = sending.Result.HostTransmitTimestamp;
-        exchange.Deadline = TickMath.DueAt(sent > 0 ? sent : clock.GetTimestamp(), timeout, clock.Frequency);
-        // And nothing the bus took before it was handed the request answers that request: it is
-        // left over from an earlier transfer with that server that had the session-ID before.
-        exchange.NotBefore = sending.Result.HostHandoffTimestamp;
-        // A response can be faster than the confirmation of its request. The first that falls
-        // into the window ends the transfer, as it would have when it arrived.
+        long sent = result.HostTransmitTimestamp;
+        if (sent > 0 || failed is null)
+        {
+            exchange.Deadline = TickMath.DueAt(sent > 0 ? sent : clock.GetTimestamp(), timeout, clock.Frequency);
+            // And nothing the bus took before it was handed the request answers that request: it
+            // is left over from an earlier transfer with that server that had the session-ID.
+            exchange.NotBefore = result.HostHandoffTimestamp;
+        }
+        // A response can be faster than the answer of the bus. The first that falls into the
+        // window ends the transfer, as it would have when it arrived. Where the bus gave no
+        // window, because it failed without an instant, a response that is here says by itself
+        // that the request was on the bus.
         foreach (var (field, arrival) in exchange.Held)
         {
-            if (!InWindow(exchange, arrival)) continue;
+            if (exchange.Deadline != 0 && !InWindow(exchange, arrival)) continue;
             Take(exchange, field);
+            return;
+        }
+        if (failed is not null)
+        {
+            End(exchange, failed);
             return;
         }
         exchange.Timer = _actor.ScheduleAt(exchange.Deadline, () => OnUsdoDeadline(exchange, timeout));
@@ -254,17 +258,33 @@ internal sealed partial class CanOpenFdNode
     // reader. It is brought in first, and the transfer ends behind it unless it was among it.
     private void OnUsdoDeadline(UsdoExchange exchange, TimeSpan timeout)
     {
-        // On an actor the device shares the time-out of a transfer outlives the device. Its
-        // subscription is gone by then, and so is everybody the transfer could be ended for.
-        if (Volatile.Read(ref _disposed) != 0) return;
-        lock (_readGate)
+        try
         {
-            while (_subscription.TryRead(out var received)) Deliver(received);
+            lock (_readGate)
+            {
+                while (_subscription.TryRead(out var received)) Deliver(received);
+            }
         }
-        _actor.Post(() =>
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
         {
-            if (Waiting(exchange)) End(exchange, TimedOut(exchange, timeout));
-        });
+            // On an actor the device shares, the time-out of a transfer outlives the device, and
+            // the device can be disposed while this runs. The subscription is gone then, and so
+            // is everybody the transfer could be ended for: its refusal is no failure of anyone.
+        }
+        finally
+        {
+            // Whatever else the subscription throws is its failure, and the actor reports it.
+            // The transfer times out all the same: nothing was taken for it within its time,
+            // and its caller is not left waiting for a device that reads no more. A device that
+            // is disposed has ended its transfers itself, and its actor may be gone with it.
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                _actor.Post(() =>
+                {
+                    if (Waiting(exchange)) End(exchange, TimedOut(exchange, timeout));
+                });
+            }
+        }
     }
 
     private static TimeoutException TimedOut(UsdoExchange exchange, TimeSpan timeout) =>
