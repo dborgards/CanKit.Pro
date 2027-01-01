@@ -1,0 +1,38 @@
+# CanKit.Pro.CANopenFd
+
+CANopen FD on CanKit.Pro, after CiA 1301 v1.1.0.
+
+**Under construction and not published.** The package is built slice by slice in `main` and is
+packed only when the scope agreed in [#788](https://github.com/dborgards/CanKit.Pro/issues/788)
+stands. Until then its API can change with every pull request.
+
+## What is there
+
+- `CanOpenFdNode`: a CANopen FD device on a CAN FD bus. It runs the NMT state machine of clause
+  5.4.3, sends its boot-up message, obeys the NMT service as an NMT server, and can request it as
+  an NMT manager (`SendNmtCommandAsync`).
+
+Everything it sends is a CAN FD frame in base format; classical frames are neither sent nor
+taken (clause 7.2).
+
+```csharp
+using var node = new CanOpenFdNode(service, nodeId: 0x0A);
+node.NmtStateChanged += (_, state) => Console.WriteLine(state);
+node.Start();                                   // boot-up message, then pre-operational
+
+await node.SendNmtCommandAsync(NmtCommand.Start);            // all devices, this one included
+await node.SendNmtCommandAsync(NmtCommand.Stop, nodeId: 0x0B);
+```
+
+Any device can request the NMT service. Whether it is the NMT manager of its network is not
+decided by the device yet: NMT startup (1F80h) comes with the object dictionary.
+
+## What is not there yet
+
+Heartbeat, USDO, EMCY, SYNC, TIME, PDO, the object dictionary of clause 9, LSS FD (CiA 1305) and
+device descriptions (CiA 1311-1).
+
+## Conformance
+
+Every slice comes with a register of the replay contract, written from the specification:
+`cia1301.nmt` for this one. See `docs/testing/specification-coverage.md`.

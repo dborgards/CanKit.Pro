@@ -58,6 +58,8 @@ currently available.
 
 Runtime libraries target `netstandard2.0` and `net10.0`. The optional Roslyn analyzers target `netstandard2.0`.
 
+Under construction and not published yet: [`CanKit.Pro.CANopenFd`](src/CanKit.Pro.CANopenFd), CANopen FD after CiA 1301 ([#788](https://github.com/dborgards/CanKit.Pro/issues/788)).
+
 ## Status
 
 **1.3.0 is the first stable release.** From 1.3.0 on the public API follows SemVer: a breaking change costs a
