@@ -214,27 +214,69 @@ internal sealed partial class CanOpenFdNode
 
     private void RequestEnded(UsdoExchange exchange, Task<TxConfirmation> sending, TimeSpan timeout)
     {
-        // Answered already: a response can be faster than the confirmation of its request. Or
-        // ended by a change of the NMT state, or the device is gone.
+        // Ended meanwhile, by a change of the NMT state or by its caller, or the device is gone.
         if (!Waiting(exchange) || Volatile.Read(ref _disposed) != 0) return;
-        if (sending.Status != TaskStatus.RanToCompletion)
+        var failed = sending.Status != TaskStatus.RanToCompletion ? sending.Exception?.GetBaseException() ?? new TaskCanceledException(sending)
+            : sending.Result.Confirmed ? null
+            : new CanOpenTransportException($"The USDO request was not confirmed: {sending.Result.FailureReason}.");
+        if (failed is not null)
         {
-            End(exchange, sending.Exception?.GetBaseException() ?? new TaskCanceledException(sending));
+            // A response that is here already says that the request was on the bus, whatever the
+            // bus says about it. Without a confirmation there are no instants to hold it against.
+            if (exchange.Held.Count > 0) Take(exchange, exchange.Held[0].Field);
+            else End(exchange, failed);
             return;
         }
-        if (!sending.Result.Confirmed)
+        // §8.5.2.1.5, §8.5.3.1: the time within which the client takes a response. It counts from
+        // the instant the bus gives for the transmission, not from now: the confirmation gets
+        // here some time after the request was on the bus, and a time-out counted from here
+        // would take a response that was late for one in time. A bus that gives no instant
+        // leaves nothing but now.
+        var clock = _actor.TimeSource;
+        long sent = sending.Result.HostTransmitTimestamp;
+        exchange.Deadline = TickMath.DueAt(sent > 0 ? sent : clock.GetTimestamp(), timeout, clock.Frequency);
+        // And nothing the bus took before it was handed the request answers that request: it is
+        // left over from an earlier transfer with that server that had the session-ID before.
+        exchange.NotBefore = sending.Result.HostHandoffTimestamp;
+        // A response can be faster than the confirmation of its request. The first that falls
+        // into the window ends the transfer, as it would have when it arrived.
+        foreach (var (field, arrival) in exchange.Held)
         {
-            End(exchange, new CanOpenTransportException($"The USDO request was not confirmed: {sending.Result.FailureReason}."));
+            if (!InWindow(exchange, arrival)) continue;
+            Take(exchange, field);
             return;
         }
-        // §8.5.2.1.5, §8.5.3.1: the time within which the client takes a response, counted from
-        // when the request was on the bus. What comes later finds no transfer and is ignored;
-        // nothing is sent for it.
-        exchange.Timer = _actor.Schedule(timeout, () =>
-            End(exchange, new TimeoutException($"No USDO response from node {exchange.Server:X2}h within {timeout.TotalMilliseconds} ms.")));
+        exchange.Timer = _actor.ScheduleAt(exchange.Deadline, () => OnUsdoDeadline(exchange, timeout));
     }
 
-    private void OnUsdoResponse(byte server, byte[] field)
+    // The time-out of a transfer is due. That ends the time for a response to arrive, and what
+    // arrived within it may still be on its way to the device: in the subscription, or with the
+    // reader. It is brought in first, and the transfer ends behind it unless it was among it.
+    private void OnUsdoDeadline(UsdoExchange exchange, TimeSpan timeout)
+    {
+        // On an actor the device shares the time-out of a transfer outlives the device. Its
+        // subscription is gone by then, and so is everybody the transfer could be ended for.
+        if (Volatile.Read(ref _disposed) != 0) return;
+        lock (_readGate)
+        {
+            while (_subscription.TryRead(out var received)) Deliver(received);
+        }
+        _actor.Post(() =>
+        {
+            if (Waiting(exchange)) End(exchange, TimedOut(exchange, timeout));
+        });
+    }
+
+    private static TimeoutException TimedOut(UsdoExchange exchange, TimeSpan timeout) =>
+        new($"No USDO response from node {exchange.Server:X2}h within {timeout.TotalMilliseconds} ms.");
+
+    // Whether a response can be the one to the request, by the instant the bus took it, which is
+    // not the instant the device gets to it: not before the bus was handed the request, and not
+    // after the time-out. A response without an instant cannot be told to be either.
+    private static bool InWindow(UsdoExchange exchange, long arrival) =>
+        arrival == 0 || (arrival >= exchange.NotBefore && arrival <= exchange.Deadline);
+
+    private void OnUsdoResponse(byte server, byte[] field, long arrival)
     {
         // Destination, command specifier and session-ID: without them nothing says whose it is.
         // And nothing is taken, or aborted, for a device that was disposed while this was on its
@@ -246,18 +288,35 @@ internal sealed partial class CanOpenFdNode
         // frame outside pre-operational and operational: the transfers ended when the device
         // left these states.
         if (!_exchanges.TryGetValue(Key(server, field[2]), out var exchange)) return;
+        // §8.5.3.3.10 Figure 28: the abort code is the seventh byte. An abort without it is not
+        // the protocol, and the transfer goes on waiting.
+        if (field[1] == UsdoFrame.Abort && field.Length <= UsdoFrame.Header) return;
+        if (exchange.Deadline == 0)
+        {
+            // The bus has not confirmed the request yet, so it is not known when the request was
+            // on the bus and which responses can be its own. They wait for that.
+            exchange.Held.Add((field, arrival));
+            return;
+        }
+        // Too late by the instant the bus took it, although the device got to it before it got
+        // to the time-out; or from before the request, and so not its response.
+        if (!InWindow(exchange, arrival)) return;
+        Take(exchange, field);
+    }
+
+    // A response to a transfer that waits, in time. It ends the transfer, one way or another.
+    private void Take(UsdoExchange exchange, byte[] field)
+    {
         byte commandSpecifier = field[1];
         if (commandSpecifier == UsdoFrame.Abort)
         {
-            // §8.5.3.3.10 Figure 28: the abort code is the seventh byte. An abort without it is
-            // not the protocol, and the transfer goes on waiting.
-            if (field.Length > UsdoFrame.Header) End(exchange, Aborted(exchange, (UsdoAbortCode)field[6], byServer: true));
+            End(exchange, Aborted(exchange, (UsdoAbortCode)field[6], byServer: true));
             return;
         }
         if (Refused(exchange, commandSpecifier, field) is { } code)
         {
             // The client ends the transfer and tells the server why (§8.5.2.1.2).
-            EmitUsdo(UsdoFrame.ClientBase + NodeId, UsdoFrame.AbortOf(server, exchange.Session, exchange.Index, exchange.SubIndex, code));
+            EmitUsdo(UsdoFrame.ClientBase + NodeId, UsdoFrame.AbortOf(exchange.Server, exchange.Session, exchange.Index, exchange.SubIndex, code));
             End(exchange, Aborted(exchange, code, byServer: false));
             return;
         }
@@ -359,6 +418,16 @@ internal sealed partial class CanOpenFdNode
         public byte Session { get; set; }
 
         public IDisposable? Timer { get; set; }
+
+        // The window a response has to fall into, on the actor's clock: from the instant the bus
+        // was handed the request to the end of the time-out. Known once the bus has confirmed
+        // the request; the deadline is zero until then.
+        public long NotBefore { get; set; }
+
+        public long Deadline { get; set; }
+
+        // The responses that arrived before that, each with the instant the bus took it.
+        public List<(byte[] Field, long Arrival)> Held { get; } = new();
 
         public TaskCompletionSource<UsdoData> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }

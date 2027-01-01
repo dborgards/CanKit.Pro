@@ -485,19 +485,22 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
         {
             lock (_readGate)
             {
-                while (_subscription.TryRead(out var received))
-                {
-                    // The filter of the subscription lets NMT, error control and USDO through.
-                    var data = received.Frame.Data.ToArray();
-                    uint canId = (uint)received.Frame.ID;
-                    long arrival = received.HostArrivalTimestamp;
-                    if (canId == CanOpenCobId.NmtCommand) _actor.Post(() => OnNmt(data, arrival));
-                    else if (IsErrorControl(canId)) _actor.Post(() => OnErrorControl((byte)(canId - CanOpenCobId.HeartbeatBase), data));
-                    else if (IsOf(canId, UsdoFrame.ClientBase)) _actor.Post(() => OnUsdoRequest((byte)(canId - UsdoFrame.ClientBase), data));
-                    else _actor.Post(() => OnUsdoResponse((byte)(canId - UsdoFrame.ServerBase), data));
-                }
+                while (_subscription.TryRead(out var received)) Deliver(received);
             }
         }
+    }
+
+    // Hands a frame taken off the subscription to the actor. Under _readGate.
+    private void Deliver(CanFrameEvent received)
+    {
+        // The filter of the subscription lets NMT, error control and USDO through.
+        var data = received.Frame.Data.ToArray();
+        uint canId = (uint)received.Frame.ID;
+        long arrival = received.HostArrivalTimestamp;
+        if (canId == CanOpenCobId.NmtCommand) _actor.Post(() => OnNmt(data, arrival));
+        else if (IsErrorControl(canId)) _actor.Post(() => OnErrorControl((byte)(canId - CanOpenCobId.HeartbeatBase), data));
+        else if (IsOf(canId, UsdoFrame.ClientBase)) _actor.Post(() => OnUsdoRequest((byte)(canId - UsdoFrame.ClientBase), data));
+        else _actor.Post(() => OnUsdoResponse((byte)(canId - UsdoFrame.ServerBase), data, arrival));
     }
 
     // The read has ended: by the device's disposal, which cancels it and is no news, or by what
