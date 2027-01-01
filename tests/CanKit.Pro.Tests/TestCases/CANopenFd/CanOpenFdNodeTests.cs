@@ -494,6 +494,28 @@ public class CanOpenFdNodeTests
         answer.SetCanceled();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_Service_The_Device_Owns_Reports_Its_Failures_Through_The_Device(bool owned)
+    {
+        using var service = new RecordingService();
+        using var node = new CanOpenFdNode(service, Id, null, leaveOpen: !owned);
+        var reported = new List<Exception>();
+        node.BackgroundExceptionOccurred += (_, error) => reported.Add(error);
+        var failure = new InvalidOperationException("receive loop");
+
+        service.Fail(failure);
+
+        // A shared service reports to whoever holds it, and not through every device on it.
+        if (owned) reported.Should().ContainSingle().Which.Should().BeSameAs(failure);
+        else reported.Should().BeEmpty();
+        service.Listeners.Should().Be(owned ? 1 : 0);
+
+        node.Dispose();
+        service.Listeners.Should().Be(0);
+    }
+
     // ---- What was on its way to the actor when the device was disposed ----
 
     // An actor that does nothing until the test lets it: what is posted meanwhile queues behind.
@@ -618,19 +640,72 @@ public class CanOpenFdNodeTests
         node.BeforeReaderJoinForTests = joining.Set;
 
         var disposal = asynchronous ? node.DisposeAsync().AsTask() : Task.Run(node.Dispose);
+        // A second asynchronous disposal, made while the first is under way, is told the same:
+        // it ends when the first has, not before. Under the same interval, for the same reason.
+        Task again = Task.CompletedTask;
         try
         {
             second.Wait(Guard).Should().BeTrue("the disposal has begun to wait and let the reader on");
-            (await Task.WhenAny(disposal, Task.Delay(TimeSpan.FromMilliseconds(100)))).Should().NotBeSameAs(disposal,
-                "the reader has not ended");
+            again = node.DisposeAsync().AsTask();
+            var delay = Task.Delay(TimeSpan.FromMilliseconds(100));
+            (await Task.WhenAny(disposal, again, delay)).Should().BeSameAs(delay, "the reader has not ended");
         }
         finally
         {
             release.Set();
         }
 
-        await disposal.WaitAsync(Guard);
+        await Task.WhenAll(disposal, again).WaitAsync(Guard);
         node.ReaderForTests.IsCompleted.Should().BeTrue("the disposal returns when the reader has ended");
+    }
+
+    // From inside a callback of the device an asynchronous disposal is done when it returns: the
+    // caller holds a thread the disposal has to get past, and may wait for the task it is given.
+    [Fact]
+    public async Task An_Asynchronous_Disposal_From_A_Listener_Of_The_Readers_Failure_Is_Done_When_It_Returns()
+    {
+        using var service = Bus([]);
+        using var node = new CanOpenFdNode(service, Id) { ReaderShutdownTimeout = Timeout.InfiniteTimeSpan };
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        node.BackgroundExceptionOccurred += (_, _) => done.TrySetResult(node.DisposeAsync().IsCompleted);
+        await node.StartAsync().WaitAsync(Guard);
+
+        service.Subscription.ReadFailure = new InvalidOperationException("subscription");
+        _ = service.Subscription.Enqueue(Received(CanFrameType.CanFd, 0x000, FrameFlags.None, 0x01, Id));
+
+        (await done.Task.WaitAsync(Guard)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task An_Asynchronous_Disposal_From_A_Handler_On_The_Actor_Is_Done_When_It_Returns()
+    {
+        using var service = Bus([]);
+        using var node = new CanOpenFdNode(service, Id) { ReaderShutdownTimeout = TimeSpan.FromMilliseconds(1) };
+        await node.StartAsync().WaitAsync(Guard);
+        // The reader is held, so a disposal that went the asynchronous way would still be waiting
+        // for it when it returns.
+        using var reading = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        service.Subscription.BeforeRead = () =>
+        {
+            reading.Set();
+            release.Wait(Guard).Should().BeTrue("the test lets the reader go on");
+        };
+        _ = service.Subscription.Enqueue(Received(CanFrameType.CanFd, 0x000, FrameFlags.None, 0x80, Id));
+        reading.Wait(Guard).Should().BeTrue("the reader has begun to read");
+        bool? done = null;
+        node.NmtStateChanged += (_, _) => done = node.DisposeAsync().IsCompleted;
+
+        try
+        {
+            await node.ApplyNmtCommandAsync(NmtCommand.Start).WaitAsync(Guard);
+            done.Should().BeTrue();
+        }
+        finally
+        {
+            release.Set();
+        }
+        await node.ReaderForTests.WaitAsync(Guard);
     }
 
     [Fact]
@@ -1277,11 +1352,11 @@ public class CanOpenFdNodeTests
         public ICanBus Bus => _inner.Bus;
         public int SubscriptionCount => _inner.SubscriptionCount;
 
-        public event EventHandler<Exception>? BackgroundExceptionOccurred
-        {
-            add { }
-            remove { }
-        }
+        public event EventHandler<Exception>? BackgroundExceptionOccurred;
+
+        public int Listeners => BackgroundExceptionOccurred?.GetInvocationList().Length ?? 0;
+
+        public void Fail(Exception error) => BackgroundExceptionOccurred?.Invoke(this, error);
 
         public ISubscription Subscribe(Func<CanFrameEvent, bool>? predicate = null, int? bufferCapacity = null, bool includeEcho = false)
         {

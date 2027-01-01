@@ -47,8 +47,10 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A failure inside the bus service itself is reported by the service, which the application
-    /// holds, and not a second time by every device on it.
+    /// A failure inside a bus service the device shares is reported by the service, to the
+    /// application that holds it, and not a second time by every device on it. A service the
+    /// device owns, because it was opened on a bus or the service was handed over, has nobody
+    /// else to report to: its failures are raised here.
     /// </para>
     /// <para>
     /// After a failure that ended the reception of frames the device hears nothing any more: it
@@ -72,9 +74,9 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// </para>
     /// <para>
     /// The device enters pre-operational when the bus service has confirmed the boot-up message.
-    /// A service on an adapter without echoes confirms when the driver has accepted the frame
-    /// (<c>TxConfirmation.IsApproximated</c>); the device takes that as the transmission, since
-    /// such a bus has no better word. On a bus that does not confirm, with no other device on it
+    /// A service on an adapter without echoes confirms when the driver has accepted the frame, or
+    /// behind a queued bus when the frame was queued (<c>TxConfirmation.IsApproximated</c>); the
+    /// device takes that as the transmission, since such a bus has no better word. On a bus that does not confirm, with no other device on it
     /// for instance, the device asks again after
     /// <see cref="CanOpenFdNodeOptions.BootUpRetryInterval"/> and the task goes on.
     /// </para>

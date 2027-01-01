@@ -49,6 +49,7 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
     private readonly CancellationToken _stop;
     private readonly Task _reader;
     private readonly TaskCompletionSource<bool> _cameUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _disposeDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     // Held from taking a frame off the subscription until it is handed to the actor, so that
     // whoever holds it afterwards knows nothing taken is still on its way there.
@@ -107,6 +108,10 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
         }
         _stop = _lifetime.Token;
         _actor.BackgroundExceptionOccurred += OnActorException;
+        // A service the device owns is one nobody else listens to: what fails in it, the receive
+        // loop of an adapter for instance, is the device's to report. A shared service reports to
+        // whoever holds it, once, and not through every device on it.
+        if (_ownsService) _service.BackgroundExceptionOccurred += OnServiceException;
         _reader = Task.Run(ReadAsync).ContinueWith(static (read, node) => ReaderEnded((CanOpenFdNode)node!, read), this,
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
@@ -168,7 +173,6 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
         byte commandSpecifier = CommandSpecifier(command);
         if (nodeId > CanOpenCobId.MaxNodeId)
             throw new ArgumentOutOfRangeException(nameof(nodeId), nodeId, "An NMT address is 00h for all devices or a node-ID, 01h to 7Fh.");
-        ThrowIfDisposed();
         // One request at a time: the next is sent when the one before it has ended. So requests
         // that overlap reach the bus in the order they were made, whatever the bus does with two
         // sends at once.
@@ -208,7 +212,8 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
         try
         {
             await Ended(previous).ConfigureAwait(false);
-            // Disposed while it waited for its turn: nothing of the device is touched any more.
+            // Disposed before the request was made, or while it waited for its turn: nothing of
+            // the device is touched any more, its token least of all.
             ThrowIfDisposed();
 
             // Ended by the caller's token or by the disposal of the device, whichever comes first:
@@ -500,17 +505,18 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
 
     private void OnActorException(object? sender, Exception error) => Report(error);
 
+    private void OnServiceException(object? sender, Exception error) => Report(error);
+
     private void Report(Exception error)
     {
-        if (Volatile.Read(ref _disposed) != 0) return;
         var handlers = BackgroundExceptionOccurred;
         if (handlers is null) return;
         // One subscriber at a time, as the actor does. What a listener throws is dropped: this is
         // the last place a failure is reported to, so there is nowhere left for a listener's own.
         foreach (var subscriber in handlers.GetInvocationList())
         {
-            // Asked before each: a listener may have disposed the device, and nothing is raised
-            // for a disposed one.
+            // Nothing is raised for a disposed device. Asked before each listener, because one of
+            // them may be what disposes it.
             if (Volatile.Read(ref _disposed) != 0) return;
             Call((EventHandler<Exception>)subscriber, error, reported: false);
         }
@@ -551,28 +557,56 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
 
     private void FinishDispose()
     {
-        _actor.BackgroundExceptionOccurred -= OnActorException;
-        if (_ownsActor) _actor.Dispose();
-        if (_ownsService) _service.Dispose();
-        // The token is the reader's until the reader has ended, which can be after a wait for it
-        // that ran out.
-        _reader.ContinueWith(static (_, lifetime) => ((CancellationTokenSource)lifetime!).Dispose(), _lifetime,
-            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        try
+        {
+            _actor.BackgroundExceptionOccurred -= OnActorException;
+            if (_ownsActor) _actor.Dispose();
+            if (_ownsService)
+            {
+                _service.BackgroundExceptionOccurred -= OnServiceException;
+                _service.Dispose();
+            }
+            // The token is the reader's until the reader has ended, which can be after a wait for
+            // it that ran out.
+            _reader.ContinueWith(static (_, lifetime) => ((CancellationTokenSource)lifetime!).Dispose(), _lifetime,
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+        finally
+        {
+            _disposeDone.TrySetResult(true);
+        }
     }
 
     /// <inheritdoc />
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (!BeginDispose()) return;
-        if (JoinsReader())
+        // From inside one of the device's own callbacks, a listener on the reader's report or a
+        // handler on the actor, the caller holds the thread a disposal has to get past, and may
+        // well wait for the task it is given. The blocking path knows not to wait for itself.
+        if (!JoinsReader() || _actor.IsOnCurrentActor)
         {
-            BeforeReaderJoinForTests?.Invoke();
-            // As Dispose, without holding the caller's thread for it.
-            using var waited = new CancellationTokenSource();
-            await Task.WhenAny(_reader, Task.Delay(ReaderShutdownTimeout, waited.Token)).ConfigureAwait(false);
-            // Ends the delay when the reader was first, so that no timer outlives the disposal.
-            waited.Cancel();
+            Dispose();
+            return default;
         }
+        return DisposeCoreAsync();
+    }
+
+    private async ValueTask DisposeCoreAsync()
+    {
+        // A second caller awaits the disposal that is running: returning at once would tell it
+        // that the reader has ended and an owned service is released while the first caller is
+        // still waiting for the reader.
+        if (!BeginDispose())
+        {
+            await _disposeDone.Task.ConfigureAwait(false);
+            return;
+        }
+        BeforeReaderJoinForTests?.Invoke();
+        // As Dispose, without holding the caller's thread for it.
+        using var waited = new CancellationTokenSource();
+        await Task.WhenAny(_reader, Task.Delay(ReaderShutdownTimeout, waited.Token)).ConfigureAwait(false);
+        // Ends the delay when the reader was first, so that no timer outlives the disposal.
+        waited.Cancel();
         FinishDispose();
     }
 }

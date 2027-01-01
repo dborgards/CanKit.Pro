@@ -155,11 +155,27 @@ public class CanOpenFdVirtualBusTests
     [InlineData(false, 1)]
     public void The_Factory_Hands_The_Service_Over_Only_When_Asked_To(bool leaveOpen, int disposals)
     {
-        var service = new CANopen.Lss.LssTestService();
-        var node = CanOpenFd.OpenNode(service, 0x0A, null, leaveOpen);
+        using var service = new CANopen.Lss.LssTestService();
+        using var node = CanOpenFd.OpenNode(service, 0x0A, null, leaveOpen);
         node.Options.BootUpRetryInterval.Should().Be(TimeSpan.FromSeconds(1));
         node.Dispose();
         service.Disposals.Should().Be(disposals);
-        service.Dispose();
+    }
+
+    [Fact]
+    public void A_Device_Opened_On_A_Bus_Releases_Its_Own_Service_With_Itself_And_When_It_Is_Refused()
+    {
+        // What a bus service attaches to its bus tells whether it is still there.
+        using var bus = ControllableBus.Plain(VirtualAdapterFixture.NewSession("canopenfd-owned"));
+        int before = bus.FaultSubscriberCount;
+
+        var refused = () => CanOpenFd.OpenNode(bus, 0x00);
+        refused.Should().Throw<ArgumentOutOfRangeException>();
+        bus.FaultSubscriberCount.Should().Be(before, "the service of a device that was refused is released");
+
+        using var node = CanOpenFd.OpenNode(bus, 0x0A);
+        bus.FaultSubscriberCount.Should().Be(before + 1);
+        node.Dispose();
+        bus.FaultSubscriberCount.Should().Be(before, "the device takes its own service with it");
     }
 }
