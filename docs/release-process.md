@@ -375,7 +375,9 @@ publishing, or requesting a NuGet credential.
     commit of a releasing type has landed: `feat`, `fix`, `perf`, `revert`, `build(deps)`, or any breaking
     commit.
 
-Locally, the same analysis without a token, and without the workflow's gates:
+Locally, the same analysis without a token, and without the workflow's gates. The release tooling
+needs Node 26.13 or later: semantic-release 26 refuses an older one and says so, and the workflows
+run Node 26.
 
 ```bash
 npm ci
