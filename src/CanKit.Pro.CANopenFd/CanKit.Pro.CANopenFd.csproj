@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>CANopen FD (CiA 1301) on CanKit.Pro: NMT with both of its roles and the boot-up message, FR-COFD-001. Under construction and not published; see the README of the package.</Description>
+    <PackageTags>$(PackageTags);CANopen;CANopen FD;CiA 1301</PackageTags>
+    <!-- Not packed until the scope agreed in #788 stands. Remove this line, and the empty
+         baseline below with the first release that carries the package, to publish it. -->
+    <IsPackable>false</IsPackable>
+    <PackageValidationBaselineVersion></PackageValidationBaselineVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../CanKit.Pro.CANopen/CanKit.Pro.CANopen.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../CanKit.Pro.CANopen/Utils/IsExternalInit.cs" Link="Utils/IsExternalInit.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>CanKit.Pro.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>

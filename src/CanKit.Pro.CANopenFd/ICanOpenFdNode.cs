@@ -1,0 +1,170 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using CanKit.Pro.CANopen;
+using CanKit.Pro.CANopen.Nmt;
+
+namespace CanKit.Pro.CANopenFd;
+
+/// <summary>
+/// A CANopen FD device after CiA 1301 v1.1.0: an NMT server, and an NMT manager where the
+/// application uses it as one. Opened by <see cref="CanOpenFd"/>.
+/// </summary>
+public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
+{
+    /// <summary>The node-ID of the device, 01h to 7Fh.</summary>
+    byte NodeId { get; }
+
+    /// <summary>The network-ID of the device, 00h to 7Fh.</summary>
+    byte NetworkId { get; }
+
+    /// <summary>The settings the device was opened with.</summary>
+    CanOpenFdNodeOptions Options { get; }
+
+    /// <summary>
+    /// The NMT state (§5.4.3). <see cref="NmtState.Initializing"/> stands for both sub-states of
+    /// the NMT state initialization.
+    /// </summary>
+    NmtState State { get; }
+
+    /// <summary>
+    /// Raised with the new state whenever <see cref="State"/> changes, in the order of the changes.
+    /// A request for the state the device is in changes nothing and raises nothing (§5.4.3.3).
+    /// </summary>
+    /// <remarks>
+    /// Raised on the device's own thread, which handles nothing else until the handlers have
+    /// returned. An exception a handler throws is reported by
+    /// <see cref="BackgroundExceptionOccurred"/> and changes nothing for the device or for the
+    /// other handlers.
+    /// </remarks>
+    event EventHandler<NmtState>? NmtStateChanged;
+
+    /// <summary>
+    /// Raised with an exception that ended work of the device in the background: one a handler of
+    /// <see cref="NmtStateChanged"/> threw, the reason a boot-up message could not be handed to the
+    /// bus, or the failure that ended the reception of frames. Nothing is raised once the device
+    /// is disposed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A failure inside a bus service the device shares is reported by the service, to the
+    /// application that holds it, and not a second time by every device on it. A service the
+    /// device owns, because it was opened on a bus or the service was handed over, has nobody
+    /// else to report to: its failures are raised here.
+    /// </para>
+    /// <para>
+    /// After a failure that ended the reception of frames the device hears nothing any more: it
+    /// carries out no request, and on a bus that hands its own requests back as echoes not its own
+    /// either. Dispose it and open another.
+    /// </para>
+    /// </remarks>
+    event EventHandler<Exception>? BackgroundExceptionOccurred;
+
+    /// <summary>
+    /// Switches the device on: its NMT state machine starts with reset application and reset
+    /// communication, sends the boot-up message and enters pre-operational (§5.4.3.1). The task
+    /// ends when the device is in pre-operational, which is when the NMT service can be requested.
+    /// Until the call the device is in <see cref="NmtState.Initializing"/>, sends nothing and
+    /// carries out nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Separate from opening the device so that the handlers of its events can be in place before
+    /// the first state change.
+    /// </para>
+    /// <para>
+    /// The device enters pre-operational when the bus service has confirmed the boot-up message.
+    /// A service on an adapter without echoes confirms when the driver has accepted the frame, or
+    /// behind a queued bus when the frame was queued (<c>TxConfirmation.IsApproximated</c>); the
+    /// device takes that as the transmission, since such a bus has no better word. On a bus that does not confirm, with no other device on it
+    /// for instance, the device asks again after
+    /// <see cref="CanOpenFdNodeOptions.BootUpRetryInterval"/> and the task goes on.
+    /// </para>
+    /// <para>
+    /// An NMT request can follow the boot-up message faster than its confirmation is handled. The
+    /// device keeps what arrives while the boot-up message is with the bus and, once that is
+    /// confirmed, carries out what the bus service took no earlier than it handed the boot-up
+    /// message over. A request the service took before that instant is one from initialization,
+    /// whenever the device gets to handle it, and is not carried out.
+    /// </para>
+    /// </remarks>
+    /// <param name="cancellationToken">Ends the waiting, not the device: it goes on coming up. A
+    /// token that is cancelled already switches nothing on.</param>
+    /// <exception cref="InvalidOperationException">The device is switched on already.</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed, or is disposed before it
+    /// is in pre-operational.</exception>
+    Task StartAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Requests the NMT service as NMT manager (§8.2): <paramref name="command"/> for the device
+    /// with <paramref name="nodeId"/>, or for all devices with 0. The service is not confirmed;
+    /// the task ends when the request has been transmitted.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is the service on the bus, and only that: the device sends the request and changes
+    /// nothing about its own state. A manager controls its own state by a local service
+    /// (§8.2.2.1), which is <see cref="ApplyNmtCommandAsync"/>.
+    /// </para>
+    /// <para>
+    /// The device carries out every NMT request it receives for all devices or for its node-ID,
+    /// and on many buses that includes its own: an adapter that hands back what the host sends,
+    /// marked as an echo or not, hands back this request too, and the device cannot and need not
+    /// tell it from the request of another device. So on such a bus a request for all devices
+    /// reaches this device through the bus, once, where it stands among the requests of others.
+    /// The device handles it at about the time the task ends, before or after: a handler of
+    /// <see cref="NmtStateChanged"/> that is to hear the change has to be in place before the
+    /// request is made. On a bus that hands nothing back it does not reach this
+    /// device at all, and the application calls <see cref="ApplyNmtCommandAsync"/> for it. Which
+    /// kind a bus is depends on the adapter and its work mode, and the bus service does not say
+    /// it reliably; doing both on a bus that hands frames back carries a reset out twice.
+    /// </para>
+    /// <para>
+    /// The task ends when the request was transmitted. A request that follows a reset of this
+    /// device at once is therefore on the bus before the device has come up again, and the device
+    /// does not carry it out, like every other device that was reset: wait for the boot-up
+    /// messages first.
+    /// </para>
+    /// <para>
+    /// A request the bus did not confirm ends in <see cref="CanOpenTransportException"/>. Its frame
+    /// can reach the bus after all; every device that then receives it carries it out.
+    /// </para>
+    /// <para>
+    /// One request at a time: a request is sent when the one before it has ended, so requests that
+    /// overlap reach the bus in the order they were made. A request that is cancelled while it
+    /// waits for the one before it ends as cancelled when its turn comes. A request that is with
+    /// the bus when the device is disposed is cancelled there.
+    /// </para>
+    /// <para>
+    /// Devices that share one bus service hear each other where the adapter hands back what the
+    /// host sends. On an adapter that hands nothing back they do not, as with the classical node.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="command"/> is not one of the
+    /// five the protocol defines, or <paramref name="nodeId"/> is above 7Fh.</exception>
+    /// <exception cref="InvalidOperationException">The device is in NMT state initialization, where
+    /// the NMT service is not available (§5.4.5).</exception>
+    /// <exception cref="CanOpenTransportException">The transmission was not confirmed.</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed, or is disposed while the
+    /// request is with the bus.</exception>
+    Task SendNmtCommandAsync(NmtCommand command, byte nodeId = 0, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The local NMT service: carries <paramref name="command"/> out on this device, as if it had
+    /// been received for its node-ID, and sends nothing. This is how a device that acts as NMT
+    /// manager controls its own NMT state (§8.2.2.1). The task ends when the device has carried
+    /// the command out.
+    /// </summary>
+    /// <remarks>
+    /// The rules are those of a received request: a command for the state the device is in
+    /// changes nothing, and a reset sends the boot-up message again. See
+    /// <see cref="SendNmtCommandAsync"/> for when a request on the bus reaches this device by
+    /// itself.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="command"/> is not one of the
+    /// five the protocol defines.</exception>
+    /// <exception cref="InvalidOperationException">The device is in NMT state initialization, where
+    /// the NMT service is not available (§5.4.5).</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    Task ApplyNmtCommandAsync(NmtCommand command, CancellationToken cancellationToken = default);
+}

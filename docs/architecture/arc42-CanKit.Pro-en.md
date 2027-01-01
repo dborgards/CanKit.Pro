@@ -1375,6 +1375,29 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   their entries in the node description. Generated mappings start disabled through the existing TPDO flag
   and the new opt-in `CanOpenApplicationRequirements.DisableDefaultRpdos`. An EDS or DCF owns its mappings.
 
+### ADR-15 (in progress): CANopen FD as a package of its own beside the classical stack
+- **Context:** CANopen FD (CiA 1301) keeps the object dictionary and the NMT states of CiA 301 and
+  changes nearly everything on the wire: every communication object is a CAN FD frame, USDO replaces
+  SDO with an addressed and routed protocol, the emergency message has another layout, node guarding
+  and the multiplexed PDO are gone, and the NMT state machine waits for the confirmed boot-up
+  message. `CanKit.Pro.CANopen` is one node class of about 34,000 lines around CiA 301; a second
+  wire format inside it would put a mode switch in front of every service.
+- **Decision:** A package `CanKit.Pro.CANopenFd` with a node of its own (`ICanOpenFdNode`,
+  opened by `CanOpenFd.OpenNode`, NFR-010). It references `CanKit.Pro.CANopen` for what the two share by definition, the
+  NMT state and command types now and the object dictionary later, and uses no internals of it.
+  Each service is built with both of its roles. The package grows slice by slice in `main` and is
+  not packed until the scope agreed on #788 stands (`IsPackable` false), so no release carries a
+  half-built API and its surface is not yet under the API approval. Every slice comes with a
+  register of the replay contract written from CiA 1301 (`cia1301.*`).
+- **Alternatives:** *A CAN FD mode of `CanOpenNode`.* Declined: the classical node stays as it is
+  for its users, and two protocols in one class cannot be tested apart. *A common base class.*
+  Declined for now: what is common is data (the dictionary), not control flow; it can be drawn
+  out when the second node shows what repeats.
+- **Consequences:** Some structure repeats (reader, actor, disposal). A device that speaks both
+  protocols on two buses opens two nodes.
+- **Status:** In progress. The first slice is NMT with the boot-up message (FR-COFD-001,
+  FR-COFD-002); the slices that follow are listed on #788.
+
 ---
 
 # 10. Quality Requirements
