@@ -14,13 +14,6 @@
         "Microsoft.CodeAnalysis.CSharp"
       ],
       "allowedVersions": "/^4\\.14\\./"
-    },
-    {
-      "description": "Keep the preset compatible with writer 8 until release plugins and hidden/effect configuration migrate together (#14).",
-      "matchPackageNames": [
-        "conventional-changelog-conventionalcommits"
-      ],
-      "allowedVersions": "<10"
     }
   ],
   "lockFileMaintenance": {

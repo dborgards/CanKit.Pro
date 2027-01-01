@@ -395,8 +395,8 @@ and preset, checks the dependency commit release rules, and invokes the configur
 generator on synthetic commits. Visible types, hidden types and breaking changes (both `!` and
 the footer, including on a hidden type) must actually render correctly. Thus a preset that
 resolves but cannot run with the installed writer fails before merge; the preset-10/writer-8
-combination from #14 is one such case. Both Dependabot and Renovate retain the preset below 10
-until the release plugins/writer and `hidden`/`effect` configuration migrate together.
+combination from #14 is one such case. The release tooling now uses semantic-release 26 with
+conventional-changelog-conventionalcommits 10, and the preset types use `effect` instead of `hidden`.
 
 This is not a full dry run. The check needs no token and invokes no authenticated API, push,
 tag, prepare, publish or success hooks. The full release dry run above remains necessary to
