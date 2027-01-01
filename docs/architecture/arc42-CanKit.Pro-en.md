@@ -1395,11 +1395,16 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   out when the second node shows what repeats.
 - **Consequences:** Some structure repeats (reader, actor, disposal). A device that speaks both
   protocols on two buses opens two nodes.
-- **Status:** In progress. In `main`: NMT with the boot-up message (FR-COFD-001, FR-COFD-002)
-  and the heartbeat as producer and consumer (FR-COFD-003, FR-COFD-004). The heartbeat counts
+- **Status:** In progress. In `main`: NMT with the boot-up message (FR-COFD-001, FR-COFD-002),
+  the heartbeat as producer and consumer (FR-COFD-003, FR-COFD-004), and USDO as server and
+  client for the expedited transfers in unicast (FR-COFD-005, FR-COFD-006). The heartbeat counts
   on the actor's clock, which `CanKit.Pro.Actor` opens to this package as it does to the other
-  protocol layers; that is the actor's seam and no internal of `CanKit.Pro.CANopen`. The slices
-  that follow are listed on #788.
+  protocol layers; that is the actor's seam and no internal of `CanKit.Pro.CANopen`. The USDO
+  server reads and writes the `ObjectDictionary` of `CanKit.Pro.CANopen` through its public
+  members, and the abort codes of USDO are the package's own (`UsdoAbortCode`); the validation
+  of the communication objects, which the classical node hangs into the dictionary with SDO
+  abort codes, is decided with the slice that brings those objects. The slices that follow are
+  listed on #788.
 
 ---
 

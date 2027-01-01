@@ -1399,10 +1399,15 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   sich wiederholt.
 - **Konsequenzen:** Etwas Struktur wiederholt sich (Reader, Aktor, Dispose). Ein Gerät, das beide
   Protokolle an zwei Bussen spricht, öffnet zwei Knoten.
-- **Status:** In Arbeit. In `main`: NMT mit der Boot-up-Nachricht (FR-COFD-001, FR-COFD-002)
-  und der Heartbeat als Producer und Consumer (FR-COFD-003, FR-COFD-004). Der Heartbeat zählt
+- **Status:** In Arbeit. In `main`: NMT mit der Boot-up-Nachricht (FR-COFD-001, FR-COFD-002),
+  der Heartbeat als Producer und Consumer (FR-COFD-003, FR-COFD-004) und USDO als Server und
+  Client für die Expedited-Transfers im Unicast (FR-COFD-005, FR-COFD-006). Der Heartbeat zählt
   auf der Uhr des Actors, die `CanKit.Pro.Actor` diesem Paket wie den anderen Protokollschichten
-  öffnet; das ist die Nahtstelle des Actors und kein Internum von `CanKit.Pro.CANopen`. Die
+  öffnet; das ist die Nahtstelle des Actors und kein Internum von `CanKit.Pro.CANopen`. Der
+  USDO-Server liest und schreibt das `ObjectDictionary` aus `CanKit.Pro.CANopen` über dessen
+  öffentliche Member, und die Abort-Codes von USDO sind eigene des Pakets (`UsdoAbortCode`); die
+  Validierung der Kommunikationsobjekte, die der klassische Knoten mit SDO-Abort-Codes in das
+  Verzeichnis einhängt, wird mit der Scheibe entschieden, die diese Objekte bringt. Die
   folgenden Scheiben stehen in #788.
 
 ---
