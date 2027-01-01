@@ -79,11 +79,7 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
 
     private int _state = (int)NmtState.Initializing;
     private int _pending;
-
-    // Off, being switched on, or on: on from when the power-on reset is with the actor, so that
-    // whatever the application writes to a device that is on is handled behind that reset.
-    private const int Off = 0, SwitchingOn = 1, On = 2;
-    private int _power;
+    private int _started;
     private int _disposed;
 
     // Opened through CanOpenFd.OpenNode. Tests open it with the defaults here.
@@ -158,11 +154,10 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
     {
         ThrowIfDisposed();
         if (cancellationToken.IsCancellationRequested) return Task.FromCanceled(cancellationToken);
-        if (Interlocked.CompareExchange(ref _power, SwitchingOn, Off) != Off)
+        if (Interlocked.Exchange(ref _started, 1) != 0)
             throw new InvalidOperationException("The device is switched on already.");
         BeforePowerOnForTests?.Invoke();
-        _actor.Post(EnterResetApplication);
-        Volatile.Write(ref _power, On);
+        _actor.Post(PowerOn);
         return cancellationToken.CanBeCanceled ? UnlessCancelled(_cameUp.Task, cancellationToken) : _cameUp.Task;
     }
 
@@ -282,6 +277,17 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
         : task.ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
     // ---- NMT state machine, §5.4.3. Actor only. ----
+
+    private void PowerOn()
+    {
+        EnterResetApplication();
+        // What the application wrote between the call that switched the device on and this reset
+        // reached the actor first and was kept. It is a write to a device that is on, and is
+        // carried out now, behind the reset that would have undone it.
+        var early = _writtenEarly!;
+        _writtenEarly = null;
+        foreach (var write in early) write();
+    }
 
     private void EnterResetApplication()
     {
@@ -514,7 +520,7 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
     internal Action? BeforeReaderJoinForTests { get; set; }
 
     // Test seam: called while the device is being switched on, before its power-on reset is
-    // with the actor.
+    // handed to the actor.
     internal Action? BeforePowerOnForTests { get; set; }
 
     // Test seam: the sends and requests of the device that have not ended yet.

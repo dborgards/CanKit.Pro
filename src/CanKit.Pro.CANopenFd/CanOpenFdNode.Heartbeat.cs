@@ -72,16 +72,24 @@ internal sealed partial class CanOpenFdNode
             throw new ArgumentException("A device does not watch its own heartbeat (CiA 1301 §9.6.19).", parameter);
     }
 
+    // The writes that reached the actor before the power-on reset did. Null once the device has
+    // been through that reset. Actor only.
+    private List<Action>? _writtenEarly = new();
+
     // A write to a communication parameter by the application. Before the device is switched on
     // there is nothing to write to: power-on sets the parameters to their power-on values
-    // (§5.4.3.2.3.3), which are the options'. That includes the moment in which it is being
-    // switched on: a write taken then would be handled before the reset, and lost to it.
+    // (§5.4.3.2.3.3), which are the options'. From the call that switches it on, a write is
+    // taken, and carried out behind the power-on reset even where it reaches the actor first.
     private void Configure(Action write)
     {
         ThrowIfDisposed();
-        if (Volatile.Read(ref _power) != On)
+        if (Volatile.Read(ref _started) == 0)
             throw new InvalidOperationException("The device is not switched on. The power-on values are in its options.");
-        _actor.Post(write);
+        _actor.Post(() =>
+        {
+            if (_writtenEarly is { } early) early.Add(write);
+            else write();
+        });
     }
 
     private bool Communicating => State != NmtState.Initializing;
