@@ -16,24 +16,6 @@ updates:
           - "semantic-release"
           - "@semantic-release/*"
           - "conventional-changelog-*"
-    ignore:
-      # 10.x needs conventional-changelog-writer@9+, but semantic-release 25 still resolves
-      # writer ^8 through @semantic-release/commit-analyzer and release-notes-generator, so npm
-      # installs 8.4.0. The original resolution-only check missed this and PR #2 broke the release
-      # after #15, requiring revert c5bf3ce. eng/verify-release-config.mjs now renders real notes
-      # to catch the incompatible writer on a PR, without requiring a publication token (#14).
-      # Revisit when semantic-release ships a version whose plugins resolve writer@9; the bump
-      # then has to happen together with them, migrate presetConfig.types.hidden to effect,
-      # pass the rendering guard and be checked with a real semantic-release dry run.
-      - dependency-name: "conventional-changelog-conventionalcommits"
-        update-types: ["version-update:semver-major"]
-
-      # v26 requires Node >= 26.13, upgrades bundled npm to v12, and introduces a new
-      # @semantic-release/core engine plus a branch up-to-date check. Only a real release
-      # run exercises that, so bump deliberately with a dry run.
-      - dependency-name: "semantic-release"
-        update-types: ["version-update:semver-major"]
-
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
