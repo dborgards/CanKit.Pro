@@ -1,4 +1,4 @@
-// semantic-release 25 depends on @semantic-release/npm, which installs a full npm CLI with its
+// semantic-release depends on @semantic-release/npm, which installs a full npm CLI with its
 // own bundled dependencies. .releaserc.json lists its plugins explicitly and npm is not one of
 // them, so that plugin never runs here. package.json points the dependency at this directory to
 // keep the bundled copies (undici, ip-address, minimatch, ...) out of the tree (#460).
