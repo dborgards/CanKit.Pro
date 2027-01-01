@@ -9,6 +9,7 @@ using CanKit.Pro.Actor;
 using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopen.Nmt;
 using CanKit.Pro.CANopenFd.Heartbeat;
+using CanKit.Pro.CANopenFd.Usdo;
 using CanKit.Pro.RawCan;
 
 namespace CanKit.Pro.CANopenFd;
@@ -418,6 +419,7 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
     {
         if (State == state) return;
         Volatile.Write(ref _state, (int)state);
+        if (!UsdoAvailable) EndExchanges();
         // On the bus first, then to the application: what a handler does with the new state
         // comes after its announcement.
         if (announce) AnnounceState();
@@ -461,12 +463,15 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
     {
         var frame = received.Frame;
         return frame.FrameKind == CanFrameType.CanFd && !frame.IsErrorFrame && !frame.IsExtendedFrame
-            && ((uint)frame.ID == CanOpenCobId.NmtCommand || IsErrorControl((uint)frame.ID));
+            && ((uint)frame.ID == CanOpenCobId.NmtCommand || IsErrorControl((uint)frame.ID)
+                || IsOf((uint)frame.ID, UsdoFrame.ClientBase) || IsOf((uint)frame.ID, UsdoFrame.ServerBase));
     }
 
-    // 700h + node-ID, for a node-ID of 01h to 7Fh (§8.3.2, §8.4.3).
-    private static bool IsErrorControl(uint canId) =>
-        canId > CanOpenCobId.HeartbeatBase && canId <= CanOpenCobId.HeartbeatBase + CanOpenCobId.MaxNodeId;
+    // A CAN-ID of the pre-defined connection set: its base + a node-ID of 01h to 7Fh.
+    private static bool IsOf(uint canId, uint @base) => canId > @base && canId <= @base + CanOpenCobId.MaxNodeId;
+
+    // 700h + node-ID (§8.3.2, §8.4.3).
+    private static bool IsErrorControl(uint canId) => IsOf(canId, CanOpenCobId.HeartbeatBase);
 
     private async Task<TxConfirmation> SendAsync(uint canId, byte[] payload, CancellationToken cancellationToken)
     {
@@ -482,12 +487,14 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
             {
                 while (_subscription.TryRead(out var received))
                 {
-                    // The filter of the subscription lets NMT and error control through.
+                    // The filter of the subscription lets NMT, error control and USDO through.
                     var data = received.Frame.Data.ToArray();
                     uint canId = (uint)received.Frame.ID;
                     long arrival = received.HostArrivalTimestamp;
                     if (canId == CanOpenCobId.NmtCommand) _actor.Post(() => OnNmt(data, arrival));
-                    else _actor.Post(() => OnErrorControl((byte)(canId - CanOpenCobId.HeartbeatBase), data));
+                    else if (IsErrorControl(canId)) _actor.Post(() => OnErrorControl((byte)(canId - CanOpenCobId.HeartbeatBase), data));
+                    else if (IsOf(canId, UsdoFrame.ClientBase)) _actor.Post(() => OnUsdoRequest((byte)(canId - UsdoFrame.ClientBase), data));
+                    else _actor.Post(() => OnUsdoResponse((byte)(canId - UsdoFrame.ServerBase), data));
                 }
             }
         }

@@ -52,6 +52,19 @@ public sealed class CanOpenFdNodeOptions
     /// </remarks>
     public IReadOnlyDictionary<byte, TimeSpan> HeartbeatConsumers { get; init; } = new Dictionary<byte, TimeSpan>();
 
+    /// <summary>
+    /// How long the device waits as USDO client for the response to a request, counted from when
+    /// the request was on the bus (CiA 1301 §8.5.2.1.5), unless the call says otherwise. A
+    /// response that comes later is ignored. Defaults to 1 second.
+    /// </summary>
+    public TimeSpan UsdoResponseTimeout { get; init; } = TimeSpan.FromSeconds(1);
+
+    internal static void ValidateResponseTimeout(TimeSpan value, string parameter)
+    {
+        if (value <= TimeSpan.Zero || value > TimeSpan.FromMilliseconds(int.MaxValue))
+            throw new ArgumentOutOfRangeException(parameter, value, "Must be positive and no longer than 2147483647 milliseconds.");
+    }
+
     // A heartbeat time as the object holds it: UNSIGNED16 in multiples of 1 ms.
     internal static TimeSpan HeartbeatTime(TimeSpan value, string parameter, bool allowZero)
     {
@@ -72,6 +85,7 @@ public sealed class CanOpenFdNodeOptions
                 throw new ArgumentOutOfRangeException(nameof(HeartbeatConsumers), consumer.Key, "A node-ID is 01h to 7Fh.");
             _ = HeartbeatTime(consumer.Value, nameof(HeartbeatConsumers), allowZero: false);
         }
+        ValidateResponseTimeout(UsdoResponseTimeout, nameof(UsdoResponseTimeout));
         if (NetworkId > 0x7F)
             throw new ArgumentOutOfRangeException(nameof(NetworkId), NetworkId, "A network-ID is 00h to 7Fh.");
         if (BootUpRetryInterval <= TimeSpan.Zero || BootUpRetryInterval > TimeSpan.FromMilliseconds(int.MaxValue))

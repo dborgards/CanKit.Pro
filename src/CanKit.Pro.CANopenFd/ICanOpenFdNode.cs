@@ -7,8 +7,8 @@ using CanKit.Pro.CANopen.Nmt;
 namespace CanKit.Pro.CANopenFd;
 
 /// <summary>
-/// A CANopen FD device after CiA 1301 v1.1.0: an NMT server, and an NMT manager where the
-/// application uses it as one. Opened by <see cref="CanOpenFd"/>.
+/// A CANopen FD device after CiA 1301 v1.1.0: an NMT server and a USDO server, and an NMT manager
+/// and a USDO client where the application uses it as one. Opened by <see cref="CanOpenFd"/>.
 /// </summary>
 public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
 {
@@ -281,4 +281,83 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// <exception cref="InvalidOperationException">The device is not switched on.</exception>
     /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
     void RemoveHeartbeatConsumer(byte producerNodeId);
+
+    /// <summary>
+    /// The object dictionary of the device: what its USDO server reads and writes (§8.5). Empty
+    /// when the device is opened; the application adds the data objects of the device, before it
+    /// switches the device on or later.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// As USDO server the device answers the expedited transfers in unicast of every USDO client,
+    /// in pre-operational and operational (§5.4.5): an upload request with the value of the data
+    /// element, its data type and its size, a download request by writing the value and
+    /// confirming it. What it cannot do it aborts, with the abort code of Table 31 that names the
+    /// reason. A download is verified as §8.5.2.3.3 asks: a data type the client indicates has to
+    /// be the one of the data element, and for a data type of fixed length the size has to be its
+    /// length.
+    /// </para>
+    /// <para>
+    /// Not there yet: the segmented and the bulk transfers, the broadcast, and the remote access.
+    /// A value longer than 56 bytes therefore cannot be read, and a request for all servers is
+    /// not answered.
+    /// </para>
+    /// </remarks>
+    ObjectDictionary ObjectDictionary { get; }
+
+    /// <summary>
+    /// Reads a data element of another device as USDO client: the USDO upload service in unicast
+    /// (§8.5.2.3.2), by the expedited protocol (§8.5.3.3.2).
+    /// </summary>
+    /// <remarks>
+    /// The request leaves on CAN-ID 600h + the device's node-ID under a session-ID that changes
+    /// from request to request, and the response is the one of that server under that session-ID
+    /// for that index and sub-index. Several transfers may wait at once, with one server or with
+    /// several. A response the device cannot take it aborts towards the server, and the call
+    /// fails with the abort code.
+    /// </remarks>
+    /// <param name="nodeId">The node-ID of the USDO server, 01h to 7Fh, not the device's own.</param>
+    /// <param name="index">The index of the data object.</param>
+    /// <param name="subIndex">The sub-index of the data element.</param>
+    /// <param name="timeout">How long a response is waited for, counted from when the request was
+    /// on the bus; <see cref="CanOpenFdNodeOptions.UsdoResponseTimeout"/> when
+    /// <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Ends the wait. Nothing is sent for it.</param>
+    /// <returns>The data and the data type the server indicated.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="nodeId"/> or
+    /// <paramref name="timeout"/> is out of range.</exception>
+    /// <exception cref="InvalidOperationException">The device is not in pre-operational or
+    /// operational, or left these states while the transfer waited (§5.4.5).</exception>
+    /// <exception cref="UsdoAbortException">The transfer was aborted.</exception>
+    /// <exception cref="TimeoutException">No response came in time.</exception>
+    /// <exception cref="CanOpenTransportException">The bus did not confirm the request.</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    Task<UsdoData> UsdoUploadAsync(byte nodeId, ushort index, byte subIndex, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Writes a data element of another device as USDO client: the USDO download service in
+    /// unicast (§8.5.2.3.3), by the expedited protocol (§8.5.3.3.3). Ends when the server has
+    /// confirmed the write.
+    /// </summary>
+    /// <param name="nodeId">The node-ID of the USDO server, 01h to 7Fh, not the device's own.</param>
+    /// <param name="index">The index of the data object.</param>
+    /// <param name="subIndex">The sub-index of the data element.</param>
+    /// <param name="data">The value as it goes on the bus, up to 56 bytes.</param>
+    /// <param name="dataType">The data type to indicate, which the server verifies against the
+    /// data element; <see langword="null"/> to indicate none.</param>
+    /// <param name="timeout">As for <see cref="UsdoUploadAsync"/>.</param>
+    /// <param name="cancellationToken">Ends the wait. Nothing is sent for it, and the server may
+    /// have written the value all the same.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="nodeId"/> or
+    /// <paramref name="timeout"/> is out of range.</exception>
+    /// <exception cref="ArgumentException"><paramref name="data"/> is longer than 56 bytes.</exception>
+    /// <exception cref="InvalidOperationException">The device is not in pre-operational or
+    /// operational, or left these states while the transfer waited (§5.4.5).</exception>
+    /// <exception cref="UsdoAbortException">The transfer was aborted.</exception>
+    /// <exception cref="TimeoutException">No response came in time.</exception>
+    /// <exception cref="CanOpenTransportException">The bus did not confirm the request.</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    Task UsdoDownloadAsync(byte nodeId, ushort index, byte subIndex, ReadOnlyMemory<byte> data, OdDataType? dataType = null,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default);
 }
