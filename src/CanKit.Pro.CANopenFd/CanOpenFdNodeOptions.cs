@@ -21,7 +21,8 @@ public sealed class CanOpenFdNodeOptions
     /// How long the device waits before it requests the boot-up message again when its
     /// transmission was not confirmed. It stays in NMT state initialization until the message has
     /// been transmitted (§5.4.3.2.3.3); the specification leaves the pause to the implementation.
-    /// Defaults to 1 second.
+    /// A transmission the bus did not confirm in time may still reach the bus later, so more than
+    /// one boot-up message can follow each other. Defaults to 1 second.
     /// </summary>
     public TimeSpan BootUpRetryInterval { get; init; } = TimeSpan.FromSeconds(1);
 

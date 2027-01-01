@@ -10,7 +10,8 @@ stands. Until then its API can change with every pull request.
 
 - `CanOpenFdNode`: a CANopen FD device on a CAN FD bus. It runs the NMT state machine of clause
   5.4.3, sends its boot-up message, obeys the NMT service as an NMT server, and can request it as
-  an NMT manager (`SendNmtCommandAsync`).
+  an NMT manager (`SendNmtCommandAsync`). `StartAsync` switches it on and ends when it is in
+  pre-operational.
 
 Everything it sends is a CAN FD frame in base format; classical frames are neither sent nor
 taken (clause 7.2).
@@ -18,11 +19,14 @@ taken (clause 7.2).
 ```csharp
 using var node = new CanOpenFdNode(service, nodeId: 0x0A);
 node.NmtStateChanged += (_, state) => Console.WriteLine(state);
-node.Start();                                   // boot-up message, then pre-operational
+await node.StartAsync();                        // boot-up message, then pre-operational
 
 await node.SendNmtCommandAsync(NmtCommand.Start);            // all devices, this one included
 await node.SendNmtCommandAsync(NmtCommand.Stop, nodeId: 0x0B);
 ```
+
+Several devices can share one bus service, as with the classical node: what one sends reaches
+the others. Requests are sent one at a time, in the order they were made.
 
 Any device can request the NMT service. Whether it is the NMT manager of its network is not
 decided by the device yet: NMT startup (1F80h) comes with the object dictionary.

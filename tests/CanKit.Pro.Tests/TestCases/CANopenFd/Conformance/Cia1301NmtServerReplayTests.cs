@@ -144,13 +144,13 @@ public class Cia1301NmtServerReplayTests
 
     // ---- The NMT service ----
 
+    // Every command from every communicating state in which it is a transition.
     public static TheoryData<byte, string> Transitions()
     {
         var data = new TheoryData<byte, string>();
-        foreach (byte commandSpecifier in Commands)
-            foreach (string from in Communicating)
-                if (Effect(commandSpecifier, from).Length != 0)
-                    data.Add(commandSpecifier, from);
+        foreach (var (commandSpecifier, from) in Commands.SelectMany(commandSpecifier => Communicating
+            .Where(from => Effect(commandSpecifier, from).Length != 0).Select(from => (commandSpecifier, from))))
+            data.Add(commandSpecifier, from);
         return data;
     }
 
@@ -225,6 +225,20 @@ public class Cia1301NmtServerReplayTests
         Run("NMT.STOPPED", $"{commandSpecifier:x2}",
             [.. Into(Node.Stopped), Nmt(commandSpecifier, Id, Effect(commandSpecifier, Node.Stopped)).Act(), Is(After(commandSpecifier)).Check()]);
 
+    [Fact]
+    public async Task A_Request_Another_Device_On_The_Same_Service_Sent_Is_Carried_Out()
+    {
+        foreach (string from in Communicating)
+            foreach (byte commandSpecifier in Commands)
+                await Run("P-NMT.ECHO", $"{commandSpecifier:x2}-in-{from}",
+                    [.. Into(from), new Step(new Node.Frame(0x000, $"{commandSpecifier:X2}{Id:X2}", Node.Fd, Echo: true), Effect(commandSpecifier, from)).Act(),
+                        Is(After(commandSpecifier)).Check()]);
+        await Run("P-NMT.ECHO", "for-all-devices", Up(),
+            new Step(new Node.Frame(0x000, "0100", Node.FdBrs, Echo: true), Enters(Node.Operational)).Act());
+        await Run("P-NMT.ECHO", "for-another-device", Up(),
+            new Step(new Node.Frame(0x000, "010B", Node.Fd, Echo: true)).Act(), Is(Node.PreOperational).Check());
+    }
+
     // ---- Frames on CAN-ID 000h that are not the protocol ----
 
     [Fact]
@@ -283,6 +297,69 @@ public class Cia1301NmtServerReplayTests
     public Task A_Reserved_Address_Is_Ignored(byte address) =>
         Run("P-NMT.ADDRESS", $"{address:x2}",
             [Up(), .. Commands.Select(commandSpecifier => Nmt(commandSpecifier, address).Act()), Is(Node.PreOperational).Check()]);
+
+    // ---- What counts as transmitted, and what arrives in between ----
+
+    [Fact]
+    public async Task A_Confirmation_By_Acceptance_Or_By_Echo_Is_The_Transmission()
+    {
+        await Run("P-BOOT-UP.ACCEPTED", "by-acceptance", new Step(new Node.Bus(Confirms: true)),
+            On(BootUp(), Enters(Node.PreOperational)).Act(), Is(Node.PreOperational).Check());
+        await Run("P-BOOT-UP.ACCEPTED", "by-echo", new Step(new Node.Bus(Confirms: true, Echoes: true)),
+            On(BootUp(), Enters(Node.PreOperational)).Act(), Is(Node.PreOperational).Check(),
+            // Its own boot-up message, handed back, is nothing to it.
+            Wait(5000).Check(), Is(Node.PreOperational).Check());
+    }
+
+    private static Step DeferringBus(bool confirms = true) => new(new Node.Bus(confirms, Defers: true));
+
+    private static Step Confirmed(params Node.Observation[] seen) => new(new Node.Confirm(), seen);
+
+    private static readonly Node.Observation WithTheBus = new Node.Handed(0x70A, "00");
+
+    [Fact]
+    public async Task A_Request_That_Follows_The_Boot_Up_Message_Faster_Than_Its_Confirmation_Is_Carried_Out()
+    {
+        await Run("P-NMT.EARLY", "start", DeferringBus(), On(WithTheBus),
+            Nmt(Start, Id).Act(), Is(Node.Initialization).Act(),
+            Confirmed(BootUp(), Enters(Node.PreOperational), Enters(Node.Operational)).Act(),
+            Is(Node.Operational).Check());
+
+        // Several, in the order they arrived; the one for another device among them is none.
+        await Run("P-NMT.EARLY", "start-stop-for-another-start", DeferringBus(), On(WithTheBus),
+            Nmt(Start, All).Act(), Nmt(Stop, Id).Act(), Nmt(PreOp, Other).Act(), Nmt(Start, Id).Act(),
+            Confirmed(BootUp(), Enters(Node.PreOperational), Enters(Node.Operational), Enters(Node.Stopped), Enters(Node.Operational)).Act(),
+            Is(Node.Operational).Check());
+
+        // Enter pre-operational is the state the device comes up in: nothing to carry out.
+        await Run("P-NMT.EARLY", "enter-pre-operational", DeferringBus(), On(WithTheBus),
+            Nmt(PreOp, Id).Act(), Confirmed(BootUp(), Enters(Node.PreOperational)).Act(), Is(Node.PreOperational).Check());
+    }
+
+    [Fact]
+    public async Task A_Reset_That_Follows_The_Boot_Up_Message_Is_Carried_Out_And_Ends_What_Arrived_With_It()
+    {
+        // The reset sends the next boot-up message, which is with the bus in its turn. What had
+        // arrived behind the reset is part of the first round and is not kept for the second.
+        await Run("P-NMT.EARLY", "reset-then-start", DeferringBus(), On(WithTheBus),
+            Nmt(ResetComm, Id).Act(), Nmt(Start, Id).Act(),
+            Confirmed(BootUp(), Enters(Node.PreOperational), Enters(Node.Initialization), WithTheBus).Act(),
+            Confirmed(BootUp(), Enters(Node.PreOperational)).Act(),
+            Is(Node.PreOperational).Check());
+    }
+
+    [Fact]
+    public async Task Nothing_Is_Carried_Out_When_The_Boot_Up_Message_Is_Not_Confirmed()
+    {
+        await Run("P-NMT.EARLY", "not-confirmed", DeferringBus(confirms: false), On(WithTheBus),
+            Nmt(Start, Id).Act(),
+            Confirmed(Lost()).Act(),
+            Is(Node.Initialization).Check(),
+            // The next boot-up message is a new round: what arrived in the first is gone.
+            new Step(new Node.Bus(Confirms: true)).Check(),
+            Wait(1000, BootUp(), Enters(Node.PreOperational)).Check(),
+            Is(Node.PreOperational).Check());
+    }
 
     // ---- The boot-up message that was not transmitted ----
 

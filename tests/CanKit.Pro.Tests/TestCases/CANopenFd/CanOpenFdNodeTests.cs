@@ -58,7 +58,7 @@ public class CanOpenFdNodeTests
         node.Options.BitRateSwitch.Should().BeFalse();
         node.Options.BootUpRetryInterval.Should().Be(TimeSpan.FromSeconds(1));
 
-        node.Start();
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
         node.State.Should().Be(NmtState.PreOperational);
         sent.Should().ContainSingle();
@@ -87,37 +87,135 @@ public class CanOpenFdNodeTests
     }
 
     [Fact]
-    public async Task A_Device_Is_Switched_On_Once()
+    public async Task A_Device_Is_Switched_On_Once_And_The_Task_Ends_When_It_Is_Pre_Operational()
     {
         var sent = new List<(uint Id, byte[] Data)>();
         using var service = Bus(sent);
-        var node = new CanOpenFdNode(service, Id);
+        using var node = new CanOpenFdNode(service, Id);
         var states = new List<NmtState>();
         node.NmtStateChanged += (_, state) => states.Add(state);
 
-        node.Start();
-        var again = () => node.Start();
-        again.Should().Throw<InvalidOperationException>();
-        await node.SettleForTestsAsync();
+        await node.StartAsync().WaitAsync(Guard);
 
-        sent.Should().ContainSingle("the second call has switched nothing on");
+        node.State.Should().Be(NmtState.PreOperational);
+        // The NMT service is there at once: no waiting for an event in between.
+        await node.SendNmtCommandAsync(NmtCommand.Start);
+        node.State.Should().Be(NmtState.Operational);
+
+        var again = () => node.StartAsync();
+        await again.Should().ThrowAsync<InvalidOperationException>();
+        await node.SettleForTestsAsync();
+        sent.Should().HaveCount(2, "the second call has switched nothing on");
         // The handler was in place before the device came up, so it has heard the first change.
-        states.Should().Equal(NmtState.PreOperational);
+        states.Should().Equal(NmtState.PreOperational, NmtState.Operational);
 
         node.Dispose();
-        again.Should().Throw<ObjectDisposedException>();
+        await again.Should().ThrowAsync<ObjectDisposedException>();
     }
 
     [Fact]
-    public void A_Disposed_Device_Is_Not_Switched_On()
+    public async Task The_Task_Of_Switching_On_Goes_On_Until_The_Boot_Up_Message_Was_Confirmed()
+    {
+        using var clock = new VirtualClock();
+        bool confirms = false;
+        using var service = new LssTestService();
+        service.Send = _ => Task.FromResult(Volatile.Read(ref confirms) ? Confirmed : TimedOut);
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, clock.NewActor());
+
+        var up = node.StartAsync();
+        await node.SettleForTestsAsync();
+        await clock.AdvanceAsync(TimeSpan.FromSeconds(3));
+        await node.SettleForTestsAsync();
+        up.IsCompleted.Should().BeFalse("no boot-up message was confirmed");
+
+        Volatile.Write(ref confirms, true);
+        await clock.AdvanceAsync(TimeSpan.FromSeconds(1));
+        await up.WaitAsync(Guard);
+        node.State.Should().Be(NmtState.PreOperational);
+    }
+
+    [Fact]
+    public async Task Cancelling_Ends_The_Waiting_And_Not_The_Device()
+    {
+        using var clock = new VirtualClock();
+        bool confirms = false;
+        using var service = new LssTestService();
+        service.Send = _ => Task.FromResult(Volatile.Read(ref confirms) ? Confirmed : TimedOut);
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, clock.NewActor());
+        using var cancellation = new CancellationTokenSource();
+
+        var up = node.StartAsync(cancellation.Token);
+        await node.SettleForTestsAsync();
+        up.IsCompleted.Should().BeFalse();
+        cancellation.Cancel();
+        var waited = () => up.WaitAsync(Guard);
+        (await waited.Should().ThrowAsync<OperationCanceledException>()).Which.CancellationToken.Should().Be(cancellation.Token);
+
+        // The device goes on coming up.
+        Volatile.Write(ref confirms, true);
+        await clock.AdvanceAsync(TimeSpan.FromSeconds(1));
+        await node.SettleForTestsAsync();
+        node.State.Should().Be(NmtState.PreOperational);
+    }
+
+    [Fact]
+    public async Task A_Token_That_Can_Be_Cancelled_And_Is_Not_Lets_The_Task_End_With_The_Device()
+    {
+        using var service = Bus([]);
+        using var node = new CanOpenFdNode(service, Id);
+        using var cancellation = new CancellationTokenSource();
+
+        await node.StartAsync(cancellation.Token).WaitAsync(Guard);
+
+        node.State.Should().Be(NmtState.PreOperational);
+    }
+
+    [Fact]
+    public async Task A_Token_That_Is_Cancelled_Already_Switches_Nothing_On()
     {
         var sent = new List<(uint Id, byte[] Data)>();
         using var service = Bus(sent);
-        var node = new CanOpenFdNode(service, Id);
+        using var node = new CanOpenFdNode(service, Id);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        var start = () => node.StartAsync(cancellation.Token);
+        await start.Should().ThrowAsync<OperationCanceledException>();
+        await node.SettleForTestsAsync();
+        sent.Should().BeEmpty();
+        node.State.Should().Be(NmtState.Initializing);
+
+        // And it has not used up the one time the device is switched on.
+        await node.StartAsync().WaitAsync(Guard);
+        node.State.Should().Be(NmtState.PreOperational);
+    }
+
+    [Fact]
+    public async Task A_Device_Disposed_Before_It_Is_Up_Ends_The_Task_Of_Switching_On()
+    {
+        using var clock = new VirtualClock();
+        using var service = new LssTestService();
+        service.Send = _ => Task.FromResult(TimedOut);
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, clock.NewActor());
+
+        var up = node.StartAsync();
+        await node.SettleForTestsAsync();
         node.Dispose();
 
-        var start = () => node.Start();
-        start.Should().Throw<ObjectDisposedException>();
+        var waited = () => up.WaitAsync(Guard);
+        (await waited.Should().ThrowAsync<ObjectDisposedException>()).Which.ObjectName.Should().Be(nameof(CanOpenFdNode));
+    }
+
+    [Fact]
+    public async Task A_Disposed_Device_Is_Not_Switched_On()
+    {
+        var sent = new List<(uint Id, byte[] Data)>();
+        using var service = Bus(sent);
+        using var node = new CanOpenFdNode(service, Id);
+        node.Dispose();
+
+        var start = () => node.StartAsync();
+        await start.Should().ThrowAsync<ObjectDisposedException>();
         sent.Should().BeEmpty();
     }
 
@@ -196,17 +294,30 @@ public class CanOpenFdNodeTests
         withoutOptions.Should().Throw<ArgumentNullException>().WithParameterName("options");
     }
 
-    [Fact]
-    public void A_Bus_That_Refuses_The_Subscription_Refuses_The_Device()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_Bus_That_Refuses_The_Subscription_Refuses_The_Device_And_Keeps_Its_Service(bool leaveOpen)
     {
         var refusal = new InvalidOperationException("no subscription");
         using var service = new RefusingService(refusal);
-        var open = () => new CanOpenFdNode(service, Id);
+        var open = () => new CanOpenFdNode(service, Id, null, leaveOpen);
         open.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(refusal);
         service.Sends.Should().Be(0);
+        // A device that was not opened has taken nothing over, whatever it was told about the service.
+        service.Disposals.Should().Be(0);
     }
 
     // ---- The frames the device asks the bus for ----
+
+    [Fact]
+    public void The_Device_Asks_For_The_Echoes_Too()
+    {
+        using var service = new RecordingService();
+        using var node = new CanOpenFdNode(service, Id);
+        // Several devices may share one service; what one sends reaches the others as an echo.
+        service.IncludeEcho.Should().BeTrue();
+    }
 
     [Theory]
     [InlineData(CanFrameType.CanFd, 0x000u, FrameFlags.None, true)]
@@ -234,8 +345,8 @@ public class CanOpenFdNodeTests
     [InlineData(false, 1)]
     public void The_Service_Is_Disposed_With_The_Device_Only_When_It_Was_Handed_Over(bool leaveOpen, int disposals)
     {
-        var service = Bus([]);
-        var node = new CanOpenFdNode(service, Id, null, leaveOpen);
+        using var service = Bus([]);
+        using var node = new CanOpenFdNode(service, Id, null, leaveOpen);
         node.Dispose();
         node.Dispose();
         service.Disposals.Should().Be(disposals);
@@ -251,10 +362,10 @@ public class CanOpenFdNodeTests
         using var clock = new VirtualClock();
         var sent = new List<(uint Id, byte[] Data)>();
         using var service = Bus(sent);
-        var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, ownActor ? null : clock.NewActor());
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, ownActor ? null : clock.NewActor());
         var reported = new List<Exception>();
         node.BackgroundExceptionOccurred += (_, error) => { lock (reported) reported.Add(error); };
-        node.Start();
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
         sent.Clear();
 
@@ -280,8 +391,8 @@ public class CanOpenFdNodeTests
             Interlocked.Increment(ref sends);
             return Task.FromResult(TimedOut);
         };
-        var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, clock.NewActor());
-        node.Start();
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, clock.NewActor());
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
         Volatile.Read(ref sends).Should().Be(1);
 
@@ -306,12 +417,12 @@ public class CanOpenFdNodeTests
             handed.TrySetResult(true);
             return confirmation.Task;
         };
-        var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, ownActor ? null : clock.NewActor());
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, ownActor ? null : clock.NewActor());
         var states = new List<NmtState>();
         var reported = new List<Exception>();
         node.NmtStateChanged += (_, state) => { lock (states) states.Add(state); };
         node.BackgroundExceptionOccurred += (_, error) => { lock (reported) reported.Add(error); };
-        node.Start();
+        _ = node.StartAsync();
         await handed.Task.WaitAsync(Guard);
 
         node.Dispose();
@@ -330,6 +441,140 @@ public class CanOpenFdNodeTests
         node.State.Should().Be(NmtState.Initializing);
         states.Should().BeEmpty();
         reported.Should().BeEmpty();
+    }
+
+    // ---- What was on its way to the actor when the device was disposed ----
+
+    // An actor that does nothing until the test lets it: what is posted meanwhile queues behind.
+    private static ManualResetEventSlim Block(Actor.ProtocolActor actor)
+    {
+        var gate = new ManualResetEventSlim();
+        var blocked = new ManualResetEventSlim();
+        actor.Post(() =>
+        {
+            blocked.Set();
+            gate.Wait(Guard).Should().BeTrue("the test lets the actor go on");
+        });
+        blocked.Wait(Guard).Should().BeTrue("the actor has taken the blocking work");
+        return gate;
+    }
+
+    [Fact]
+    public async Task A_Request_That_Was_On_Its_Way_To_The_Bus_When_The_Device_Was_Disposed_Is_Not_Sent()
+    {
+        using var clock = new VirtualClock();
+        var actor = clock.NewActor();
+        var sent = new List<(uint Id, byte[] Data)>();
+        using var service = Bus(sent);
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, actor);
+        await node.StartAsync().WaitAsync(Guard);
+        sent.Clear();
+
+        using var gate = Block(actor);
+        var request = node.SendNmtCommandAsync(NmtCommand.Start);
+        node.Dispose();
+        gate.Set();
+
+        var ended = () => request.WaitAsync(Guard);
+        await ended.Should().ThrowAsync<ObjectDisposedException>();
+        await clock.SettleAsync();
+        sent.Should().BeEmpty();
+        node.State.Should().Be(NmtState.PreOperational);
+    }
+
+    [Fact]
+    public async Task A_Request_That_Was_Received_When_The_Device_Was_Disposed_Is_Not_Carried_Out()
+    {
+        using var clock = new VirtualClock();
+        var actor = clock.NewActor();
+        using var service = Bus([]);
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, actor);
+        var states = new List<NmtState>();
+        await node.StartAsync().WaitAsync(Guard);
+        node.NmtStateChanged += (_, state) => { lock (states) states.Add(state); };
+
+        using var gate = Block(actor);
+        // Taken by the reader and handed to the actor, which is held up: it queues there.
+        await service.Subscription.Enqueue(Received(CanFrameType.CanFd, 0x000, FrameFlags.None, 0x01, Id)).WaitAsync(Guard);
+        node.Dispose();
+        gate.Set();
+        await clock.SettleAsync();
+
+        node.State.Should().Be(NmtState.PreOperational);
+        lock (states) states.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_Listener_That_Disposes_The_Device_When_Its_Reader_Fails_Does_Not_Wait_For_The_Reader()
+    {
+        using var service = Bus([]);
+        using var node = new CanOpenFdNode(service, Id);
+        // Without an end: a disposal that waited for the reader from inside the reader would
+        // never return, and the guard below would say so. No margin of time is involved.
+        node.ReaderShutdownTimeout = Timeout.InfiniteTimeSpan;
+        var disposed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        node.BackgroundExceptionOccurred += (_, _) =>
+        {
+            node.Dispose();
+            disposed.TrySetResult(true);
+        };
+        await node.StartAsync().WaitAsync(Guard);
+
+        service.Subscription.ReadFailure = new InvalidOperationException("subscription");
+        _ = service.Subscription.Enqueue(Received(CanFrameType.CanFd, 0x000, FrameFlags.None, 0x01, Id));
+
+        await disposed.Task.WaitAsync(Guard);
+        await node.ReaderForTests.WaitAsync(Guard);
+    }
+
+    [Fact]
+    public async Task A_Disposal_From_Anywhere_Else_Waits_For_The_Reader()
+    {
+        using var service = Bus([]);
+        var node = new CanOpenFdNode(service, Id) { ReaderShutdownTimeout = Timeout.InfiniteTimeSpan };
+        await node.StartAsync().WaitAsync(Guard);
+
+        node.Dispose();
+
+        node.ReaderForTests.IsCompleted.Should().BeTrue("the disposal returns when the reader has ended");
+    }
+
+    // ---- A request that follows the boot-up message ----
+
+    // The boot-up message is with the bus until the test confirms it, with the instant the bus
+    // service says it was handed over. Frames carry the instant the service took them.
+    [Theory]
+    [InlineData(100, 100, true)]
+    [InlineData(100, 101, true)]
+    [InlineData(100, 99, false)]
+    [InlineData(100, 0, false)]
+    [InlineData(0, 100, false)]
+    [InlineData(0, 0, false)]
+    public async Task A_Request_Is_Carried_Out_When_The_Bus_Took_It_No_Earlier_Than_The_Boot_Up_Message(
+        long handedOver, long arrival, bool carriedOut)
+    {
+        var confirmation = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var service = new LssTestService();
+        service.Send = _ =>
+        {
+            handed.TrySetResult(true);
+            return confirmation.Task;
+        };
+        using var node = new CanOpenFdNode(service, Id);
+        var up = node.StartAsync();
+        await handed.Task.WaitAsync(Guard);
+
+        await service.Subscription.Enqueue(new CanFrameEvent(
+            new CanFrameView(CanFrameType.CanFd, 0x000, new byte[] { 0x01, Id }, FrameFlags.None), false, TimeSpan.Zero, arrival)).WaitAsync(Guard);
+        await node.SettleForTestsAsync(static () => 1);
+        node.State.Should().Be(NmtState.Initializing);
+
+        confirmation.SetResult(new TxConfirmation { Confirmed = true, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = handedOver });
+        await up.WaitAsync(Guard);
+        await node.SettleForTestsAsync();
+
+        node.State.Should().Be(carriedOut ? NmtState.Operational : NmtState.PreOperational);
     }
 
     // ---- Failures of the bus ----
@@ -351,7 +596,7 @@ public class CanOpenFdNodeTests
         using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, clock.NewActor());
         var reported = new List<Exception>();
         node.BackgroundExceptionOccurred += (_, error) => { lock (reported) reported.Add(error); };
-        node.Start();
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
 
         reported.Should().ContainSingle().Which.Should().BeSameAs(failure);
@@ -371,10 +616,10 @@ public class CanOpenFdNodeTests
     {
         var failure = new InvalidOperationException("subscription");
         using var service = Bus([]);
-        var node = new CanOpenFdNode(service, Id);
+        using var node = new CanOpenFdNode(service, Id);
         var reported = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
         node.BackgroundExceptionOccurred += (_, error) => reported.TrySetResult(error);
-        node.Start();
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
 
         // The next read fails. The frame is only what makes the reader read.
@@ -390,11 +635,11 @@ public class CanOpenFdNodeTests
     [Fact]
     public async Task A_Service_Disposed_Under_The_Device_Ends_Its_Reception_Without_A_Report()
     {
-        var service = Bus([]);
-        var node = new CanOpenFdNode(service, Id);
+        using var service = Bus([]);
+        using var node = new CanOpenFdNode(service, Id);
         var reported = new List<Exception>();
         node.BackgroundExceptionOccurred += (_, error) => { lock (reported) reported.Add(error); };
-        node.Start();
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
 
         // Whoever owns the service has disposed it: the subscription is over, which is no failure.
@@ -413,7 +658,7 @@ public class CanOpenFdNodeTests
         using var service = new LssTestService();
         service.Send = _ => Task.FromResult(Volatile.Read(ref confirm) ? Confirmed : TimedOut);
         using var node = new CanOpenFdNode(service, Id);
-        node.Start();
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
         Volatile.Write(ref confirm, false);
 
@@ -431,7 +676,7 @@ public class CanOpenFdNodeTests
         using var service = new LssTestService();
         service.Send = _ => Volatile.Read(ref broken) ? throw failure : Task.FromResult(Confirmed);
         using var node = new CanOpenFdNode(service, Id);
-        node.Start();
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
         Volatile.Write(ref broken, true);
 
@@ -451,7 +696,7 @@ public class CanOpenFdNodeTests
         var sent = new List<(uint Id, byte[] Data)>();
         using var service = Bus(sent);
         using var node = new CanOpenFdNode(service, Id);
-        node.Start();
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
         sent.Clear();
         using var cancelled = new CancellationTokenSource();
@@ -465,6 +710,135 @@ public class CanOpenFdNodeTests
         node.State.Should().Be(NmtState.PreOperational);
     }
 
+    // ---- Requests that overlap ----
+
+    // A bus that confirms the boot-up message at once and every NMT request when the test says so.
+    private sealed class HeldBus
+    {
+        private readonly object _gate = new();
+        private readonly List<TaskCompletionSource<TxConfirmation>> _open = new();
+        private TaskCompletionSource<bool> _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal LssTestService Service { get; } = new();
+        internal List<string> Requests { get; } = new();
+
+        internal HeldBus() => Service.Send = frame =>
+        {
+            if (frame.ID != 0x000) return Task.FromResult(Confirmed);
+            var data = frame.Data.ToArray();
+            lock (_gate)
+            {
+                Requests.Add($"{data[0]:X2}{data[1]:X2}");
+                var confirmation = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _open.Add(confirmation);
+                _arrived.TrySetResult(true);
+                return confirmation.Task;
+            }
+        };
+
+        // Waits until a request is with the bus that it has not answered yet.
+        internal async Task NextAsync()
+        {
+            Task arrived;
+            lock (_gate) arrived = _open.Count != 0 ? Task.CompletedTask : _arrived.Task;
+            await arrived.WaitAsync(Guard);
+        }
+
+        internal void Answer(Func<TaskCompletionSource<TxConfirmation>, bool> how)
+        {
+            TaskCompletionSource<TxConfirmation> oldest;
+            lock (_gate)
+            {
+                oldest = _open[0];
+                _open.RemoveAt(0);
+                if (_open.Count == 0) _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            how(oldest).Should().BeTrue();
+        }
+
+        internal string[] Sent()
+        {
+            lock (_gate) return Requests.ToArray();
+        }
+    }
+
+    [Fact]
+    public async Task Requests_That_Overlap_Are_Sent_And_Carried_Out_One_After_The_Other()
+    {
+        using var clock = new VirtualClock();
+        var bus = new HeldBus();
+        using var service = bus.Service;
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, clock.NewActor());
+        var states = new List<NmtState>();
+        node.NmtStateChanged += (_, state) => { lock (states) states.Add(state); };
+        _ = node.StartAsync();
+        await clock.SettleAsync();
+
+        // Three requests, none awaited: start all, stop all, start all again.
+        var first = node.SendNmtCommandAsync(NmtCommand.Start);
+        var second = node.SendNmtCommandAsync(NmtCommand.Stop);
+        var third = node.SendNmtCommandAsync(NmtCommand.Start);
+
+        await bus.NextAsync();
+        await clock.SettleAsync();
+        bus.Sent().Should().Equal("0100");
+        node.State.Should().Be(NmtState.PreOperational, "the first request is not confirmed yet");
+
+        bus.Answer(confirmation => confirmation.TrySetResult(Confirmed));
+        await first.WaitAsync(Guard);
+        node.State.Should().Be(NmtState.Operational, "a request that has ended was carried out");
+        await bus.NextAsync();
+        await clock.SettleAsync();
+        bus.Sent().Should().Equal("0100", "0200");
+
+        bus.Answer(confirmation => confirmation.TrySetResult(Confirmed));
+        await second.WaitAsync(Guard);
+        node.State.Should().Be(NmtState.Stopped);
+        await bus.NextAsync();
+        bus.Answer(confirmation => confirmation.TrySetResult(Confirmed));
+        await third.WaitAsync(Guard);
+
+        bus.Sent().Should().Equal("0100", "0200", "0100");
+        node.State.Should().Be(NmtState.Operational);
+        lock (states) states.Should().Equal(NmtState.PreOperational, NmtState.Operational, NmtState.Stopped, NmtState.Operational);
+    }
+
+    [Fact]
+    public async Task A_Request_That_Fails_Or_Is_Cancelled_Keeps_Nothing_From_The_Ones_Behind_It()
+    {
+        using var clock = new VirtualClock();
+        var bus = new HeldBus();
+        using var service = bus.Service;
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, clock.NewActor());
+        _ = node.StartAsync();
+        await clock.SettleAsync();
+        var failure = new InvalidOperationException("driver");
+        using var cancelled = new CancellationTokenSource();
+
+        var failing = node.SendNmtCommandAsync(NmtCommand.Start);
+        var waiting = node.SendNmtCommandAsync(NmtCommand.ResetNode, 0, cancelled.Token);
+        var last = node.SendNmtCommandAsync(NmtCommand.Stop);
+
+        await bus.NextAsync();
+        // Cancelled while it waits for its turn: it ends when its turn comes, and sends nothing.
+        cancelled.Cancel();
+        await clock.SettleAsync();
+        waiting.IsCompleted.Should().BeFalse("the request before it has not ended");
+
+        bus.Answer(confirmation => confirmation.TrySetException(failure));
+        var failed = () => failing.WaitAsync(Guard);
+        (await failed.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        var ended = () => waiting.WaitAsync(Guard);
+        await ended.Should().ThrowAsync<OperationCanceledException>();
+
+        await bus.NextAsync();
+        bus.Answer(confirmation => confirmation.TrySetResult(Confirmed));
+        await last.WaitAsync(Guard);
+
+        bus.Sent().Should().Equal("0100", "0200");
+        node.State.Should().Be(NmtState.Stopped);
+    }
+
     // ---- Handlers that throw ----
 
     [Fact]
@@ -472,7 +846,7 @@ public class CanOpenFdNodeTests
     {
         using var service = Bus([]);
         using var node = new CanOpenFdNode(service, Id);
-        node.Start();
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
         var failure = new InvalidOperationException("handler");
         var heard = new List<NmtState>();
@@ -500,7 +874,7 @@ public class CanOpenFdNodeTests
         service.Send = _ => Interlocked.Increment(ref sends) == 1 ? throw new InvalidOperationException("driver") : Task.FromResult(Confirmed);
         using var clock = new VirtualClock();
         using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, clock.NewActor());
-        node.Start();
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
         await clock.AdvanceAsync(TimeSpan.FromSeconds(1));
         await node.SettleForTestsAsync();
@@ -520,7 +894,7 @@ public class CanOpenFdNodeTests
         var failure = new InvalidOperationException("work");
 
         actor.Post(() => throw failure);
-        node.Start();
+        _ = node.StartAsync();
         await node.SettleForTestsAsync();
         reported.Should().ContainSingle().Which.Should().BeSameAs(failure);
 
@@ -531,10 +905,43 @@ public class CanOpenFdNodeTests
         reported.Should().ContainSingle();
     }
 
+    // A bus that records how it was subscribed to.
+    private sealed class RecordingService : ICanBusService
+    {
+        private readonly LssTestService _inner = new();
+
+        public bool? IncludeEcho { get; private set; }
+        public ICanBus Bus => _inner.Bus;
+        public int SubscriptionCount => _inner.SubscriptionCount;
+
+        public event EventHandler<Exception>? BackgroundExceptionOccurred
+        {
+            add { }
+            remove { }
+        }
+
+        public ISubscription Subscribe(Func<CanFrameEvent, bool>? predicate = null, int? bufferCapacity = null, bool includeEcho = false)
+        {
+            IncludeEcho = includeEcho;
+            return _inner.Subscribe(predicate, bufferCapacity, includeEcho);
+        }
+
+        public ISubscription Subscribe(CanIdFilter filter, int? bufferCapacity = null, bool includeEcho = false) =>
+            _inner.Subscribe(filter, bufferCapacity, includeEcho);
+
+        public IReadOnlyList<FilterOverlap> FindOverlappingFilterSubscriptions() => _inner.FindOverlappingFilterSubscriptions();
+
+        public Task<TxConfirmation> SendConfirmedAsync(CanFrame frame, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Confirmed);
+
+        public void Dispose() => _inner.Dispose();
+    }
+
     // A bus that hands out no subscription.
     private sealed class RefusingService(Exception refusal) : ICanBusService
     {
         public int Sends { get; private set; }
+        public int Disposals { get; private set; }
         public ICanBus Bus => throw new NotSupportedException();
         public int SubscriptionCount => 0;
 
@@ -557,8 +964,6 @@ public class CanOpenFdNodeTests
             return Task.FromResult(Confirmed);
         }
 
-        public void Dispose()
-        {
-        }
+        public void Dispose() => Disposals++;
     }
 }

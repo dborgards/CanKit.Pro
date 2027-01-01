@@ -45,6 +45,17 @@ public class Cia1301NmtManagerReplayTests
 
     private static Step Bus(bool confirms) => new(new Node.Bus(confirms));
 
+    // A bus that confirms by the echo of the frame and hands the echo back, at once or when released.
+    private static Step EchoingBus(bool holds = false) => new(new Node.Bus(Confirms: true, Echoes: true, Holds: holds));
+
+    private static Step Release(params Node.Observation[] seen) => new(new Node.Release(), seen);
+
+    // A frame the bus marks as sent by this host: the request of another device on the same service.
+    private static Step Sibling(byte commandSpecifier, byte address, params Node.Observation[] seen) =>
+        new(new Node.Frame(0x000, $"{commandSpecifier:X2}{address:X2}", Node.Fd, Echo: true), seen);
+
+    private static readonly Node.Observation[] Reset = [Enters(Node.Initialization), BootUp, Enters(Node.PreOperational)];
+
     // What the device makes of a request it carries out itself, from pre-operational.
     private static Node.Observation[] Own(byte commandSpecifier) => commandSpecifier switch
     {
@@ -177,6 +188,67 @@ public class Cia1301NmtManagerReplayTests
             Request(Start, Id, Sent(Start, Id), Enters(Node.Operational), Done).Act(),
             Request(PreOp, All, Sent(PreOp, All), Enters(Node.PreOperational), Done).Act(),
             Is(Node.PreOperational).Check());
+
+    // ---- The device's own request, handed back by the bus ----
+
+    [Theory]
+    [InlineData(Start)]
+    [InlineData(Stop)]
+    [InlineData(PreOp)]
+    [InlineData(ResetNode)]
+    [InlineData(ResetComm)]
+    public async Task On_A_Bus_That_Echoes_The_Device_Carries_Out_Its_Own_Request_Once(byte commandSpecifier)
+    {
+        foreach (byte address in new[] { All, Id })
+            await Run("P-REQUEST.ECHO", $"{commandSpecifier:x2}-to-{address:x2}", Up(), EchoingBus(),
+                Request(commandSpecifier, address, [Sent(commandSpecifier, address), .. Own(commandSpecifier), Done]).Act(),
+                Is(After(commandSpecifier)).Check());
+    }
+
+    [Fact]
+    public async Task Only_The_Devices_Own_Echo_Is_Taken_For_Its_Own()
+    {
+        // The echo that follows the device's own is what another device on the service sent.
+        await Run("P-REQUEST.ECHO", "a-second-echo-is-another-devices", Up(), EchoingBus(),
+            Request(ResetNode, All, [Sent(ResetNode, All), .. Reset, Done]).Act(),
+            Sibling(ResetNode, All, Reset).Act(),
+            Sibling(ResetNode, All, Reset).Check());
+
+        // While the echo is still to come, a frame with the same content that is no echo is
+        // another device's. The echo itself then changes nothing, and the one after it does.
+        await Run("P-REQUEST.ECHO", "no-echo-is-another-devices", Up(), EchoingBus(holds: true),
+            Request(ResetNode, All, [Sent(ResetNode, All), .. Reset, Done]).Act(),
+            new Step(new Node.Frame(0x000, "8100"), Reset).Act(),
+            Release().Act(),
+            Sibling(ResetNode, All, Reset).Check());
+
+        // Two of the device's own requests with the same content, and their two echoes.
+        await Run("P-REQUEST.ECHO", "two-requests-two-echoes", Up(), EchoingBus(holds: true),
+            Request(ResetComm, Id, [Sent(ResetComm, Id), .. Reset, Done]).Act(),
+            Request(ResetComm, Id, [Sent(ResetComm, Id), .. Reset, Done]).Act(),
+            Release().Act(),
+            Sibling(ResetComm, Id, Reset).Check());
+    }
+
+    [Fact]
+    public async Task No_Echo_Is_Awaited_For_A_Request_The_Bus_Did_Not_Confirm_By_One()
+    {
+        // Confirmed by acceptance: no echo is to come, so the next one is another device's.
+        await Run("P-REQUEST.ECHO", "confirmed-by-acceptance", Up(),
+            Request(ResetNode, All, [Sent(ResetNode, All), .. Reset, Done]).Act(),
+            Sibling(ResetNode, All, Reset).Check());
+
+        // Not confirmed at all.
+        await Run("P-REQUEST.ECHO", "not-confirmed", Up(), Bus(confirms: false),
+            Request(ResetNode, Id, new Node.Unconfirmed(0x000, "810A"), NotTransmitted).Act(),
+            Bus(confirms: true).Check(),
+            Sibling(ResetNode, Id, Reset).Check());
+
+        // For another device: its echo concerns this one no more than the request did.
+        await Run("P-REQUEST.ECHO", "for-another-device", Up(), EchoingBus(),
+            Leaves(ResetNode, Other).Act(), Is(Node.PreOperational).Check(),
+            Sibling(ResetNode, Other).Check(), Sibling(ResetNode, All, Reset).Check());
+    }
 
     [Theory]
     [InlineData(Start)]
