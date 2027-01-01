@@ -721,6 +721,38 @@ public class CanOpenFdNodeTests
     }
 
     [Fact]
+    public async Task A_Disposal_From_Another_Thread_Waits_While_The_First_Is_Calling_Out()
+    {
+        using var service = new RecordingService();
+        using var node = new CanOpenFdNode(service, Id);
+        await node.StartAsync().WaitAsync(Guard);
+        using var inside = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        service.SubscriptionDisposing = () =>
+        {
+            inside.Set();
+            release.Wait(Guard).Should().BeTrue("the test lets the disposal go on");
+        };
+
+        var first = Task.Run(node.Dispose);
+        Task second = Task.CompletedTask;
+        try
+        {
+            inside.Wait(Guard).Should().BeTrue("the disposal is calling out");
+            // From another thread this is no call from inside the disposal, whatever the disposal
+            // is doing at the moment: it waits like any other.
+            second = node.DisposeAsync().AsTask();
+            second.IsCompleted.Should().BeFalse();
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await Task.WhenAll(first, second).WaitAsync(Guard);
+    }
+
+    [Fact]
     public async Task A_Disposal_Of_Another_Device_In_Between_Leaves_The_Outer_One_Recognised()
     {
         using var service = new RecordingService();
@@ -729,16 +761,38 @@ public class CanOpenFdNodeTests
         using var other = new CanOpenFdNode(otherService, 0x21);
         await node.StartAsync().WaitAsync(Guard);
         await other.StartAsync().WaitAsync(Guard);
-        bool? done = null;
-        // The callback disposes a second device, whose disposal begins and ends inside this one,
-        // and then the first once more: that call is still one from inside its own disposal.
+        bool? during = null, after = null;
+        // The callback disposes a second device, whose disposal begins and ends inside this one.
+        // A call to the first from inside the second's disposal, and one after it, are both
+        // still calls from inside the first's own disposal.
+        otherService.SubscriptionDisposing = () => during = node.DisposeAsync().IsCompleted;
         service.SubscriptionDisposing = () =>
         {
             other.Dispose();
-            done = node.DisposeAsync().IsCompleted;
+            after = node.DisposeAsync().IsCompleted;
         };
 
         node.Dispose();
+
+        during.Should().BeTrue();
+        after.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_Asynchronous_Disposal_Called_Back_By_A_Service_The_Device_Owns_Is_Done_When_It_Returns(bool asynchronous)
+    {
+        using var service = new RecordingService();
+        using var node = new CanOpenFdNode(service, Id, null, leaveOpen: false);
+        await node.StartAsync().WaitAsync(Guard);
+        bool? done = null;
+        // The service is released at the end of the disposal, and what it calls back is as much
+        // inside the disposal as what the subscription does.
+        service.Disposing = () => done = node.DisposeAsync().IsCompleted;
+
+        if (asynchronous) await node.DisposeAsync().AsTask().WaitAsync(Guard);
+        else node.Dispose();
 
         done.Should().BeTrue();
     }
@@ -1442,6 +1496,9 @@ public class CanOpenFdNodeTests
 
         public int Disposals { get; private set; }
 
+        // Called when the service is disposed, before it ends.
+        public Action? Disposing { get; set; }
+
         public void Fail(Exception error) => BackgroundExceptionOccurred?.Invoke(this, error);
 
         // Called when the device disposes its subscription, before the subscription ends.
@@ -1463,13 +1520,9 @@ public class CanOpenFdNodeTests
 
             public void Dispose()
             {
-                try
+                using (inner)
                 {
                     owner.SubscriptionDisposing?.Invoke();
-                }
-                finally
-                {
-                    inner.Dispose();
                 }
             }
         }
@@ -1488,7 +1541,10 @@ public class CanOpenFdNodeTests
         public void Dispose()
         {
             Disposals++;
-            _inner.Dispose();
+            using (_inner)
+            {
+                Disposing?.Invoke();
+            }
         }
     }
 

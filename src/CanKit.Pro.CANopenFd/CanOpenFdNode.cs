@@ -40,11 +40,6 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
     [ThreadStatic]
     private static CanOpenFdNode? t_readerReporting;
 
-    // The device that is stopping on this thread, if any: its disposal is cancelling the token
-    // and disposing the subscription, and what those call back runs inside it.
-    [ThreadStatic]
-    private static CanOpenFdNode? t_stopping;
-
     private readonly ICanBusService _service;
     private readonly bool _ownsService;
     private readonly ProtocolActor _actor;
@@ -55,6 +50,12 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
     private readonly Task _reader;
     private readonly TaskCompletionSource<bool> _cameUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<bool> _disposeDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // The thread on which the device's disposal is calling out, or 0: while it cancels the token
+    // and disposes the subscription, and while it releases what the device owns. What those call
+    // back runs inside the disposal, on that thread. Kept by the device and not by the thread, so
+    // that the disposal of another device in between takes nothing from it.
+    private int _disposingOn;
 
     // Held from taking a frame off the subscription until it is handed to the actor, so that
     // whoever holds it afterwards knows nothing taken is still on its way there.
@@ -538,7 +539,7 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         try
         {
-            Stop(this);
+            Stop();
             if (JoinsReader())
             {
                 BeforeReaderJoinForTests?.Invoke();
@@ -554,30 +555,32 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
     }
 
     // The first half of a disposal: nothing new begins, and what runs is told to end.
-    private static void Stop(CanOpenFdNode node)
+    private void Stop()
     {
-        var outer = t_stopping;
-        t_stopping = node;
+        Volatile.Write(ref _disposingOn, Environment.CurrentManagedThreadId);
         try
         {
             // Whoever waits for the device to come up learns that it will not. Read at once, so
             // that a task nobody waits for is not an unobserved failure later.
-            node._cameUp.TrySetException(new ObjectDisposedException(nameof(CanOpenFdNode)));
-            _ = node._cameUp.Task.Exception;
-            try
+            _cameUp.TrySetException(new ObjectDisposedException(nameof(CanOpenFdNode)));
+            _ = _cameUp.Task.Exception;
+            // The subscription ends whatever a cancellation callback throws.
+            using (_subscription)
             {
-                node._lifetime.Cancel();
-            }
-            finally
-            {
-                node._subscription.Dispose();
+                _lifetime.Cancel();
             }
         }
         finally
         {
-            t_stopping = outer;
+            // An asynchronous disposal gives the thread back while it waits for the reader, and
+            // a call made from it then is anyone's.
+            Volatile.Write(ref _disposingOn, 0);
         }
     }
+
+    // A call from something the disposal itself calls back: it cannot wait for the disposal it
+    // runs in.
+    private bool InsideDisposal() => Volatile.Read(ref _disposingOn) == Environment.CurrentManagedThreadId;
 
     // Not from inside the reader: a listener that disposes the device when the reader reports its
     // failure would wait for the very task it runs in.
@@ -585,6 +588,9 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
 
     private void FinishDispose()
     {
+        // Not taken back: once this has run the disposal is over, and a call that would wait
+        // for it returns as one that does not.
+        Volatile.Write(ref _disposingOn, Environment.CurrentManagedThreadId);
         try
         {
             _actor.BackgroundExceptionOccurred -= OnActorException;
@@ -609,10 +615,11 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
     public ValueTask DisposeAsync()
     {
         // From inside one of the device's own callbacks, a listener on the reader's report, a
-        // handler on the actor, or something the disposal itself calls back, the caller holds the
+        // handler on the actor, or something the disposal itself calls back (a cancellation
+        // callback, the subscription, a service the device owns), the caller holds the
         // thread a disposal has to get past, and may well wait for the task it is given. The
         // blocking path knows not to wait for itself.
-        if (!JoinsReader() || _actor.IsOnCurrentActor || ReferenceEquals(t_stopping, this))
+        if (!JoinsReader() || _actor.IsOnCurrentActor || InsideDisposal())
         {
             Dispose();
             return default;
@@ -632,7 +639,7 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
         }
         try
         {
-            Stop(this);
+            Stop();
             BeforeReaderJoinForTests?.Invoke();
             // As Dispose, without holding the caller's thread for it.
             using var waited = new CancellationTokenSource();
