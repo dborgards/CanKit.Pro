@@ -358,6 +358,12 @@
           "CanKit.Pro.CANopen": "[0.0.0, )"
         }
       },
+      "cankit.pro.canopenfd": {
+        "type": "Project",
+        "dependencies": {
+          "CanKit.Pro.CANopen": "[0.0.0, )"
+        }
+      },
       "cankit.pro.isotp": {
         "type": "Project",
         "dependencies": {
@@ -762,6 +768,12 @@
         }
       },
       "cankit.pro.canopen.generator": {
+        "type": "Project",
+        "dependencies": {
+          "CanKit.Pro.CANopen": "[0.0.0, )"
+        }
+      },
+      "cankit.pro.canopenfd": {
         "type": "Project",
         "dependencies": {
           "CanKit.Pro.CANopen": "[0.0.0, )"
