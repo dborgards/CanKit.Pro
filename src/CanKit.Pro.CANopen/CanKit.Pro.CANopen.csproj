@@ -24,6 +24,11 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>CanKit.Pro.CANopen.Cia510</_Parameter1>
     </AssemblyAttribute>
+    <!-- The CANopen FD device keeps its objects in this package's object dictionary, and its USDO
+         server verifies and stores a download in one transaction of it (ADR-15, #788). -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>CanKit.Pro.CANopenFd</_Parameter1>
+    </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>CanKit.Pro.Tests</_Parameter1>
     </AssemblyAttribute>
