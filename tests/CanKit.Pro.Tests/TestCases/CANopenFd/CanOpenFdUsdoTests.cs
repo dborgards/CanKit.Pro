@@ -34,8 +34,9 @@ public class CanOpenFdUsdoTests
 
     private static string Hex(byte[] data) => BitConverter.ToString(data).Replace("-", "");
 
-    private static CanFrameEvent Frame(uint canId, string data) =>
-        new(new CanFrameView(CanFrameType.CanFd, (int)canId, Bytes(data), FrameFlags.None), false, TimeSpan.Zero, 1);
+    // A frame the bus took at an instant of the device's clock; 1 is long before any deadline.
+    private static CanFrameEvent Frame(uint canId, string data, long arrival = 1) =>
+        new(new CanFrameView(CanFrameType.CanFd, (int)canId, Bytes(data), FrameFlags.None), false, TimeSpan.Zero, arrival);
 
     private static async Task SettleAsync(CanOpenFdNode node, int held = 0)
     {
@@ -58,8 +59,13 @@ public class CanOpenFdUsdoTests
         // What the bus answers a USDO frame of the device with. The boot-up message is confirmed.
         internal Func<Task<TxConfirmation>>? Answer;
 
-        internal Rig(CanOpenFdNodeOptions? options = null)
+        // parkReader: the device's reader never gets to run, so what the bus takes for the
+        // device stays in the subscription until the device fetches it itself.
+        internal Rig(CanOpenFdNodeOptions? options = null, bool parkReader = false)
         {
+            Service.Subscription.ParkReader = parkReader;
+            // Zero is how a transport says it has no time stamp.
+            Clock.Advance(TimeSpan.FromSeconds(1));
             Service.Send = frame =>
             {
                 uint id = (uint)frame.ID;
@@ -85,9 +91,9 @@ public class CanOpenFdUsdoTests
             Node.State.Should().Be(NmtState.PreOperational);
         }
 
-        internal async Task ReceiveAsync(uint canId, string data, int held = 0)
+        internal async Task ReceiveAsync(uint canId, string data, int held = 0, long arrival = 1)
         {
-            await Service.Subscription.Enqueue(Frame(canId, data)).WaitAsync(Guard);
+            await Service.Subscription.Enqueue(Frame(canId, data, arrival)).WaitAsync(Guard);
             await SettleAsync(Node, held);
         }
 
@@ -337,10 +343,12 @@ public class CanOpenFdUsdoTests
         foreach (var other in others) await Guarded(() => other).Should().ThrowAsync<ObjectDisposedException>();
     }
 
-    // A response can be faster than the confirmation of its request. The confirmation then finds
-    // the transfer over and starts no time-out for it.
+    // ---- The time-out, by the instants the bus gives ----
+
+    // A response can be faster than the confirmation of its request. It waits for it, and the
+    // confirmation then starts no time-out for a transfer that is over.
     [Fact]
-    public async Task A_Confirmation_That_Comes_After_The_Response_Starts_No_Time_Out()
+    public async Task A_Response_Faster_Than_Its_Confirmation_Waits_For_It_And_Leaves_No_Time_Out()
     {
         using var rig = new Rig();
         await rig.UpAsync();
@@ -350,11 +358,181 @@ public class CanOpenFdUsdoTests
         await SettleAsync(rig.Node, held: 1);
 
         await rig.ReceiveAsync(0x580u + Server, "0A3101010020" + "0704" + "78563412", held: 1);
+        upload.IsCompleted.Should().BeFalse("when the request was on the bus is not known yet");
+        answer.SetResult(Confirmed);
+        await SettleAsync(rig.Node);
+
         (await upload.WaitAsync(Guard)).RawDataType.Should().Be(0x07);
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    // A transfer its caller gave up before the bus confirmed the request: the confirmation finds
+    // it gone and starts no time-out for it.
+    [Fact]
+    public async Task A_Confirmation_For_A_Transfer_That_Is_Over_Starts_No_Time_Out()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var answer = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Answer = () => answer.Task;
+        using var given = new CancellationTokenSource();
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, cancellationToken: given.Token);
+        await SettleAsync(rig.Node, held: 1);
+        given.Cancel();
+        await Guarded(() => upload).Should().ThrowAsync<OperationCanceledException>();
+        await SettleAsync(rig.Node, held: 1);
+        (await rig.Node.UsdoWaitingForTestsAsync()).Should().Be(0);
+
         answer.SetResult(Confirmed);
         await SettleAsync(rig.Node);
 
         (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    // The confirmation says the request was transmitted 200 ms ago, and the time-out is 50 ms:
+    // it has passed, and the transfer ends without another 50 ms from here.
+    [Fact]
+    public async Task A_Confirmation_That_Gets_Here_After_The_Deadline_Ends_The_Transfer_As_Timed_Out()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var answer = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Answer = () => answer.Task;
+        long transmitted = rig.Clock.Elapsed.Ticks;
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(50));
+        await SettleAsync(rig.Node, held: 1);
+        await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(200));
+
+        answer.SetResult(new TxConfirmation { Confirmed = true, HostHandoffTimestamp = transmitted, HostTransmitTimestamp = transmitted });
+        await SettleAsync(rig.Node);
+        await rig.Clock.SettleAsync();
+
+        // The transfer's own time-out, not the guard's.
+        (await Guarded(() => upload).Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Contain("No USDO response");
+        (await rig.Node.UsdoWaitingForTestsAsync()).Should().Be(0);
+    }
+
+    // A response the bus took before it was handed the request is not the response to it,
+    // whatever session-ID it carries: it is left over from an earlier transfer with that server.
+    // Once with the request confirmed at once, and once with the stale response and the real one
+    // both there before the confirmation.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Response_From_Before_The_Request_Is_Not_Its_Response(bool confirmedLater)
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        long before = rig.Clock.Elapsed.Ticks;
+        await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(10));
+        long handedOver = rig.Clock.Elapsed.Ticks;
+        var stamped = new TxConfirmation { Confirmed = true, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = handedOver };
+        var answer = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Answer = () => confirmedLater ? answer.Task : Task.FromResult(stamped);
+        int held = confirmedLater ? 1 : 0;
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        await SettleAsync(rig.Node, held);
+
+        await rig.Service.Subscription.Enqueue(Frame(0x580u + Server, "0A3101010020" + "0704" + "11111111", before)).WaitAsync(Guard);
+        await SettleAsync(rig.Node, held);
+        upload.IsCompleted.Should().BeFalse();
+        await rig.Service.Subscription.Enqueue(Frame(0x580u + Server, "0A3101010020" + "0704" + "78563412", handedOver)).WaitAsync(Guard);
+        answer.TrySetResult(stamped);
+        await SettleAsync(rig.Node);
+
+        (await upload.WaitAsync(Guard)).Data.ToArray().Should().Equal(0x78, 0x56, 0x34, 0x12);
+    }
+
+    // A transport that stamps its confirmations and not what it receives: a response without an
+    // instant cannot be told to be from before the request, or late, and is taken.
+    [Fact]
+    public async Task A_Response_Without_An_Instant_Is_Taken()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        long handedOver = rig.Clock.Elapsed.Ticks;
+        rig.Answer = () => Task.FromResult(new TxConfirmation { Confirmed = true, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = handedOver });
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        await SettleAsync(rig.Node);
+
+        await rig.ReceiveAsync(0x580u + Server, "0A3101010020" + "0704" + "78563412", arrival: 0);
+
+        (await upload.WaitAsync(Guard)).Data.ToArray().Should().Equal(0x78, 0x56, 0x34, 0x12);
+    }
+
+    // The window ends with the deadline: a response the bus took at that very instant is in
+    // time, and one a tick later is not. The device gets to both only after the deadline.
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task The_Deadline_Itself_Is_In_Time_And_A_Tick_Later_Is_Not(long ticksAfter, bool taken)
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        long transmitted = rig.Clock.Elapsed.Ticks;
+        rig.Answer = () => Task.FromResult(new TxConfirmation { Confirmed = true, HostHandoffTimestamp = transmitted, HostTransmitTimestamp = transmitted });
+        var timeout = TimeSpan.FromMilliseconds(50);
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, timeout);
+        await SettleAsync(rig.Node);
+
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(60));
+        await rig.Service.Subscription.Enqueue(Frame(0x580u + Server, "0A3101010020" + "0704" + "78563412", transmitted + timeout.Ticks + ticksAfter)).WaitAsync(Guard);
+        await SettleAsync(rig.Node);
+        await rig.Clock.SettleAsync();
+
+        if (taken) (await upload.WaitAsync(Guard)).Data.ToArray().Should().Equal(0x78, 0x56, 0x34, 0x12);
+        else (await Guarded(() => upload).Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Contain("No USDO response");
+    }
+
+    // The clock is past the deadline, and the device has not got to its time-out yet when it
+    // gets to a response. What counts is when the bus took the response: after the deadline.
+    [Fact]
+    public async Task A_Response_The_Bus_Took_After_The_Deadline_Is_Late_Although_The_Time_Out_Is_Not_Handled_Yet()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(50));
+        await SettleAsync(rig.Node);
+
+        // Moved without telling the actor: its timer is due and has not fired.
+        rig.Clock.Advance(TimeSpan.FromMilliseconds(51));
+        await rig.Service.Subscription.Enqueue(Frame(0x580u + Server, "0A3101010020" + "0704" + "78563412", rig.Clock.Elapsed.Ticks)).WaitAsync(Guard);
+        await SettleAsync(rig.Node);
+        await rig.Clock.SettleAsync();
+
+        // The transfer's own time-out, not the guard's.
+        (await Guarded(() => upload).Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Contain("No USDO response");
+    }
+
+    // The other way round: the bus took the response in time, and the device has not read it
+    // when its time-out is due, because its reader did not get to run. The device brings in what
+    // the bus holds for it before it decides.
+    [Fact]
+    public async Task A_Response_The_Bus_Took_In_Time_Is_Taken_Although_The_Device_Reads_It_Only_At_The_Deadline()
+    {
+        using var rig = new Rig(parkReader: true);
+        try
+        {
+            await rig.UpAsync();
+            var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(50));
+            await SettleAsync(rig.Node);
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(49));
+            var taken = rig.Service.Subscription.Enqueue(Frame(0x580u + Server, "0A3101010020" + "0704" + "78563412", rig.Clock.Elapsed.Ticks));
+            await SettleAsync(rig.Node);
+            taken.IsCompleted.Should().BeFalse("nobody reads the response");
+            upload.IsCompleted.Should().BeFalse();
+
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(1));
+            await SettleAsync(rig.Node);
+
+            (await upload.WaitAsync(Guard)).Data.ToArray().Should().Equal(0x78, 0x56, 0x34, 0x12);
+            taken.IsCompleted.Should().BeTrue("the device fetched it when its time-out was due");
+        }
+        finally
+        {
+            // The parked reader ends only when it is let go.
+            rig.Service.Subscription.Release.TrySetResult(true);
+        }
     }
 
     // ---- The dictionary under the server ----
@@ -497,6 +675,29 @@ public class CanOpenFdUsdoTests
         await Guarded(() => rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01)).Should().ThrowAsync<ObjectDisposedException>();
         await Guarded(() => rig.Node.UsdoDownloadAsync(Server, 0x2000, 0x01, new byte[] { 0x01 })).Should().ThrowAsync<ObjectDisposedException>();
         rig.Usdo().Should().BeEmpty();
+    }
+
+    // On an actor the device shares, the time-out of a transfer that waited is still due after
+    // the disposal. It touches nothing by then: a subscription that is gone refuses to be read,
+    // and the refusal would be a failure on the actor for whoever else listens there.
+    [Fact]
+    public async Task A_Time_Out_That_Is_Due_After_The_Disposal_Reads_Nothing_And_Fails_Nothing()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var failed = new List<Exception>();
+        rig.Actor.BackgroundExceptionOccurred += (_, error) => { lock (failed) failed.Add(error); };
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(50));
+        await SettleAsync(rig.Node);
+
+        rig.Node.Dispose();
+        rig.Service.Subscription.ReadFailure = new ObjectDisposedException("subscription");
+        await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(50));
+        await rig.Clock.SettleAsync();
+
+        await Guarded(() => upload).Should().ThrowAsync<ObjectDisposedException>();
+        lock (failed) failed.Should().BeEmpty();
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
     }
 
     // The actor the device shares goes on after the disposal, and still does what it was given

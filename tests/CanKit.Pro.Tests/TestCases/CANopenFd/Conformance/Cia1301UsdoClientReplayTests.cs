@@ -330,6 +330,14 @@ public class Cia1301UsdoClientReplayTests
             Receive("0A7F01010020").Act(),
             Receive("0A7F01").Act(),
             Receive("0A7F01010020" + "33", AbortedByServer(0x33)).Check());
+        // Nor is it what waits for the confirmation of the request in place of a response.
+        await Run("P-ABORT.SHORT", "before-the-confirmation",
+            Up(),
+            Bus(confirms: true, defers: true),
+            Upload(new Node.Handed(Requests, Request)),
+            Receive("0A7F01010020").Act(),
+            Receive(Response).Act(),
+            new Step(new Node.Confirm(), Sends(Request), Reads()).Check());
     }
 
     [Fact]
@@ -407,9 +415,10 @@ public class Cia1301UsdoClientReplayTests
     }
 
     [Fact]
-    public async Task The_Time_Out_Counts_From_When_The_Request_Was_On_The_Bus()
+    public async Task The_Time_Out_Counts_From_The_Instant_The_Bus_Gives_For_The_Transmission()
     {
-        await Run("P-TIMEOUT.FROM", "a-bus-that-takes-its-time",
+        // Transmitted late: the time before that does not count.
+        await Run("P-TIMEOUT.FROM", "a-bus-that-takes-its-time-to-transmit",
             Up(),
             Bus(confirms: true, defers: true),
             Upload(new Node.Handed(Requests, Request)),
@@ -417,18 +426,63 @@ public class Cia1301UsdoClientReplayTests
             new Step(new Node.Confirm(), Sends(Request)).Act(),
             Wait(999).Check(),
             Wait(1, Ends(Node.Transfer.TimedOut)).Check());
+        // Transmitted at once and confirmed 30 ms later: those 30 ms are gone from the 50.
+        await Run("P-TIMEOUT.FROM", "a-confirmation-that-takes-its-time",
+            Up(),
+            Bus(confirms: true, defers: true),
+            new Step(new Node.Upload(Server, Index, Sub, Timeout: 50), new Node.Handed(Requests, Request)),
+            Wait(30).Act(),
+            new Step(new Node.Confirm(Ago: 30), Sends(Request)).Act(),
+            Wait(19).Check(),
+            Wait(1, Ends(Node.Transfer.TimedOut)).Check());
     }
 
     [Fact]
-    public async Task A_Response_Faster_Than_The_Confirmation_Of_Its_Request_Ends_The_Transfer()
+    public async Task A_Response_Faster_Than_The_Confirmation_Of_Its_Request_Waits_For_It()
     {
         await Run("P-FAST", "response-then-confirmation",
             Up(),
             Bus(confirms: true, defers: true),
             Upload(new Node.Handed(Requests, Request)),
-            Receive(Response, Reads()).Act(),
-            new Step(new Node.Confirm(), Sends(Request)).Act(),
+            Receive(Response).Act(),
+            new Step(new Node.Confirm(), Sends(Request), Reads()).Act(),
             Wait(60_000).Check());
+        // In time by the instant of the transmission, although the confirmation came long after
+        // the time-out: 30 ms of 50.
+        await Run("P-FAST", "in-time-before-a-late-confirmation",
+            Up(),
+            Bus(confirms: true, defers: true),
+            new Step(new Node.Upload(Server, Index, Sub, Timeout: 50), new Node.Handed(Requests, Request)),
+            Wait(30),
+            Receive(Response).Act(),
+            Wait(170).Act(),
+            new Step(new Node.Confirm(Ago: 200), Sends(Request), Reads()).Act());
+        // Too late by it: 100 ms against 50. A time-out counted from the confirmation would have
+        // taken it.
+        await Run("P-FAST", "late-before-a-late-confirmation",
+            Up(),
+            Bus(confirms: true, defers: true),
+            new Step(new Node.Upload(Server, Index, Sub, Timeout: 50), new Node.Handed(Requests, Request)),
+            Wait(100),
+            Receive(Response).Act(),
+            Wait(100).Act(),
+            new Step(new Node.Confirm(Ago: 200), Sends(Request), Ends(Node.Transfer.TimedOut)).Act());
+        // The first response is the one that waits, as the first would have ended the transfer.
+        await Run("P-FAST", "two-responses-before-the-confirmation",
+            Up(),
+            Bus(confirms: true, defers: true),
+            Upload(new Node.Handed(Requests, Request)),
+            Receive("0A7F01010020" + "33").Act(),
+            Receive(Response).Act(),
+            new Step(new Node.Confirm(), Sends(Request), AbortedByServer(0x33)).Act());
+        // A bus that never confirms the request it was answered for: the response says that it
+        // was on the bus all the same.
+        await Run("P-FAST", "response-then-no-confirmation",
+            Up(),
+            Bus(confirms: false, defers: true),
+            Upload(new Node.Handed(Requests, Request)),
+            Receive(Response).Act(),
+            new Step(new Node.Confirm(), new Node.Unconfirmed(Requests, Request), Reads()).Act());
     }
 
     // ---- How else a transfer ends ----
@@ -476,6 +530,19 @@ public class Cia1301UsdoClientReplayTests
             Upload(Sends("051101010020")),
             UploadFrom(Other, 0x2001, 0x00, Sends("061102000120")),
             Nmt(commandSpecifier, [.. left, Ends(Node.Transfer.Unavailable), Ends(Node.Transfer.Unavailable, Other, 0x2001, 0x00)]).Act(),
+            Receive(Response).Check(),
+            Wait(60_000).Check());
+    }
+
+    [Fact]
+    public async Task A_Transfer_That_Ended_With_The_Service_Is_Not_Revived_By_The_Confirmation_Of_Its_Request()
+    {
+        await Run("P-LEFT", "stopped-before-the-confirmation",
+            Up(),
+            Bus(confirms: true, defers: true),
+            Upload(new Node.Handed(Requests, Request)),
+            Nmt(Stop, Enters(Node.Stopped), Ends(Node.Transfer.Unavailable)).Act(),
+            new Step(new Node.Confirm(), Sends(Request)).Check(),
             Receive(Response).Check(),
             Wait(60_000).Check());
     }

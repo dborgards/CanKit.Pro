@@ -104,9 +104,10 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         [property: DataMember] bool Unmarked = false) : Input;
 
     // The bus answers a send it deferred, as the Bus input in force when it was sent said: the
-    // oldest, or with Newest the one it was handed last.
+    // oldest, or with Newest the one it was handed last. It says that it transmitted the frame
+    // now, or with Ago that many milliseconds ago: a confirmation that took its time to get here.
     [DataContract]
-    internal sealed record Confirm([property: DataMember] bool Newest = false) : Input;
+    internal sealed record Confirm([property: DataMember] bool Newest = false, [property: DataMember] int Ago = 0) : Input;
 
     // The bus hands back the frames it held. They arrive now.
     [DataContract]
@@ -224,7 +225,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     private bool _on;
     private readonly List<Func<CanFrameEvent>> _held = new();
     private readonly List<Task> _delivered = new();
-    private readonly List<Action> _deferred = new();
+    private readonly List<Action<long>> _deferred = new();
 
     // The transfers the script requested and whose end no step has reported yet, oldest first.
     private readonly List<Requested> _transfers = new();
@@ -234,9 +235,20 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     private sealed record Requested(Task<string> Outcome, CancellationTokenSource Stop, byte Server, ushort Index, byte SubIndex);
     private volatile bool _confirms = true, _echoes, _holds, _defers, _unmarked;
 
-    // One instant per event on the bus, in its order: when the bus was handed a frame, and when
-    // it took one for the device. They are only ever compared with each other. Zero is none.
-    private long _instant;
+    // One instant per event on the bus, in its order: when the bus was handed a frame, when it
+    // transmitted one, and when it took one for the device. They are readings of the device's
+    // clock, which every event moves on by one tick of it, so that no two are equal and a
+    // time-out can be counted from one. Zero is none.
+    private readonly object _event = new();
+
+    private long Instant()
+    {
+        lock (_event)
+        {
+            _clock.Advance(TimeSpan.FromTicks(1));
+            return _clock.Elapsed.Ticks;
+        }
+    }
 
     internal FdNodeReplay(byte nodeId = 0x0A, CanOpenFdNodeOptions? options = null)
     {
@@ -244,7 +256,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         _clock.Advance(TimeSpan.FromSeconds(1));
         _service.Send = frame =>
         {
-            long handedOver = Interlocked.Increment(ref _instant);
+            long handedOver = Instant();
             bool confirmed = _confirms, returned = confirmed && _echoes, holds = _holds, marked = !_unmarked;
             uint id = (uint)frame.ID;
             byte[] payload = frame.Data.ToArray();
@@ -253,25 +265,26 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
 
             // The frame comes back to the device, and arrives when this is called.
             CanFrameEvent Back() => new(new CanFrameView(CanFrameType.CanFd, (int)id, payload, brs ? FrameFlags.Brs : FrameFlags.None),
-                marked, TimeSpan.Zero, Interlocked.Increment(ref _instant));
+                marked, TimeSpan.Zero, Instant());
 
-            // What the bus makes of the frame, now or when it is told to confirm. Under _seen.
-            TxConfirmation Answer()
+            // What the bus makes of the frame, now or when it is told to confirm, with the instant
+            // it gives for the transmission. Under _seen.
+            TxConfirmation Answer(long transmitted)
             {
                 _seen.Add(confirmed ? new Wire(id, data, format) : new Unconfirmed(id, data, format));
                 if (returned && holds) _held.Add(Back);
                 else if (returned) _delivered.Add(_service.Subscription.Enqueue(Back()));
                 return confirmed
-                    ? new TxConfirmation { Confirmed = true, IsApproximated = !returned || !marked, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = handedOver }
+                    ? new TxConfirmation { Confirmed = true, IsApproximated = !returned || !marked, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = transmitted }
                     : new TxConfirmation { Confirmed = false, FailureReason = TxConfirmFailureReason.Timeout };
             }
 
             lock (_seen)
             {
-                if (!_defers) return Task.FromResult(Answer());
+                if (!_defers) return Task.FromResult(Answer(handedOver));
                 var answer = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
                 _seen.Add(new Handed(id, data, format));
-                _deferred.Add(() => answer.SetResult(Answer()));
+                _deferred.Add(transmitted => answer.SetResult(Answer(transmitted)));
                 return answer.Task;
             }
         };
@@ -318,7 +331,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                 break;
             case Frame frame:
                 _ = Node;
-                await _service.Subscription.Enqueue(new CanFrameEvent(View(frame), frame.Echo, TimeSpan.Zero, Interlocked.Increment(ref _instant)))
+                await _service.Subscription.Enqueue(new CanFrameEvent(View(frame), frame.Echo, TimeSpan.Zero, Instant()))
                     .WaitAsync(stop);
                 break;
             case Request request:
@@ -390,7 +403,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                     int index = confirm.Newest ? _deferred.Count - 1 : 0;
                     var answer = _deferred[index];
                     _deferred.RemoveAt(index);
-                    answer();
+                    answer(Instant() - TimeSpan.FromMilliseconds(confirm.Ago).Ticks);
                 }
                 break;
             case Release:
