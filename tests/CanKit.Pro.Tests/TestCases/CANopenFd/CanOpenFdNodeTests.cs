@@ -659,6 +659,90 @@ public class CanOpenFdNodeTests
         node.ReaderForTests.IsCompleted.Should().BeTrue("the disposal returns when the reader has ended");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Disposal_That_Fails_On_The_Way_Still_Releases_What_The_Device_Owns(bool asynchronous)
+    {
+        var failure = new InvalidOperationException("subscription");
+        using var service = new RecordingService { SubscriptionDisposing = () => throw failure };
+        using var node = new CanOpenFdNode(service, Id, null, leaveOpen: false);
+        await node.StartAsync().WaitAsync(Guard);
+
+        var disposal = asynchronous ? () => node.DisposeAsync().AsTask() : new Func<Task>(() => Task.Run(node.Dispose));
+        (await disposal.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+
+        // The failure is the caller's to see, and the device is disposed all the same: its
+        // service is released and its listener gone, and a disposal that follows has nothing to
+        // wait for.
+        service.Disposals.Should().Be(1);
+        service.Listeners.Should().Be(0);
+        await node.DisposeAsync().AsTask().WaitAsync(Guard);
+        await node.ReaderForTests.WaitAsync(Guard);
+    }
+
+    [Fact]
+    public async Task A_Cancellation_Callback_That_Throws_Does_Not_Keep_The_Subscription_Open()
+    {
+        using var service = new RecordingService { Answer = new TaskCompletionSource<TxConfirmation>().Task };
+        bool subscriptionDisposed = false;
+        service.SubscriptionDisposing = () => subscriptionDisposed = true;
+        using var node = new CanOpenFdNode(service, Id);
+        _ = node.StartAsync();
+        await node.SettleForTestsAsync(static () => 1);
+        // The token the device gave the bus for its boot-up message: what is registered on it runs
+        // when the device cancels it, and this one throws.
+        var failure = new InvalidOperationException("callback");
+        using var registration = service.Token.Register(() => throw failure);
+
+        var disposal = () => node.Dispose();
+        disposal.Should().Throw<AggregateException>().Which.InnerExceptions.Should().ContainSingle().Which.Should().BeSameAs(failure);
+
+        subscriptionDisposed.Should().BeTrue();
+        await node.DisposeAsync().AsTask().WaitAsync(Guard);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_Asynchronous_Disposal_Called_Back_From_Inside_The_Disposal_Is_Done_When_It_Returns(bool asynchronous)
+    {
+        using var service = new RecordingService();
+        using var node = new CanOpenFdNode(service, Id);
+        await node.StartAsync().WaitAsync(Guard);
+        bool? done = null;
+        // Something the disposal calls back disposes the device once more, and may wait for it.
+        service.SubscriptionDisposing = () => done = node.DisposeAsync().IsCompleted;
+
+        if (asynchronous) await node.DisposeAsync().AsTask().WaitAsync(Guard);
+        else node.Dispose();
+
+        done.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_Disposal_Of_Another_Device_In_Between_Leaves_The_Outer_One_Recognised()
+    {
+        using var service = new RecordingService();
+        using var node = new CanOpenFdNode(service, Id);
+        using var otherService = new RecordingService();
+        using var other = new CanOpenFdNode(otherService, 0x21);
+        await node.StartAsync().WaitAsync(Guard);
+        await other.StartAsync().WaitAsync(Guard);
+        bool? done = null;
+        // The callback disposes a second device, whose disposal begins and ends inside this one,
+        // and then the first once more: that call is still one from inside its own disposal.
+        service.SubscriptionDisposing = () =>
+        {
+            other.Dispose();
+            done = node.DisposeAsync().IsCompleted;
+        };
+
+        node.Dispose();
+
+        done.Should().BeTrue();
+    }
+
     // From inside a callback of the device an asynchronous disposal is done when it returns: the
     // caller holds a thread the disposal has to get past, and may wait for the task it is given.
     [Fact]
@@ -1356,12 +1440,38 @@ public class CanOpenFdNodeTests
 
         public int Listeners => BackgroundExceptionOccurred?.GetInvocationList().Length ?? 0;
 
+        public int Disposals { get; private set; }
+
         public void Fail(Exception error) => BackgroundExceptionOccurred?.Invoke(this, error);
+
+        // Called when the device disposes its subscription, before the subscription ends.
+        public Action? SubscriptionDisposing { get; set; }
 
         public ISubscription Subscribe(Func<CanFrameEvent, bool>? predicate = null, int? bufferCapacity = null, bool includeEcho = false)
         {
             IncludeEcho = includeEcho;
-            return _inner.Subscribe(predicate, bufferCapacity, includeEcho);
+            return new Watched(_inner.Subscribe(predicate, bufferCapacity, includeEcho), this);
+        }
+
+        private sealed class Watched(ISubscription inner, RecordingService owner) : ISubscription
+        {
+            public IAsyncEnumerable<CanFrameEvent> Frames => inner.Frames;
+            public bool TryRead(out CanFrameEvent frameEvent) => inner.TryRead(out frameEvent);
+            public ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default) => inner.WaitToReadAsync(cancellationToken);
+            public void Reconfigure(CanIdFilter filter) => inner.Reconfigure(filter);
+            public void Reconfigure(Func<CanFrameEvent, bool>? predicate) => inner.Reconfigure(predicate);
+
+            public void Dispose()
+            {
+                try
+                {
+                    owner.SubscriptionDisposing?.Invoke();
+                }
+                finally
+                {
+                    inner.Dispose();
+                }
+            }
         }
 
         public ISubscription Subscribe(CanIdFilter filter, int? bufferCapacity = null, bool includeEcho = false) =>
@@ -1375,7 +1485,11 @@ public class CanOpenFdNodeTests
             return Answer;
         }
 
-        public void Dispose() => _inner.Dispose();
+        public void Dispose()
+        {
+            Disposals++;
+            _inner.Dispose();
+        }
     }
 
     // A bus that hands out no subscription.

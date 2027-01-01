@@ -40,6 +40,11 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
     [ThreadStatic]
     private static CanOpenFdNode? t_readerReporting;
 
+    // The device that is stopping on this thread, if any: its disposal is cancelling the token
+    // and disposing the subscription, and what those call back runs inside it.
+    [ThreadStatic]
+    private static CanOpenFdNode? t_stopping;
+
     private readonly ICanBusService _service;
     private readonly bool _ownsService;
     private readonly ProtocolActor _actor;
@@ -530,25 +535,48 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
     /// <inheritdoc />
     public void Dispose()
     {
-        if (!BeginDispose()) return;
-        if (JoinsReader())
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        try
         {
-            BeforeReaderJoinForTests?.Invoke();
-            _reader.Wait(ReaderShutdownTimeout);
+            Stop(this);
+            if (JoinsReader())
+            {
+                BeforeReaderJoinForTests?.Invoke();
+                _reader.Wait(ReaderShutdownTimeout);
+            }
         }
-        FinishDispose();
+        finally
+        {
+            // Whatever a cancellation callback or the subscription threw on the way: what the
+            // device owns is released, and a disposal that waits for this one is told it is over.
+            FinishDispose();
+        }
     }
 
-    private bool BeginDispose()
+    // The first half of a disposal: nothing new begins, and what runs is told to end.
+    private static void Stop(CanOpenFdNode node)
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return false;
-        // Whoever waits for the device to come up learns that it will not. Read at once, so that
-        // a task nobody waits for is not an unobserved failure later.
-        _cameUp.TrySetException(new ObjectDisposedException(nameof(CanOpenFdNode)));
-        _ = _cameUp.Task.Exception;
-        _lifetime.Cancel();
-        _subscription.Dispose();
-        return true;
+        var outer = t_stopping;
+        t_stopping = node;
+        try
+        {
+            // Whoever waits for the device to come up learns that it will not. Read at once, so
+            // that a task nobody waits for is not an unobserved failure later.
+            node._cameUp.TrySetException(new ObjectDisposedException(nameof(CanOpenFdNode)));
+            _ = node._cameUp.Task.Exception;
+            try
+            {
+                node._lifetime.Cancel();
+            }
+            finally
+            {
+                node._subscription.Dispose();
+            }
+        }
+        finally
+        {
+            t_stopping = outer;
+        }
     }
 
     // Not from inside the reader: a listener that disposes the device when the reader reports its
@@ -580,10 +608,11 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
     /// <inheritdoc />
     public ValueTask DisposeAsync()
     {
-        // From inside one of the device's own callbacks, a listener on the reader's report or a
-        // handler on the actor, the caller holds the thread a disposal has to get past, and may
-        // well wait for the task it is given. The blocking path knows not to wait for itself.
-        if (!JoinsReader() || _actor.IsOnCurrentActor)
+        // From inside one of the device's own callbacks, a listener on the reader's report, a
+        // handler on the actor, or something the disposal itself calls back, the caller holds the
+        // thread a disposal has to get past, and may well wait for the task it is given. The
+        // blocking path knows not to wait for itself.
+        if (!JoinsReader() || _actor.IsOnCurrentActor || ReferenceEquals(t_stopping, this))
         {
             Dispose();
             return default;
@@ -596,17 +625,24 @@ internal sealed class CanOpenFdNode : ICanOpenFdNode
         // A second caller awaits the disposal that is running: returning at once would tell it
         // that the reader has ended and an owned service is released while the first caller is
         // still waiting for the reader.
-        if (!BeginDispose())
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             await _disposeDone.Task.ConfigureAwait(false);
             return;
         }
-        BeforeReaderJoinForTests?.Invoke();
-        // As Dispose, without holding the caller's thread for it.
-        using var waited = new CancellationTokenSource();
-        await Task.WhenAny(_reader, Task.Delay(ReaderShutdownTimeout, waited.Token)).ConfigureAwait(false);
-        // Ends the delay when the reader was first, so that no timer outlives the disposal.
-        waited.Cancel();
-        FinishDispose();
+        try
+        {
+            Stop(this);
+            BeforeReaderJoinForTests?.Invoke();
+            // As Dispose, without holding the caller's thread for it.
+            using var waited = new CancellationTokenSource();
+            await Task.WhenAny(_reader, Task.Delay(ReaderShutdownTimeout, waited.Token)).ConfigureAwait(false);
+            // Ends the delay when the reader was first, so that no timer outlives the disposal.
+            waited.Cancel();
+        }
+        finally
+        {
+            FinishDispose();
+        }
     }
 }
