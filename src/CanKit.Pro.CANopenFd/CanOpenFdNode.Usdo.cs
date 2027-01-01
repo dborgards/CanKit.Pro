@@ -80,9 +80,19 @@ internal sealed partial class CanOpenFdNode
         if ((entry.Access & OdAccess.WriteOnly) == 0) return UsdoAbortCode.WriteOfReadOnly;
         // 00h indicates no data type, and there is nothing to verify then.
         if (dataType != 0 && dataType != UsdoFrame.DataType(entry.DataType)) return UsdoAbortCode.DataTypeMismatch;
-        int fixedSize = OdEntryLayout.FixedSize(entry.DataType);
-        if (fixedSize > 0 && size != fixedSize) return UsdoAbortCode.IncorrectDataSize;
-        ObjectDictionary.WriteRaw(index, subIndex, field.AsSpan(UsdoFrame.DataAt, size).ToArray());
+        // The size is verified by the write itself: the dictionary refuses a value that has not
+        // the length of a data type of fixed length, against the data element as it is when the
+        // value is stored. Verified here beforehand, the element could be another by then, since
+        // the application may replace it while the device runs, and the refusal would be a
+        // failure of the device where the client is owed an abort (Bugbot on #805).
+        try
+        {
+            ObjectDictionary.WriteRaw(index, subIndex, field.AsSpan(UsdoFrame.DataAt, size).ToArray());
+        }
+        catch (InvalidOperationException)
+        {
+            return UsdoAbortCode.IncorrectDataSize;
+        }
         EmitUsdo(UsdoFrame.ServerBase + NodeId, UsdoFrame.Request(client, UsdoFrame.DownloadResponse, session, index, subIndex));
         return null;
     }
