@@ -770,6 +770,9 @@ public class Cia1301UsdoServerSegmentedReplayTests
             Receive(Ask(), Sends(First(130))),
             Wait(4000),
             Receive(Next(0), Sends(Part(0, Cut(value, 0)))),
+            Wait(4000),
+            // Later than the first wait would have allowed, and in time for the second.
+            Receive(Next(1), Sends(Part(1, Cut(value, 1)))).Act(),
             Wait(4999).Act(),
             Wait(1, Sends(Abort(0x12))).Act());
         await Run("P-SEG.TIMEOUT", "download",

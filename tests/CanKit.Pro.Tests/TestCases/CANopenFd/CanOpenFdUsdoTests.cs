@@ -824,6 +824,45 @@ public class CanOpenFdUsdoTests
         (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
     }
 
+    // The time for the next part ends with the server's deadline, by the instant the bus took
+    // the part: one it took at that very instant is in time, and one a tick later finds the
+    // transfer timed out, although the device gets to it before it gets to its time-out.
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task The_Servers_Deadline_Itself_Is_In_Time_And_A_Tick_Later_Is_Not(long ticksAfter, bool taken)
+    {
+        using var rig = new Rig(parkReader: true);
+        try
+        {
+            rig.Node.ObjectDictionary.AddDomain(0x2001, 0x00, new byte[130]);
+            await rig.UpAsync();
+            _ = rig.Service.Subscription.Enqueue(Frame(0x600u + Server, "0A1107000120", 1));
+            var own = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(50));
+            await SettleAsync(rig.Node);
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(50));
+            await SettleAsync(rig.Node);
+            await Guarded(() => own).Should().ThrowAsync<TimeoutException>();
+            // The wait for the first segment request began when the first response went out.
+            long deadline = rig.Clock.Elapsed.Ticks + TimeSpan.FromSeconds(5).Ticks;
+
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(4999));
+            _ = rig.Service.Subscription.Enqueue(Frame(0x600u + Server, "0A130700", deadline + ticksAfter));
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(1));
+            await SettleAsync(rig.Node);
+
+            string last = rig.Usdo().Last(static frame => frame.Id == Responses).Data;
+            if (taken) last.Should().StartWith("05330700");
+            else last.Should().Be("057F07000120" + "12");
+            (await rig.Node.UsdoServedForTestsAsync()).Should().Be(taken ? 1 : 0);
+        }
+        finally
+        {
+            // The parked reader ends only when it is let go.
+            rig.Service.Subscription.Release.TrySetResult(true);
+        }
+    }
+
     // A time-out brings in what the bus holds, and the application disposes the device in the
     // handler of an event that is among it, here the change of the NMT state. The time-out is
     // handled behind that, for a device that is gone: it sends no abort for the transfer it
