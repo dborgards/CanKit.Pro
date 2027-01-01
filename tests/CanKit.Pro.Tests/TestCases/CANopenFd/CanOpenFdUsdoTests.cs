@@ -680,6 +680,170 @@ public class CanOpenFdUsdoTests
         static Action Open(CanOpenFdNodeOptions options) => () => new Rig(options).Dispose();
     }
 
+    // The time-out of a transfer the device serves is due while the next part of it is with the
+    // bus, taken in time and not read yet. The server brings it in before it judges: a segment
+    // request is answered, a last segment is stored, and the NMT command that ends the service
+    // ends the transfer without the abort. Nobody reads for the device here but its time-outs.
+    [Theory]
+    [InlineData("a-segment-request")]
+    [InlineData("a-last-segment")]
+    [InlineData("the-end-of-the-service")]
+    public async Task The_Server_Time_Out_Brings_In_What_The_Bus_Holds_Before_It_Aborts(string queued)
+    {
+        using var rig = new Rig(parkReader: true);
+        try
+        {
+            rig.Node.ObjectDictionary.AddDomain(0x2001, 0x00, new byte[130]);
+            rig.Node.ObjectDictionary.AddDomain(0x2002, 0x00, new byte[1]);
+            await rig.UpAsync();
+            // The request that begins the transfer reaches the device with the time-out of a
+            // transfer of its own.
+            bool download = queued == "a-last-segment";
+            _ = rig.Service.Subscription.Enqueue(Frame(0x600u + Server, download ? "0A0207000220" + "0F00" + "FFFFFFFF" : "0A1107000120", 1));
+            var own = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(50));
+            await SettleAsync(rig.Node);
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(50));
+            await SettleAsync(rig.Node);
+            await Guarded(() => own).Should().ThrowAsync<TimeoutException>();
+            (await rig.Node.UsdoServedForTestsAsync()).Should().Be(1);
+
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(4999));
+            await SettleAsync(rig.Node);
+            var next = queued switch
+            {
+                "a-segment-request" => Frame(0x600u + Server, "0A130700", rig.Clock.Elapsed.Ticks),
+                "a-last-segment" => Frame(0x600u + Server, "0A04070155", rig.Clock.Elapsed.Ticks),
+                _ => Frame(0x000, "020A", rig.Clock.Elapsed.Ticks),
+            };
+            var taken = rig.Service.Subscription.Enqueue(next);
+            await SettleAsync(rig.Node);
+            taken.IsCompleted.Should().BeFalse("nobody reads it");
+
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(1));
+            await SettleAsync(rig.Node);
+
+            taken.IsCompleted.Should().BeTrue("the device fetched it when its time-out was due");
+            var sent = rig.Usdo().Where(static frame => frame.Id == Responses).Select(static frame => frame.Data).ToArray();
+            sent.Should().NotContain(static data => data.StartsWith("057F", StringComparison.Ordinal), "the part came in time");
+            switch (queued)
+            {
+                case "a-segment-request":
+                    sent[^1].Should().StartWith("05330700");
+                    (await rig.Node.UsdoServedForTestsAsync()).Should().Be(1);
+                    break;
+                case "a-last-segment":
+                    sent[^1].Should().Be("052407");
+                    rig.Node.ObjectDictionary.ReadRaw(0x2002, 0x00).Should().Equal(0x55);
+                    (await rig.Node.UsdoServedForTestsAsync()).Should().Be(0);
+                    break;
+                default:
+                    rig.Node.State.Should().Be(NmtState.Stopped);
+                    (await rig.Node.UsdoServedForTestsAsync()).Should().Be(0);
+                    break;
+            }
+        }
+        finally
+        {
+            // The parked reader ends only when it is let go.
+            rig.Service.Subscription.Release.TrySetResult(true);
+        }
+    }
+
+    // The first response of a segmented upload is with the bus, taken in time, when the time-out
+    // of the request is due. The device fetches it then and goes on to the first segment: the
+    // time-out that brought it in was the one of the request it answers, and is over with it.
+    [Fact]
+    public async Task A_Time_Out_That_Brings_In_The_Response_Does_Not_End_The_Next_Request()
+    {
+        using var rig = new Rig(parkReader: true);
+        try
+        {
+            await rig.UpAsync();
+            var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(50));
+            await SettleAsync(rig.Node);
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(49));
+            _ = rig.Service.Subscription.Enqueue(Frame(0x580u + Server, "0A3201010020" + "0A00" + "3D000000", rig.Clock.Elapsed.Ticks));
+            await SettleAsync(rig.Node);
+
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(1));
+            await SettleAsync(rig.Node);
+
+            upload.IsCompleted.Should().BeFalse("the transfer waits for its first segment");
+            rig.Usdo().Should().Equal((Requests, "051101010020"), (Requests, "05130100"));
+            (await rig.Actor.NextTimerDelayAsync()).Should().Be(TimeSpan.FromMilliseconds(50));
+        }
+        finally
+        {
+            // The parked reader ends only when it is let go.
+            rig.Service.Subscription.Release.TrySetResult(true);
+        }
+    }
+
+    // What waited for the confirmation of one request is not held for the next. Here the bus
+    // stamps nothing, so that no instant tells an old response from a new one: the first
+    // response was taken once, and is not taken again as the answer to the segment request.
+    [Fact]
+    public async Task What_Was_Held_For_A_Request_Is_Not_Held_For_The_Next()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var first = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answers = new Queue<Task<TxConfirmation>>([first.Task, second.Task]);
+        rig.Answer = () => answers.Dequeue();
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        await SettleAsync(rig.Node, held: 1);
+        await rig.ReceiveAsync(0x580u + Server, "0A3201010020" + "0A00" + "3D000000", held: 1, arrival: 0);
+
+        first.SetResult(Confirmed);
+        await SettleAsync(rig.Node, held: 1);
+        second.SetResult(Confirmed);
+        await SettleAsync(rig.Node);
+
+        upload.IsCompleted.Should().BeFalse("the transfer waits for its first segment");
+        rig.Usdo().Should().Equal((Requests, "051101010020"), (Requests, "05130100"));
+    }
+
+    // A transfer in segments arms a time-out for each of its requests. None is left when the
+    // transfer is over, and none of an earlier request while a later one waits.
+    [Fact]
+    public async Task A_Segmented_Transfer_Leaves_No_Time_Out_Behind()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        await SettleAsync(rig.Node);
+        await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(400));
+        await rig.ReceiveAsync(0x580u + Server, "0A3201010020" + "0A00" + "3D000000", arrival: rig.Clock.Elapsed.Ticks);
+        // The time-out of the second request, and not the one of the first, which is 400 ms older.
+        (await rig.Actor.NextTimerDelayAsync()).Should().Be(TimeSpan.FromSeconds(1));
+        await rig.ReceiveAsync(0x580u + Server, "0A330100" + new string('1', 120), arrival: rig.Clock.Elapsed.Ticks);
+        await rig.ReceiveAsync(0x580u + Server, "0A34010122", arrival: rig.Clock.Elapsed.Ticks);
+
+        (await upload.WaitAsync(Guard)).Data.Length.Should().Be(61);
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    // The server arms a time-out for each part it waits for. The one of an earlier wait is gone
+    // when the next begins, and none is left when the transfer is over.
+    [Fact]
+    public async Task A_Served_Transfer_Leaves_No_Time_Out_Behind()
+    {
+        using var rig = new Rig();
+        rig.Node.ObjectDictionary.AddDomain(0x2001, 0x00, new byte[61]);
+        await rig.UpAsync();
+        await rig.ReceiveAsync(0x600u + Server, "0A1107000120");
+        await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(400));
+
+        await rig.ReceiveAsync(0x600u + Server, "0A130700");
+        // The time-out of the second wait, and not the one of the first, which is 400 ms older.
+        (await rig.Actor.NextTimerDelayAsync()).Should().Be(TimeSpan.FromSeconds(5));
+        await rig.ReceiveAsync(0x600u + Server, "0A130701");
+
+        (await rig.Node.UsdoServedForTestsAsync()).Should().Be(0);
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
     // On an actor the device shares, the time-out of a transfer it served is still due after the
     // disposal. Nothing is sent for it then.
     [Fact]
