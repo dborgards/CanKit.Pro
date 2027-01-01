@@ -19,9 +19,10 @@ using CanKit.Pro.Tests.TestCases.CANopen.Lss;
 namespace CanKit.Pro.Tests.TestCases.CANopenFd.Conformance;
 
 // One CANopen FD device on a scripted bus. The script switches the device on, puts frames on the
-// bus, lets the application request the NMT service, decides whether the bus confirms what the
-// device sends, and lets time pass. What the device hands to the bus is an observation, and so is
-// every change of its NMT state and what a request returns to the application.
+// bus, lets the application request the NMT service and set the heartbeat times, decides whether
+// the bus confirms what the device sends, and lets time pass. What the device hands to the bus is
+// an observation, and so is every change of its NMT state, every heartbeat and heartbeat event it
+// indicates, and what a call returns to the application.
 //
 // Time is a virtual clock that only Advance moves.
 internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeReplay.Observation>
@@ -34,7 +35,8 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         Operational = "operational", Stopped = "stopped";
 
     [DataContract, KnownType(typeof(PowerOn)), KnownType(typeof(Frame)), KnownType(typeof(Request)), KnownType(typeof(Bus)),
-        KnownType(typeof(Release)), KnownType(typeof(Confirm)), KnownType(typeof(Advance)), KnownType(typeof(Probe)), KnownType(typeof(Local))]
+        KnownType(typeof(Release)), KnownType(typeof(Confirm)), KnownType(typeof(Advance)), KnownType(typeof(Probe)), KnownType(typeof(Local)),
+        KnownType(typeof(Producer)), KnownType(typeof(Consumer))]
     internal abstract record Input;
 
     [DataContract]
@@ -53,6 +55,14 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     // The application asks for the local NMT service of the device.
     [DataContract]
     internal sealed record Local([property: DataMember] byte CommandSpecifier) : Input;
+
+    // The application sets the producer heartbeat time. Zero: no heartbeat.
+    [DataContract]
+    internal sealed record Producer([property: DataMember] int Milliseconds) : Input;
+
+    // The application sets the consumer heartbeat time for a producer. Zero: the watch ends.
+    [DataContract]
+    internal sealed record Consumer([property: DataMember] byte NodeId, [property: DataMember] int Milliseconds) : Input;
 
     // How the bus treats what the device sends from here on.
     // Confirms: it confirms the transmission, or not.
@@ -80,7 +90,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     internal sealed record Probe : Input;
 
     [DataContract, KnownType(typeof(Wire)), KnownType(typeof(Unconfirmed)), KnownType(typeof(State)), KnownType(typeof(Returned)),
-        KnownType(typeof(Now)), KnownType(typeof(Failure)), KnownType(typeof(Handed))]
+        KnownType(typeof(Now)), KnownType(typeof(Failure)), KnownType(typeof(Handed)), KnownType(typeof(Heard)), KnownType(typeof(Event))]
     internal abstract record Observation;
 
     // A frame the device handed to the bus, and the bus confirmed.
@@ -128,6 +138,23 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         public override string ToString() => $"{Id:X3} {Data} ({Format}), with the bus";
     }
 
+    // The device indicated a heartbeat of another device.
+    [DataContract]
+    internal sealed record Heard([property: DataMember] byte NodeId, [property: DataMember] string State) : Observation
+    {
+        public override string ToString() => $"heartbeat of {NodeId:X2}h, {State}";
+    }
+
+    // The device indicated a heartbeat event.
+    [DataContract]
+    internal sealed record Event([property: DataMember] byte NodeId, [property: DataMember] string Status,
+        [property: DataMember] string Reason, [property: DataMember] string State) : Observation
+    {
+        internal const string Occurred = "occurred", Resolved = "resolved", TimeOut = "time out", StateChange = "state change";
+
+        public override string ToString() => $"heartbeat event of {NodeId:X2}h: {Status}, {Reason}, {State}";
+    }
+
     // The device reported a failure in the background. No vector expects one, so any fails its step.
     [DataContract]
     internal sealed record Failure([property: DataMember] string Text) : Observation
@@ -138,9 +165,8 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     private readonly VirtualClock _clock = new();
     private readonly LssTestService _service = new();
     private readonly List<Observation> _seen = new();
-    private readonly byte _nodeId;
-    private readonly CanOpenFdNodeOptions _options;
-    private CanOpenFdNode? _node;
+    private readonly CanOpenFdNode _node;
+    private bool _on;
     private readonly List<Func<CanFrameEvent>> _held = new();
     private readonly List<Task> _delivered = new();
     private readonly Queue<Action> _deferred = new();
@@ -152,8 +178,6 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
 
     internal FdNodeReplay(byte nodeId = 0x0A, CanOpenFdNodeOptions? options = null)
     {
-        _nodeId = nodeId;
-        _options = options ?? new CanOpenFdNodeOptions();
         // Zero is how a transport says it has no time stamp.
         _clock.Advance(TimeSpan.FromSeconds(1));
         _service.Send = frame =>
@@ -189,9 +213,35 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                 return answer.Task;
             }
         };
+        // Opened here and switched on by PowerOn, so that a vector can ask a device that is not
+        // switched on yet.
+        _node = new CanOpenFdNode(_service, nodeId, options ?? new CanOpenFdNodeOptions(), ownsService: false, _clock.NewActor());
+        _node.NmtStateChanged += (_, state) =>
+        {
+            lock (_seen) _seen.Add(new State(Name(state)));
+        };
+        _node.HeartbeatReceived += (_, heartbeat) =>
+        {
+            lock (_seen) _seen.Add(new Heard(heartbeat.NodeId, Name(heartbeat.State)));
+        };
+        _node.HeartbeatEventIndicated += (_, indicated) =>
+        {
+            lock (_seen)
+            {
+                _seen.Add(new Event(indicated.NodeId,
+                    indicated.Status == HeartbeatEventStatus.Occurred ? Event.Occurred : Event.Resolved,
+                    indicated.Reason == HeartbeatEventReason.TimeOut ? Event.TimeOut : Event.StateChange,
+                    Name(indicated.State)));
+            }
+        };
+        _node.BackgroundExceptionOccurred += (_, error) =>
+        {
+            lock (_seen) _seen.Add(new Failure($"{error.GetType().Name}: {error.Message}"));
+        };
     }
 
-    private CanOpenFdNode Node => _node ?? throw new InvalidOperationException("The device is not switched on.");
+    // The device, for what a script does with one that is switched on.
+    private CanOpenFdNode Node => _on ? _node : throw new InvalidOperationException("The script has not switched the device on.");
 
     async Task<Observation[]> IReplayAdapter<Input, Observation>.ApplyAsync(Input input, CancellationToken stop)
     {
@@ -199,16 +249,8 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         switch (input)
         {
             case PowerOn:
-                if (_node is not null) throw new InvalidOperationException("The device is switched on already.");
-                _node = new CanOpenFdNode(_service, _nodeId, _options, ownsService: false, _clock.NewActor());
-                _node.NmtStateChanged += (_, state) =>
-                {
-                    lock (_seen) _seen.Add(new State(Name(state)));
-                };
-                _node.BackgroundExceptionOccurred += (_, error) =>
-                {
-                    lock (_seen) _seen.Add(new Failure($"{error.GetType().Name}: {error.Message}"));
-                };
+                if (_on) throw new InvalidOperationException("The device is switched on already.");
+                _on = true;
                 // Not waited for: a vector may leave the device without a confirmed boot-up message.
                 _ = _node.StartAsync();
                 break;
@@ -219,10 +261,26 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                 break;
             case Request request:
                 if (_defers) throw new NotSupportedException("A request is not scripted on a bus that defers: the step would not end.");
-                result = new Returned(await CallAsync(() => Node.SendNmtCommandAsync((NmtCommand)request.CommandSpecifier, request.Address, stop)));
+                _ = Node;
+                result = new Returned(await CallAsync(() => _node.SendNmtCommandAsync((NmtCommand)request.CommandSpecifier, request.Address, stop)));
                 break;
             case Local local:
-                result = new Returned(await CallAsync(() => Node.ApplyNmtCommandAsync((NmtCommand)local.CommandSpecifier, stop)));
+                _ = Node;
+                result = new Returned(await CallAsync(() => _node.ApplyNmtCommandAsync((NmtCommand)local.CommandSpecifier, stop)));
+                break;
+            case Producer producer:
+                result = new Returned(Call(() =>
+                {
+                    if (producer.Milliseconds == 0) _node.StopHeartbeatProducer();
+                    else _node.StartHeartbeatProducer(TimeSpan.FromMilliseconds(producer.Milliseconds));
+                }));
+                break;
+            case Consumer consumer:
+                result = new Returned(Call(() =>
+                {
+                    if (consumer.Milliseconds == 0) _node.RemoveHeartbeatConsumer(consumer.NodeId);
+                    else _node.AddHeartbeatConsumer(consumer.NodeId, TimeSpan.FromMilliseconds(consumer.Milliseconds));
+                }));
                 break;
             case Bus bus:
                 _confirms = bus.Confirms;
@@ -257,7 +315,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         // again: until nothing is on its way any more.
         while (true)
         {
-            await Node.SettleForTestsAsync(Deferred, stop);
+            await _node.SettleForTestsAsync(Deferred, stop);
             Task[] echoes;
             lock (_seen)
             {
@@ -280,6 +338,23 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     private int Deferred()
     {
         lock (_seen) return _deferred.Count;
+    }
+
+    private static string Call(Action write)
+    {
+        try
+        {
+            write();
+            return Returned.Done;
+        }
+        catch (ArgumentException)
+        {
+            return Returned.Refused;
+        }
+        catch (InvalidOperationException)
+        {
+            return Returned.Unavailable;
+        }
     }
 
     private static async Task<string> CallAsync(Func<Task> service)
@@ -333,7 +408,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
 
     public void Dispose()
     {
-        _node?.Dispose();
+        _node.Dispose();
         _service.Dispose();
         _clock.Dispose();
     }
