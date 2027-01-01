@@ -518,8 +518,15 @@ internal sealed partial class LssMaster : ILssMaster
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                // The clock is read before the subscription is drained, never after. A window is
+                // over only for a drain that started after the clock said so: a frame that
+                // arrives while the drain runs, or right behind it, is taken by the next turn of
+                // the loop. Read afterwards, a clock that passed the deadline between the drain
+                // and the reading closed the window over a response that had arrived in time and
+                // that no drain had taken (#802).
+                bool over = time.GetTimestamp() >= deadline;
                 TakeAvailable(sent, deadline, match, ref first, stopAtFirst: !drain);
-                if ((!drain && first is not null) || time.GetTimestamp() >= deadline)
+                if ((!drain && first is not null) || over)
                     return first;
                 try
                 {
