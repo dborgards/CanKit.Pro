@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using CanKit.Pro.CANopen;
 
 namespace CanKit.Pro.CANopenFd;
 
@@ -26,8 +28,50 @@ public sealed class CanOpenFdNodeOptions
     /// </summary>
     public TimeSpan BootUpRetryInterval { get; init; } = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// The power-on value of the producer heartbeat time (CiA 1301 §9.6.20, 1017h), in whole
+    /// milliseconds up to 65535. Zero, the default: the device sends no heartbeat.
+    /// </summary>
+    /// <remarks>
+    /// The device has this time when it is switched on and again after every reset of the
+    /// communication or of the node (§5.4.3.2.3.3), whatever
+    /// <see cref="ICanOpenFdNode.StartHeartbeatProducer"/> set meanwhile.
+    /// </remarks>
+    public TimeSpan ProducerHeartbeatTime { get; init; }
+
+    /// <summary>
+    /// The power-on values of the consumer heartbeat times (CiA 1301 §9.6.19, 1016h): for each
+    /// node-ID of a heartbeat producer the time within which its next heartbeat is expected, in
+    /// whole milliseconds from 1 to 65535. Empty by default: the device watches nobody.
+    /// </summary>
+    /// <remarks>
+    /// The device watches these producers when it is switched on and again after every reset of
+    /// the communication or of the node, whatever <see cref="ICanOpenFdNode.AddHeartbeatConsumer"/>
+    /// and <see cref="ICanOpenFdNode.RemoveHeartbeatConsumer"/> changed meanwhile. The values are
+    /// taken when the device is opened.
+    /// </remarks>
+    public IReadOnlyDictionary<byte, TimeSpan> HeartbeatConsumers { get; init; } = new Dictionary<byte, TimeSpan>();
+
+    // A heartbeat time as the object holds it: UNSIGNED16 in multiples of 1 ms.
+    internal static TimeSpan HeartbeatTime(TimeSpan value, string parameter, bool allowZero)
+    {
+        double milliseconds = Math.Round(value.TotalMilliseconds);
+        if (milliseconds < (allowZero ? 0 : 1) || milliseconds > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(parameter, value,
+                allowZero ? "A heartbeat time is 0 to 65535 milliseconds." : "A heartbeat time is 1 to 65535 milliseconds.");
+        return TimeSpan.FromMilliseconds(milliseconds);
+    }
+
     internal void Validate()
     {
+        _ = HeartbeatTime(ProducerHeartbeatTime, nameof(ProducerHeartbeatTime), allowZero: true);
+        if (HeartbeatConsumers is null) throw new ArgumentNullException(nameof(HeartbeatConsumers));
+        foreach (var consumer in HeartbeatConsumers)
+        {
+            if (consumer.Key is < CanOpenCobId.MinNodeId or > CanOpenCobId.MaxNodeId)
+                throw new ArgumentOutOfRangeException(nameof(HeartbeatConsumers), consumer.Key, "A node-ID is 01h to 7Fh.");
+            _ = HeartbeatTime(consumer.Value, nameof(HeartbeatConsumers), allowZero: false);
+        }
         if (NetworkId > 0x7F)
             throw new ArgumentOutOfRangeException(nameof(NetworkId), NetworkId, "A network-ID is 00h to 7Fh.");
         if (BootUpRetryInterval <= TimeSpan.Zero || BootUpRetryInterval > TimeSpan.FromMilliseconds(int.MaxValue))

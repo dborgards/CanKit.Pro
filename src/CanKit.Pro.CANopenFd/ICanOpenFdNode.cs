@@ -167,4 +167,118 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// the NMT service is not available (§5.4.5).</exception>
     /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
     Task ApplyNmtCommandAsync(NmtCommand command, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Raised with every heartbeat of another device, watched or not (§8.4.3), and with its
+    /// boot-up message, which carries <see cref="NmtState.Initializing"/> (§8.3.2). Nothing is
+    /// raised while the device is in NMT state initialization, where it has no error control
+    /// (§5.4.5), and nothing for a message on the device's own CAN-ID.
+    /// </summary>
+    /// <remarks>
+    /// Raised on the device's own thread, like <see cref="NmtStateChanged"/>, and before a
+    /// heartbeat event the same message causes.
+    /// </remarks>
+    event EventHandler<CanOpenFdHeartbeat>? HeartbeatReceived;
+
+    /// <summary>
+    /// Raised with a heartbeat event of a producer the device watches (§8.4.2 Table 11): its
+    /// heartbeat did not come within the consumer heartbeat time, it is heard again after that,
+    /// or it indicates another NMT state than before.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A time out is indicated once. It stands until the producer is heard again, which is
+    /// indicated as <see cref="HeartbeatEventStatus.Resolved"/>; the silence in between raises
+    /// nothing further.
+    /// </para>
+    /// <para>
+    /// CiA 1301 asks for an event when a producer indicates an unexpected NMT state and does not
+    /// say what is expected. The device expects the state the producer indicated last: every
+    /// other state is indicated once, as <see cref="HeartbeatEventReason.StateChange"/>, and is
+    /// the expected one from then on. The boot-up message of a producer that has been heard is
+    /// such a change, to <see cref="NmtState.Initializing"/>: the producer was reset.
+    /// </para>
+    /// <para>
+    /// The device's own NMT state does not react to the event yet (§9.6.33).
+    /// </para>
+    /// </remarks>
+    event EventHandler<CanOpenFdHeartbeatEvent>? HeartbeatEventIndicated;
+
+    /// <summary>
+    /// Sets the producer heartbeat time (§9.6.20, 1017h): the device sends its heartbeat with its
+    /// NMT state every <paramref name="time"/>, in pre-operational, operational and stopped
+    /// (§5.4.5).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The first heartbeat follows one producer time after the call. The time the device has
+    /// already changes nothing; another time starts the cycle anew. The cycle keeps its grid: a
+    /// heartbeat that is late does not move the ones after it, and of several that have fallen
+    /// due together one is sent. While a heartbeat is still with the bus, the next place of the
+    /// grid is left out.
+    /// </para>
+    /// <para>
+    /// With the producer on, a change of the NMT state by an NMT service is announced by a
+    /// heartbeat at once, outside the cycle.
+    /// </para>
+    /// <para>
+    /// A reset of the communication or of the node brings back the power-on value,
+    /// <see cref="CanOpenFdNodeOptions.ProducerHeartbeatTime"/> (§5.4.3.2.3.3). After it the cycle
+    /// counts from the device's entry into pre-operational: the boot-up message stands for the
+    /// first heartbeat.
+    /// </para>
+    /// </remarks>
+    /// <param name="time">1 to 65535 milliseconds, rounded to whole milliseconds.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="time"/> is outside that range.</exception>
+    /// <exception cref="InvalidOperationException">The device is not switched on.</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    void StartHeartbeatProducer(TimeSpan time);
+
+    /// <summary>Sets the producer heartbeat time to zero: the device sends no heartbeat (§9.6.20).</summary>
+    /// <exception cref="InvalidOperationException">The device is not switched on.</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    void StopHeartbeatProducer();
+
+    /// <summary>
+    /// Sets a consumer heartbeat time (§9.6.19, 1016h): the device watches the heartbeat of
+    /// <paramref name="producerNodeId"/> and raises <see cref="HeartbeatEventIndicated"/> when
+    /// the next one does not follow within <paramref name="time"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Monitoring starts with the first heartbeat received after the call; the boot-up message of
+    /// the producer counts as one. Until then the producer is unknown and no event is raised, so
+    /// a device that never appears is not reported by this.
+    /// </para>
+    /// <para>
+    /// Another time for a producer that is being watched runs from the call if the producer has
+    /// been heard, and waits for its heartbeat otherwise. A producer that was removed and added
+    /// again waits for a heartbeat again.
+    /// </para>
+    /// <para>
+    /// A reset of the communication or of the node brings back the power-on values,
+    /// <see cref="CanOpenFdNodeOptions.HeartbeatConsumers"/> (§5.4.3.2.3.3).
+    /// </para>
+    /// </remarks>
+    /// <param name="producerNodeId">The node-ID of another device, 01h to 7Fh.</param>
+    /// <param name="time">1 to 65535 milliseconds, rounded to whole milliseconds.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="producerNodeId"/> or
+    /// <paramref name="time"/> is outside its range.</exception>
+    /// <exception cref="ArgumentException"><paramref name="producerNodeId"/> is the device's own
+    /// node-ID.</exception>
+    /// <exception cref="InvalidOperationException">The device is not switched on.</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    void AddHeartbeatConsumer(byte producerNodeId, TimeSpan time);
+
+    /// <summary>
+    /// Ends the watch of <paramref name="producerNodeId"/>: its consumer heartbeat time is zero
+    /// (§9.6.19). Changes nothing for a producer that is not watched.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="producerNodeId"/> is not
+    /// 01h to 7Fh.</exception>
+    /// <exception cref="ArgumentException"><paramref name="producerNodeId"/> is the device's own
+    /// node-ID.</exception>
+    /// <exception cref="InvalidOperationException">The device is not switched on.</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    void RemoveHeartbeatConsumer(byte producerNodeId);
 }

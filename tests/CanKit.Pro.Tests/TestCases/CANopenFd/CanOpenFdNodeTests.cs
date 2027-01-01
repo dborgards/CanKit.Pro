@@ -353,7 +353,17 @@ public class CanOpenFdNodeTests
     [InlineData(CanFrameType.Can20, 0x000u, FrameFlags.None, false)]
     [InlineData(CanFrameType.Can20, 0x000u, FrameFlags.Rtr, false)]
     [InlineData(CanFrameType.CanFd, 0x001u, FrameFlags.None, false)]
-    [InlineData(CanFrameType.CanFd, 0x70Au, FrameFlags.None, false)]
+    [InlineData(CanFrameType.CanFd, 0x6FFu, FrameFlags.None, false)]
+    [InlineData(CanFrameType.CanFd, 0x700u, FrameFlags.None, false)]
+    [InlineData(CanFrameType.CanFd, 0x701u, FrameFlags.None, true)]
+    [InlineData(CanFrameType.CanFd, 0x70Au, FrameFlags.None, true)]
+    [InlineData(CanFrameType.CanFd, 0x70Bu, FrameFlags.Brs, true)]
+    [InlineData(CanFrameType.CanFd, 0x77Fu, FrameFlags.None, true)]
+    [InlineData(CanFrameType.CanFd, 0x780u, FrameFlags.None, false)]
+    [InlineData(CanFrameType.CanFd, 0x70Bu, FrameFlags.Ext, false)]
+    [InlineData(CanFrameType.CanFd, 0x70Bu, FrameFlags.Error, false)]
+    [InlineData(CanFrameType.Can20, 0x70Bu, FrameFlags.None, false)]
+    [InlineData(CanFrameType.Can20, 0x70Bu, FrameFlags.Rtr, false)]
     [InlineData(CanFrameType.CanFd, 0x7FFu, FrameFlags.None, false)]
     public void The_Device_Subscribes_To_Can_Fd_Frames_In_Base_Format_On_The_Can_Ids_It_Serves(
         CanFrameType kind, uint id, FrameFlags flags, bool taken)
