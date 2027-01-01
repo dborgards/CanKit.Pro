@@ -1449,10 +1449,8 @@ public class UdsClientTests : IClassFixture<VirtualAdapterFixture>
     {
         // On a virtual clock (#171), as A_Pending_Answer_Still_On_Its_Way_Through_The_Channel_
         // Extends_The_Window above: only the frame's stamp and the client's own timers need to
-        // be virtual. The race the comment below describes is about *ordering* (the frame must
-        // be delivered before the abort, once the send is visible on the wire) rather than about
-        // *when* on a clock, so the poll for service.Sent.Count stays a bounded real poll of an
-        // observable condition.
+        // be virtual. The test is about *ordering*: the frame is delivered and the caller
+        // cancels while the request waits for its response, which is when an abort discards.
         using var clock = new VirtualClock();
         clock.Advance(TimeSpan.FromMilliseconds(1));
         using var actor = clock.NewActor();
@@ -1469,23 +1467,22 @@ public class UdsClientTests : IClassFixture<VirtualAdapterFixture>
         using var cts = new CancellationTokenSource(ShortTimeout);
         await client.SendRawAsync(new byte[] { 0x3E, 0x80 }, cts.Token); // suppressed: window P2 = 100 ms
 
-        // Another service's request, cancelled by its caller once the request is on the wire.
+        // Another service's request, cancelled by its caller while it waits for its response.
         // The 0x78 is stamped right after the request's synchronous start -- after its pre-send
         // discard's stamp, which would otherwise drop the frame as older, and inside the window
         // by construction rather than by a timer (macOS CI on #150) -- and delivered while the
-        // request waits, before its abort, whose discard is the one under test. Cancelling from
-        // here, once the send is visible, does not depend on a timer firing first. (A host that
-        // delays the delivery past the abort lets the next call's wait-out route it instead: a
-        // pass for the wrong reason, never a failure.)
+        // request waits, before its abort, whose discard is the one under test.
+        //
+        // "Waits" is the request's own P2 timer being armed, and the test waits for exactly
+        // that. The frame on the wire is not enough: it shows that the driver has seen the
+        // request, not that the client is past the confirmation of its send, and a cancellation
+        // that lands there takes another way out, on which nothing is discarded (#804). That way
+        // has its own test below.
         using var early = new CancellationTokenSource();
         var other = client.ReadDataByIdentifierAsync(0xF190, early.Token);
         long arrival = clock.Elapsed.Ticks;
-        var sent = DateTime.UtcNow + ShortTimeout;
-        while (service.Sent.Count < 2)
-        {
-            if (DateTime.UtcNow > sent) throw new TimeoutException("the request was not transmitted");
-            await Task.Delay(5);
-        }
+        await clock.WaitUntilTimerArmedAsync(actor, TimeSpan.FromMilliseconds(100), ShortTimeout);
+        service.Sent.Count.Should().Be(2, "the request is on the wire when its P2 runs");
         byte[] sf = { 0x03, 0x7F, 0x3E, 0x78, 0x00, 0x00, 0x00, 0x00 };
         service.Deliver(new CanFrameView(CanFrameType.Can20, 0x7E8, sf, FrameFlags.None), arrival);
         early.Cancel();
@@ -1506,6 +1503,66 @@ public class UdsClientTests : IClassFixture<VirtualAdapterFixture>
         Func<Task> nextFn = () => next;
         await nextFn.Should().ThrowAsync<UdsTimeoutException>(
             "the aborted request's discard routed the 0x78 to the suppressed send's window");
+    }
+
+    // #804. The same answer, and the caller cancels earlier: while the driver call of the request
+    // is still running, so before the client has the confirmation of its send. That abort
+    // discards nothing. The 0x78 stays in the channel and is routed by the next request, which
+    // waits out the suppressed send's window first: at the end of P2 it settles the channel,
+    // finds the 0x78 and moves the window out to P2* from the frame's arrival.
+    [Fact]
+    public async Task A_Pending_Answer_Delivered_While_A_Request_Is_Cancelled_In_Its_Send_Is_Routed_By_The_Next_Request()
+    {
+        using var clock = new VirtualClock();
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        using var actor = clock.NewActor();
+        using var service = new StarvedReaderBusService();
+        using var channel = new IsoTpChannel(service, IsoTpEndpoint.Normal(0x7E0, 0x7E8),
+            FastIsoTp(useCanFd: false), ownsService: false, actor);
+        var p2 = TimeSpan.FromMilliseconds(100);
+        var pendingBudget = TimeSpan.FromMilliseconds(600);
+        using var client = UdsClient.Create(channel, actor, new UdsClientOptions
+        {
+            P2ClientMax = p2,
+            P2StarClientMax = pendingBudget,
+        });
+
+        using var cts = new CancellationTokenSource(ShortTimeout);
+        await client.SendRawAsync(new byte[] { 0x3E, 0x80 }, cts.Token); // suppressed: window P2 = 100 ms
+
+        // Inside the driver call of the second frame on the wire, the other service's request:
+        // the answer arrives and the caller gives up, in that order and before the call returns.
+        using var early = new CancellationTokenSource();
+        long arrival = clock.Elapsed.Ticks;
+        byte[] sf = { 0x03, 0x7F, 0x3E, 0x78, 0x00, 0x00, 0x00, 0x00 };
+        service.OnSendConfirmed = () =>
+        {
+            if (service.Sent.Count != 2) return;
+            service.Deliver(new CanFrameView(CanFrameType.Can20, 0x7E8, sf, FrameFlags.None), arrival);
+            early.Cancel();
+        };
+        Func<Task> cancelled = () => client.ReadDataByIdentifierAsync(0xF190, early.Token);
+        await cancelled.Should().ThrowAsync<OperationCanceledException>();
+        service.Sent.Count.Should().Be(2);
+
+        var next = client.SendRawAsync(new byte[] { 0x3E, 0x00 }, cts.Token);
+        // The suppressed send's window as it was: the 0x78 has moved nothing yet.
+        await clock.WaitUntilTimerArmedAsync(actor, p2, ShortTimeout);
+        await clock.AdvanceAsync(p2);
+        // Routed now, and the window ends P2* after the frame arrived.
+        var remaining = TimeSpan.FromTicks(arrival + pendingBudget.Ticks - clock.Elapsed.Ticks);
+        await clock.WaitUntilTimerArmedAsync(actor, remaining, ShortTimeout);
+        service.Sent.Count.Should().Be(2, "the next request waits for the window to close");
+        await clock.AdvanceAsync(remaining); // the window closes; the real request goes out
+
+        // Nothing answers it either: its own P2 runs out.
+        await clock.WaitUntilTimerArmedAsync(actor, p2, ShortTimeout);
+        service.Sent.Count.Should().Be(3);
+        await clock.AdvanceAsync(p2);
+
+        Func<Task> nextFn = () => next;
+        await nextFn.Should().ThrowAsync<UdsTimeoutException>(
+            "the next request's wait-out routed the 0x78 to the suppressed send's window");
     }
 
     // Codex on #150: a late 0x78 to an earlier request for the service, queued since that
