@@ -30,7 +30,9 @@ public class CanOpenFdHeartbeatTests
 
     private static readonly TxConfirmation Confirmed = new() { Confirmed = true, IsApproximated = true };
 
-    private static TimeSpan Ms(double milliseconds) => TimeSpan.FromMilliseconds(milliseconds);
+    // In ticks: TimeSpan.FromMilliseconds rounds to whole milliseconds on .NET Framework and not
+    // on .NET, and the fractions are what some of these tests are about.
+    private static TimeSpan Ms(double milliseconds) => TimeSpan.FromTicks((long)Math.Round(milliseconds * TimeSpan.TicksPerMillisecond));
 
     // Everything the device was given is handled, but for the sends the bus still holds. Under
     // the hang guard: a device that never gets there fails the test instead of holding it.
@@ -233,29 +235,56 @@ public class CanOpenFdHeartbeatTests
     }
 
     [Fact]
-    public async Task A_Time_Set_While_The_Device_Is_Being_Switched_On_Is_Refused_And_One_Set_After_Is_Kept()
+    public async Task What_Is_Set_While_The_Device_Is_Being_Switched_On_Is_Carried_Out_Behind_The_Power_On_Reset()
     {
-        using var rig = new Rig();
-        // Between the call that switches the device on and its power-on reset: a time taken here
-        // would be handled before the reset, and lost to it.
-        bool asked = false;
+        using var rig = new Rig(new CanOpenFdNodeOptions { HeartbeatConsumers = new Dictionary<byte, TimeSpan> { [0x0C] = Ms(100) } });
+        // Between the call that switches the device on and its power-on reset: what is set here
+        // reaches the actor before the reset does, and the reset would undo it.
         rig.Node.BeforePowerOnForTests = () =>
         {
-            asked = true;
-            ((Action)(() => rig.Node.StartHeartbeatProducer(Ms(100)))).Should().Throw<InvalidOperationException>();
-            ((Action)(() => rig.Node.AddHeartbeatConsumer(B, Ms(100)))).Should().Throw<InvalidOperationException>();
+            rig.Node.StartHeartbeatProducer(Ms(100));
+            rig.Node.AddHeartbeatConsumer(B, Ms(50));
+            rig.Node.RemoveHeartbeatConsumer(0x0C);
         };
 
-        var up = rig.Node.StartAsync();
-        asked.Should().BeTrue();
-        // Set right behind the call, before the device has handled anything: behind the reset.
-        rig.Node.StartHeartbeatProducer(Ms(100));
-        await up.WaitAsync(Guard);
-        await SettleAsync(rig.Node);
+        await rig.UpAsync();
 
+        // The producer runs with the time that was set, from the entry into pre-operational.
         await rig.AdvanceAsync(99);
         rig.Beats().Should().BeEmpty();
         await rig.AdvanceAsync(1);
+        rig.Beats().Should().Equal(0x7F);
+        // The watch that was set is there, and the one that was ended is not.
+        await rig.ReceiveAsync(Beat(B, 0x05));
+        await rig.ReceiveAsync(Beat(0x0C, 0x05));
+        await rig.AdvanceAsync(50);
+        rig.Events.Should().Equal(new CanOpenFdHeartbeatEvent(B, HeartbeatEventStatus.Occurred, HeartbeatEventReason.TimeOut, NmtState.Operational));
+        await rig.AdvanceAsync(600_000);
+        rig.Events.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_Handler_Sets_A_Time_As_Soon_As_The_Device_Is_Up()
+    {
+        using var rig = new Rig();
+        var refused = new List<Exception>();
+        rig.Node.NmtStateChanged += (_, _) =>
+        {
+            try
+            {
+                rig.Node.StartHeartbeatProducer(Ms(100));
+            }
+            catch (InvalidOperationException error)
+            {
+                lock (refused) refused.Add(error);
+            }
+        };
+
+        await rig.UpAsync();
+        await SettleAsync(rig.Node);
+
+        lock (refused) refused.Should().BeEmpty();
+        await rig.AdvanceAsync(100);
         rig.Beats().Should().Equal(0x7F);
     }
 
