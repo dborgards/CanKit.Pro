@@ -438,7 +438,7 @@ internal static class CanOpenFdRules
             "The time-out counts from the instant the bus gives for the transmission, however much later its confirmation gets to the device",
             "Count from the call: a bus that is slow to take the request would then eat the server's time. Or count from when the confirmation is handled: a response that was late would then pass for one in time"),
         KP("P-FAST", "8.5.3.1 / OnUsdoResponse", "A bus that confirms a request only after the response has arrived", "Receive the response, then let the bus confirm",
-            "The response waits for the confirmation, which says when the request was on the bus. The transfer ends with it if the bus took it within the time-out from then, and as timed out if not. No time-out runs afterwards"),
+            "The response waits for the confirmation, which says when the request was on the bus. The transfer ends with it if the bus took it within the time-out from then, and as timed out if not. No time-out runs afterwards. A bus that does not confirm the request and says when its driver had it is held to the same window, and the transfer ends as not transmitted if the response is outside of it; where it says nothing of when, the response is taken"),
         KP("P-UNCONFIRMED", "8.5.2.3 / RequestEnded", "The bus does not confirm transmissions", "Request a transfer",
             "The application is told that the request was not transmitted, and the transfer is over: a response that still comes is not taken"),
         KP("P-CANCEL", "8.5.2.1.2 / ExchangeAsync", "A transfer requested", "Let the application give it up, then receive the response",

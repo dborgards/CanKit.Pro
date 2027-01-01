@@ -483,6 +483,28 @@ public class Cia1301UsdoClientReplayTests
             Upload(new Node.Handed(Requests, Request)),
             Receive(Response).Act(),
             new Step(new Node.Confirm(), new Node.Unconfirmed(Requests, Request), Reads()).Act());
+        // Such a bus says when its driver had the frame all the same, and the response is held
+        // against that like any other: 30 ms of 50 is in time,
+        await Run("P-FAST", "in-time-before-a-bus-that-gives-up-late",
+            Up(),
+            Bus(confirms: false, defers: true),
+            new Step(new Node.Upload(Server, Index, Sub, Timeout: 50), new Node.Handed(Requests, Request)),
+            Wait(30),
+            Receive(Response).Act(),
+            Wait(170).Act(),
+            new Step(new Node.Confirm(Ago: 200), new Node.Unconfirmed(Requests, Request), Reads()).Act());
+        // and 100 ms against 50 is not. The transfer ends with what the bus said of the request.
+        await Run("P-FAST", "late-before-a-bus-that-gives-up-late",
+            Up(),
+            Bus(confirms: false, defers: true),
+            new Step(new Node.Upload(Server, Index, Sub, Timeout: 50), new Node.Handed(Requests, Request)),
+            Wait(100),
+            Receive(Response).Act(),
+            Wait(100).Act(),
+            new Step(new Node.Confirm(Ago: 200), new Node.Unconfirmed(Requests, Request), Ends(Node.Transfer.NotTransmitted)).Act(),
+            // And it is over: the same response once more is nobody's.
+            Receive(Response).Check(),
+            Wait(60_000).Check());
     }
 
     // ---- How else a transfer ends ----

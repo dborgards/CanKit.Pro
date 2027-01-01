@@ -276,7 +276,9 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                 else if (returned) _delivered.Add(_service.Subscription.Enqueue(Back()));
                 return confirmed
                     ? new TxConfirmation { Confirmed = true, IsApproximated = !returned || !marked, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = transmitted }
-                    : new TxConfirmation { Confirmed = false, FailureReason = TxConfirmFailureReason.Timeout };
+                    // As on a bus that waits for the echo: its driver had taken the frame, so the
+                    // result says when, although the echo did not come.
+                    : new TxConfirmation { Confirmed = false, FailureReason = TxConfirmFailureReason.Timeout, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = transmitted };
             }
 
             lock (_seen)

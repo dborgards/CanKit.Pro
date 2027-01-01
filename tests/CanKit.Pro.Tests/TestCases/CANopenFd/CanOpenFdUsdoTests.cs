@@ -443,6 +443,67 @@ public class CanOpenFdUsdoTests
         (await upload.WaitAsync(Guard)).Data.ToArray().Should().Equal(0x78, 0x56, 0x34, 0x12);
     }
 
+    // A bus that gives up on the request, by an echo that did not come or by bus-off, says when
+    // its driver had the frame all the same. A response is held against that like against a
+    // confirmation: the one from before the request is not its response, and with nothing else
+    // there the transfer ends with what the bus said. The real one behind it is taken.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Response_From_Before_A_Request_The_Bus_Gave_Up_On_Is_Not_Its_Response(bool answered)
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        long before = rig.Clock.Elapsed.Ticks;
+        await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(10));
+        long handedOver = rig.Clock.Elapsed.Ticks;
+        var answer = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Answer = () => answer.Task;
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        await SettleAsync(rig.Node, held: 1);
+
+        await rig.ReceiveAsync(0x580u + Server, "0A3101010020" + "0704" + "11111111", held: 1, arrival: before);
+        if (answered) await rig.ReceiveAsync(0x580u + Server, "0A3101010020" + "0704" + "78563412", held: 1, arrival: handedOver);
+        answer.SetResult(new TxConfirmation
+        {
+            Confirmed = false,
+            FailureReason = TxConfirmFailureReason.Timeout,
+            HostHandoffTimestamp = handedOver,
+            HostTransmitTimestamp = handedOver,
+        });
+        await SettleAsync(rig.Node);
+
+        if (answered) (await upload.WaitAsync(Guard)).Data.ToArray().Should().Equal(0x78, 0x56, 0x34, 0x12);
+        else await Guarded(() => upload).Should().ThrowAsync<CanOpenTransportException>();
+        (await rig.Node.UsdoWaitingForTestsAsync()).Should().Be(0);
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    // A bus that fails the request without an instant gives nothing to hold a response against:
+    // one that is here says by itself that the request was on the bus, and is taken, whenever
+    // the bus took it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Response_To_A_Request_The_Bus_Failed_Without_An_Instant_Is_Taken(bool thrown)
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        long early = rig.Clock.Elapsed.Ticks;
+        await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(10));
+        var answer = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Answer = () => answer.Task;
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        await SettleAsync(rig.Node, held: 1);
+
+        await rig.ReceiveAsync(0x580u + Server, "0A3101010020" + "0704" + "78563412", held: 1, arrival: early);
+        if (thrown) answer.SetException(new InvalidOperationException("driver"));
+        else answer.SetResult(new TxConfirmation { Confirmed = false, FailureReason = TxConfirmFailureReason.BusOff });
+        await SettleAsync(rig.Node);
+
+        (await upload.WaitAsync(Guard)).Data.ToArray().Should().Equal(0x78, 0x56, 0x34, 0x12);
+    }
+
     // A transport that stamps its confirmations and not what it receives: a response without an
     // instant cannot be told to be from before the request, or late, and is taken.
     [Fact]
@@ -698,6 +759,30 @@ public class CanOpenFdUsdoTests
         await Guarded(() => upload).Should().ThrowAsync<ObjectDisposedException>();
         lock (failed) failed.Should().BeEmpty();
         (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    // A subscription that fails the read at the deadline for a reason of its own: that is its
+    // failure, reported where the actor's are, and the transfer times out all the same. Its
+    // caller is not left waiting for a device that reads no more.
+    [Fact]
+    public async Task A_Read_That_Fails_At_The_Deadline_Is_Reported_And_The_Transfer_Times_Out()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var failed = new List<Exception>();
+        rig.Actor.BackgroundExceptionOccurred += (_, error) => { lock (failed) failed.Add(error); };
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(50));
+        await SettleAsync(rig.Node);
+
+        // Not the device's own disposal: that one alone is nobody's failure.
+        var broken = new ObjectDisposedException("subscription");
+        rig.Service.Subscription.ReadFailure = broken;
+        await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(50));
+        await rig.Clock.SettleAsync();
+
+        (await Guarded(() => upload).Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Contain("No USDO response");
+        lock (failed) failed.Should().ContainSingle().Which.Should().BeSameAs(broken);
+        rig.Service.Subscription.ReadFailure = null;
     }
 
     // The actor the device shares goes on after the disposal, and still does what it was given
