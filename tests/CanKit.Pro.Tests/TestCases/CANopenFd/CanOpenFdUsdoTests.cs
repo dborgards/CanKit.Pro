@@ -236,16 +236,29 @@ public class CanOpenFdUsdoTests
         aborted.ByServer.Should().BeTrue();
     }
 
+    // The data of a segmented download is the device's own from the call on: what the caller
+    // does with its buffer while the transfer runs does not reach the bus.
     [Fact]
-    public async Task A_Download_Of_More_Than_56_Bytes_Is_Refused_And_Nothing_Is_Sent()
+    public async Task A_Segmented_Download_Sends_The_Data_As_It_Was_When_It_Was_Requested()
     {
         using var rig = new Rig();
         await rig.UpAsync();
+        var data = new byte[70];
+        for (int i = 0; i < data.Length; i++) data[i] = (byte)(i + 1);
+        string first = string.Concat(data.Take(60).Select(static value => $"{value:X2}"));
 
-        var download = Guarded(() => rig.Node.UsdoDownloadAsync(Server, 0x2000, 0x01, new byte[57]));
+        var download = rig.Node.UsdoDownloadAsync(Server, 0x2000, 0x01, data, OdDataType.OctetString);
+        await SettleAsync(rig.Node);
+        Array.Clear(data, 0, data.Length);
+        await rig.ReceiveAsync(0x580u + Server, "0A2201010020");
+        await rig.ReceiveAsync(0x580u + Server, "0A230100");
+        await rig.ReceiveAsync(0x580u + Server, "0A2401");
 
-        (await download.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("data");
-        rig.Usdo().Should().BeEmpty();
+        await download.WaitAsync(Guard);
+        rig.Usdo().Should().Equal(
+            (Requests, "050201010020" + "0A00" + "46000000"),
+            (Requests, "05030100" + first),
+            (Requests, "0504010A" + "3D3E3F4041424344" + "4546" + "0000"));
     }
 
     [Fact]
@@ -647,22 +660,43 @@ public class CanOpenFdUsdoTests
 
     // ---- What is not there yet ----
 
-    // More than 56 bytes is a segmented transfer (CiA 1301 §8.5.3.3.6), the next slice of #788.
-    // Until then the server says that it cannot hand the value over, and 56 bytes still go.
+    // The options of the segmented transfers, and what they refuse.
     [Fact]
-    public async Task A_Value_Longer_Than_An_Expedited_Transfer_Carries_Is_Not_Read_Yet()
+    public void The_Options_Of_The_Segmented_Transfers_Have_Their_Defaults_And_Their_Ranges()
+    {
+        var options = new CanOpenFdNodeOptions();
+        options.UsdoServerTimeout.Should().Be(TimeSpan.FromSeconds(5));
+        options.MaxUsdoServerTransfers.Should().Be(16);
+        options.MaxUsdoTransferBytes.Should().Be(1024 * 1024);
+
+        Open(new CanOpenFdNodeOptions { UsdoServerTimeout = TimeSpan.Zero }).Should().Throw<ArgumentOutOfRangeException>()
+            .Which.ParamName.Should().Be("UsdoServerTimeout");
+        Open(new CanOpenFdNodeOptions { MaxUsdoServerTransfers = 0 }).Should().Throw<ArgumentOutOfRangeException>()
+            .Which.ParamName.Should().Be("MaxUsdoServerTransfers");
+        Open(new CanOpenFdNodeOptions { MaxUsdoTransferBytes = 0 }).Should().Throw<ArgumentOutOfRangeException>()
+            .Which.ParamName.Should().Be("MaxUsdoTransferBytes");
+        using var smallest = new Rig(new CanOpenFdNodeOptions { MaxUsdoServerTransfers = 1, MaxUsdoTransferBytes = 1 });
+
+        static Action Open(CanOpenFdNodeOptions options) => () => new Rig(options).Dispose();
+    }
+
+    // On an actor the device shares, the time-out of a transfer it served is still due after the
+    // disposal. Nothing is sent for it then.
+    [Fact]
+    public async Task The_Time_Out_Of_A_Served_Transfer_That_Is_Due_After_The_Disposal_Sends_Nothing()
     {
         using var rig = new Rig();
         rig.Node.ObjectDictionary.AddDomain(0x2001, 0x00, new byte[57]);
-        rig.Node.ObjectDictionary.AddDomain(0x2002, 0x00, new byte[56]);
         await rig.UpAsync();
-
         await rig.ReceiveAsync(0x600u + Server, "0A1107000120");
-        await rig.ReceiveAsync(0x600u + Server, "0A1108000220");
+        (await rig.Node.UsdoServedForTestsAsync()).Should().Be(1);
+        int sent = rig.Usdo().Length;
 
-        rig.Usdo().Should().Equal(
-            (Responses, "057F07000120" + "60"),
-            (Responses, "053108000220" + "0F38" + new string('0', 112)));
+        rig.Node.Dispose();
+        await rig.Clock.AdvanceAsync(TimeSpan.FromSeconds(5));
+        await rig.Clock.SettleAsync();
+
+        rig.Usdo().Should().HaveCount(sent);
     }
 
     // ---- A bus that fails ----
