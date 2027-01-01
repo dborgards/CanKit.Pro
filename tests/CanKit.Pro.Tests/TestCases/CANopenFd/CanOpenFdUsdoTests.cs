@@ -824,6 +824,51 @@ public class CanOpenFdUsdoTests
         (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
     }
 
+    // A time-out brings in what the bus holds, and the application disposes the device in the
+    // handler of an event that is among it, here the change of the NMT state. The time-out is
+    // handled behind that, for a device that is gone: it sends no abort for the transfer it
+    // served, none for the segmented transfer it had requested, and reports nothing.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_Time_Out_Handled_After_The_Device_Was_Disposed_On_The_Way_Sends_Nothing(bool served)
+    {
+        using var rig = new Rig(parkReader: true);
+        try
+        {
+            rig.Node.ObjectDictionary.AddDomain(0x2001, 0x00, new byte[130]);
+            rig.Node.ReaderShutdownTimeout = TimeSpan.FromMilliseconds(20);
+            await rig.UpAsync();
+            // Nobody reads for the device but its time-outs: the first one brings in the request
+            // it serves, or the first response of the upload it requested.
+            _ = rig.Service.Subscription.Enqueue(served
+                ? Frame(0x600u + Server, "0A1107000120", 1)
+                : Frame(0x580u + Server, "0A3201010020" + "0A00" + "82000000", 1));
+            var own = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(50));
+            await SettleAsync(rig.Node);
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(50));
+            await SettleAsync(rig.Node);
+            (await rig.Node.UsdoServedForTestsAsync()).Should().Be(served ? 1 : 0);
+            (await rig.Node.UsdoWaitingForTestsAsync()).Should().Be(served ? 0 : 1);
+            int sent = rig.Usdo().Length;
+
+            rig.Node.NmtStateChanged += (_, _) => rig.Node.Dispose();
+            _ = rig.Service.Subscription.Enqueue(Frame(0x000, "010A", rig.Clock.Elapsed.Ticks));
+            await rig.Clock.AdvanceAsync(served ? TimeSpan.FromSeconds(5) : TimeSpan.FromMilliseconds(50));
+            await rig.Clock.SettleAsync();
+
+            rig.Node.State.Should().Be(NmtState.Operational, "the command was brought in, and its handler disposed the device");
+            rig.Usdo().Should().HaveCount(sent);
+            rig.Reported.Should().BeEmpty();
+            await Guarded(() => own).Should().ThrowAsync<Exception>();
+        }
+        finally
+        {
+            // The parked reader ends only when it is let go.
+            rig.Service.Subscription.Release.TrySetResult(true);
+        }
+    }
+
     // The server arms a time-out for each part it waits for. The one of an earlier wait is gone
     // when the next begins, and none is left when the transfer is over.
     [Fact]
