@@ -578,10 +578,15 @@ public class CanOpenFdNodeTests
         await node.ReaderForTests.WaitAsync(Guard);
     }
 
-    // The reader is held inside a read, and let go only by the disposal itself, at the point where
-    // it begins to wait for the reader. With a wait that has no end, the disposal returns when the
-    // reader has ended; one that did not wait would return while the reader is still held, or
-    // never let it go at all. No interval of time is involved.
+    // The reader is held inside a read and is let go by the disposal itself, at the point where it
+    // begins to wait for the reader; then it is held a second time, until the test lets it go. So
+    // when the second hold is reached, the disposal is past that point and has nothing left to
+    // wait for but the reader.
+    //
+    // What the test asserts about time is one thing only, and it cannot fail for a disposal that
+    // waits: such a disposal does not end while the reader is held, however long the host takes.
+    // The interval bounds how long a disposal that does not wait is given to show itself; on a
+    // host that stalls for longer, that defect would go unnoticed here, and nothing would fail.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -590,28 +595,42 @@ public class CanOpenFdNodeTests
         using var service = Bus([]);
         using var node = new CanOpenFdNode(service, Id) { ReaderShutdownTimeout = Timeout.InfiniteTimeSpan };
         await node.StartAsync().WaitAsync(Guard);
-        using var reading = new ManualResetEventSlim();
+        using var first = new ManualResetEventSlim();
+        using var joining = new ManualResetEventSlim();
+        using var second = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
+        int reads = 0;
         service.Subscription.BeforeRead = () =>
         {
-            reading.Set();
-            release.Wait(Guard).Should().BeTrue("the disposal lets the reader go on");
+            if (Interlocked.Increment(ref reads) == 1)
+            {
+                first.Set();
+                joining.Wait(Guard).Should().BeTrue("the disposal lets the reader go on");
+            }
+            else
+            {
+                second.Set();
+                release.Wait(Guard).Should().BeTrue("the test lets the reader go on");
+            }
         };
         _ = service.Subscription.Enqueue(Received(CanFrameType.CanFd, 0x000, FrameFlags.None, 0x80, Id));
-        reading.Wait(Guard).Should().BeTrue("the reader has begun to read");
-        node.BeforeReaderJoinForTests = release.Set;
+        first.Wait(Guard).Should().BeTrue("the reader has begun to read");
+        node.BeforeReaderJoinForTests = joining.Set;
 
+        var disposal = asynchronous ? node.DisposeAsync().AsTask() : Task.Run(node.Dispose);
         try
         {
-            if (asynchronous) await node.DisposeAsync().AsTask().WaitAsync(Guard);
-            else await Task.Run(node.Dispose).WaitAsync(Guard);
-
-            node.ReaderForTests.IsCompleted.Should().BeTrue("the disposal returns when the reader has ended");
+            second.Wait(Guard).Should().BeTrue("the disposal has begun to wait and let the reader on");
+            (await Task.WhenAny(disposal, Task.Delay(TimeSpan.FromMilliseconds(100)))).Should().NotBeSameAs(disposal,
+                "the reader has not ended");
         }
         finally
         {
             release.Set();
         }
+
+        await disposal.WaitAsync(Guard);
+        node.ReaderForTests.IsCompleted.Should().BeTrue("the disposal returns when the reader has ended");
     }
 
     [Fact]
@@ -1007,6 +1026,49 @@ public class CanOpenFdNodeTests
 
         // Nothing is raised for a disposed device, not even the rest of a report under way.
         Volatile.Read(ref behind).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_Handler_That_Disposes_The_Device_Ends_The_Notification_For_The_Handlers_Behind_It()
+    {
+        using var clock = new VirtualClock();
+        using var service = Bus([]);
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, clock.NewActor());
+        await node.StartAsync().WaitAsync(Guard);
+        int behind = 0;
+        node.NmtStateChanged += (_, _) => node.Dispose();
+        node.NmtStateChanged += (_, _) => Interlocked.Increment(ref behind);
+
+        // The command is carried out and the first handler disposes the device while it is told.
+        await node.ApplyNmtCommandAsync(NmtCommand.Start);
+        await clock.SettleAsync();
+
+        node.State.Should().Be(NmtState.Operational);
+        Volatile.Read(ref behind).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_Request_That_Waits_For_Its_Turn_When_The_Device_Is_Disposed_Is_Not_Sent()
+    {
+        using var clock = new VirtualClock();
+        var bus = new HeldBus();
+        using var service = bus.Service;
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, clock.NewActor());
+        await node.StartAsync().WaitAsync(Guard);
+
+        var first = node.SendNmtCommandAsync(NmtCommand.Start, 0x0B);
+        var waiting = node.SendNmtCommandAsync(NmtCommand.Stop, 0x0B);
+        await bus.NextAsync();
+        node.Dispose();
+        await node.ReaderForTests.WaitAsync(Guard);
+
+        // The first ends with the device. The second never had its turn.
+        bus.Answer(confirmation => confirmation.TrySetCanceled());
+        var firstEnded = () => first.WaitAsync(Guard);
+        (await firstEnded.Should().ThrowAsync<ObjectDisposedException>()).Which.ObjectName.Should().Be(nameof(CanOpenFdNode));
+        var waitingEnded = () => waiting.WaitAsync(Guard);
+        (await waitingEnded.Should().ThrowAsync<ObjectDisposedException>()).Which.ObjectName.Should().Be(nameof(CanOpenFdNode));
+        bus.Sent().Should().Equal("010B");
     }
 
     // ---- Requests that overlap ----

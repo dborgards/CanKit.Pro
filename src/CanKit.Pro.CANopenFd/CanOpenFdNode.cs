@@ -31,7 +31,7 @@ namespace CanKit.Pro.CANopenFd;
 /// does for the classical node.
 /// </para>
 /// </remarks>
-public sealed class CanOpenFdNode : ICanOpenFdNode
+internal sealed class CanOpenFdNode : ICanOpenFdNode
 {
     private const byte StartRemoteNode = 0x01, StopRemoteNode = 0x02, EnterPreOperational = 0x80,
         ResetApplication = 0x81, ResetCommunication = 0x82;
@@ -73,18 +73,8 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
     private int _started;
     private int _disposed;
 
-    /// <summary>
-    /// Opens a CANopen FD device on <paramref name="service"/>. It is switched on by
-    /// <see cref="StartAsync"/>, after the handlers of its events are in place.
-    /// </summary>
-    /// <param name="service">The bus service the device sends and receives on.</param>
-    /// <param name="nodeId">The node-ID, 01h to 7Fh.</param>
-    /// <param name="options">Settings; the defaults when <see langword="null"/>.</param>
-    /// <param name="leaveOpen"><see langword="false"/> to dispose <paramref name="service"/> with the
-    /// device. A device that could not be opened has taken nothing over: the service stays open and
-    /// with the caller.</param>
-    /// <exception cref="ArgumentOutOfRangeException">The node-ID or a setting is out of range.</exception>
-    public CanOpenFdNode(ICanBusService service, byte nodeId, CanOpenFdNodeOptions? options = null, bool leaveOpen = true)
+    // Opened through CanOpenFd.OpenNode. Tests open it with the defaults here.
+    internal CanOpenFdNode(ICanBusService service, byte nodeId, CanOpenFdNodeOptions? options = null, bool leaveOpen = true)
         : this(service, nodeId, options ?? new CanOpenFdNodeOptions(), ownsService: !leaveOpen, actor: null)
     {
     }
@@ -121,7 +111,7 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    /// <summary>The settings the device was opened with.</summary>
+    /// <inheritdoc />
     public CanOpenFdNodeOptions Options { get; }
 
     /// <inheritdoc />
@@ -218,6 +208,8 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
         try
         {
             await Ended(previous).ConfigureAwait(false);
+            // Disposed while it waited for its turn: nothing of the device is touched any more.
+            ThrowIfDisposed();
 
             // Ended by the caller's token or by the disposal of the device, whichever comes first:
             // a request that is with the bus does not outlive the device on a service it shares.
@@ -334,6 +326,9 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
         // A request can follow the boot-up message faster than its confirmation gets here. What
         // the bus service took no earlier than it handed the boot-up message over was sent to a
         // device that had announced itself, and is carried out now, in the order of its arrival.
+        // The instant of the hand-over and not the later one after the driver's call: the bus
+        // service stamps a fast answer before that one, and a request that is lost leaves the
+        // device in pre-operational for good, while one carried out a frame early does no harm.
         // A service that does not say when it handed the message over leaves nothing to compare
         // with, and the request is one from initialization; so is one without an instant, zero.
         foreach (var (data, arrival) in early)
@@ -396,6 +391,9 @@ public sealed class CanOpenFdNode : ICanOpenFdNode
         // One subscriber at a time: one that throws is reported and keeps nothing from the others.
         foreach (var subscriber in handlers.GetInvocationList())
         {
+            // Asked before each: a handler may have disposed the device, and nothing is raised for
+            // a disposed one.
+            if (Volatile.Read(ref _disposed) != 0) return;
             Call((EventHandler<NmtState>)subscriber, state, reported: true);
         }
     }

@@ -8,16 +8,17 @@ stands. Until then its API can change with every pull request.
 
 ## What is there
 
-- `CanOpenFdNode`: a CANopen FD device on a CAN FD bus. It runs the NMT state machine of clause
-  5.4.3, sends its boot-up message, obeys the NMT service as an NMT server, and can request it as
-  an NMT manager (`SendNmtCommandAsync`), with a local service for its own state
-  (`ApplyNmtCommandAsync`). `StartAsync` switches it on and ends when it is in pre-operational.
+- `CanOpenFd.OpenNode` opens an `ICanOpenFdNode`: a CANopen FD device on a CAN FD bus. It runs
+  the NMT state machine of clause 5.4.3, sends its boot-up message, obeys the NMT service as an
+  NMT server, and can request it as an NMT manager (`SendNmtCommandAsync`), with a local service
+  for its own state (`ApplyNmtCommandAsync`). `StartAsync` switches it on and ends when it is in
+  pre-operational.
 
 Everything it sends is a CAN FD frame in base format; classical frames are neither sent nor
 taken (clause 7.2).
 
 ```csharp
-using var node = new CanOpenFdNode(service, nodeId: 0x0A);
+using var node = CanOpenFd.OpenNode(service, nodeId: 0x0A);   // or on an ICanBus of its own
 node.NmtStateChanged += (_, state) => Console.WriteLine(state);
 await node.StartAsync();                        // boot-up message, then pre-operational
 

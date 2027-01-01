@@ -1382,8 +1382,8 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   and the multiplexed PDO are gone, and the NMT state machine waits for the confirmed boot-up
   message. `CanKit.Pro.CANopen` is one node class of about 34,000 lines around CiA 301; a second
   wire format inside it would put a mode switch in front of every service.
-- **Decision:** A package `CanKit.Pro.CANopenFd` with a node of its own (`CanOpenFdNode`,
-  `ICanOpenFdNode`). It references `CanKit.Pro.CANopen` for what the two share by definition, the
+- **Decision:** A package `CanKit.Pro.CANopenFd` with a node of its own (`ICanOpenFdNode`,
+  opened by `CanOpenFd.OpenNode`, NFR-010). It references `CanKit.Pro.CANopen` for what the two share by definition, the
   NMT state and command types now and the object dictionary later, and uses no internals of it.
   Each service is built with both of its roles. The package grows slice by slice in `main` and is
   not packed until the scope agreed on #788 stands (`IsPackable` false), so no release carries a

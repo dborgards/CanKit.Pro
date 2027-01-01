@@ -1384,8 +1384,8 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   Node Guarding und das gemultiplexte PDO entfallen, und die NMT-Zustandsmaschine wartet auf die
   bestätigte Boot-up-Nachricht. `CanKit.Pro.CANopen` ist eine Knotenklasse von rund 34.000 Zeilen
   um die CiA 301; ein zweites Busformat darin setzte vor jeden Dienst eine Betriebsartenweiche.
-- **Entscheidung:** ein Paket `CanKit.Pro.CANopenFd` mit eigenem Knoten (`CanOpenFdNode`,
-  `ICanOpenFdNode`). Es referenziert `CanKit.Pro.CANopen` für das, was beide per Definition teilen,
+- **Entscheidung:** ein Paket `CanKit.Pro.CANopenFd` mit eigenem Knoten (`ICanOpenFdNode`,
+  geöffnet über `CanOpenFd.OpenNode`, NFR-010). Es referenziert `CanKit.Pro.CANopen` für das, was beide per Definition teilen,
   jetzt die Typen für NMT-Zustand und -Kommando, später das Objektverzeichnis, und nutzt keine
   Interna davon. Jeder Dienst entsteht mit beiden Rollen. Das Paket wächst scheibenweise in `main`
   und wird erst gepackt, wenn der in #788 vereinbarte Umfang steht (`IsPackable` false); damit trägt

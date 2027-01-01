@@ -8,7 +8,7 @@ namespace CanKit.Pro.CANopenFd;
 
 /// <summary>
 /// A CANopen FD device after CiA 1301 v1.1.0: an NMT server, and an NMT manager where the
-/// application uses it as one.
+/// application uses it as one. Opened by <see cref="CanOpenFd"/>.
 /// </summary>
 public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
 {
@@ -17,6 +17,9 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
 
     /// <summary>The network-ID of the device, 00h to 7Fh.</summary>
     byte NetworkId { get; }
+
+    /// <summary>The settings the device was opened with.</summary>
+    CanOpenFdNodeOptions Options { get; }
 
     /// <summary>
     /// The NMT state (§5.4.3). <see cref="NmtState.Initializing"/> stands for both sub-states of
@@ -106,8 +109,10 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// and on many buses that includes its own: an adapter that hands back what the host sends,
     /// marked as an echo or not, hands back this request too, and the device cannot and need not
     /// tell it from the request of another device. So on such a bus a request for all devices
-    /// reaches this device through the bus, once, where it stands among the requests of others,
-    /// shortly after the task has ended. On a bus that hands nothing back it does not reach this
+    /// reaches this device through the bus, once, where it stands among the requests of others.
+    /// The device handles it at about the time the task ends, before or after: a handler of
+    /// <see cref="NmtStateChanged"/> that is to hear the change has to be in place before the
+    /// request is made. On a bus that hands nothing back it does not reach this
     /// device at all, and the application calls <see cref="ApplyNmtCommandAsync"/> for it. Which
     /// kind a bus is depends on the adapter and its work mode, and the bus service does not say
     /// it reliably; doing both on a bus that hands frames back carries a reset out twice.
