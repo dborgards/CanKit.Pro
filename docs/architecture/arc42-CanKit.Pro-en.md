@@ -1384,7 +1384,10 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   wire format inside it would put a mode switch in front of every service.
 - **Decision:** A package `CanKit.Pro.CANopenFd` with a node of its own (`ICanOpenFdNode`,
   opened by `CanOpenFd.OpenNode`, NFR-010). It references `CanKit.Pro.CANopen` for what the two share by definition, the
-  NMT state and command types now and the object dictionary later, and uses no internals of it.
+  NMT state and command types and the object dictionary. For the dictionary it is a friend assembly
+  of that package (`InternalsVisibleTo`, as `CanKit.Pro.CANopen.Cia510` is): a server has to verify
+  a write and store it in one transaction of the dictionary, and the transaction is not public
+  (decided on #805). It uses no other internal of the classical node.
   Each service is built with both of its roles. The package grows slice by slice in `main` and is
   not packed until the scope agreed on #788 stands (`IsPackable` false), so no release carries a
   half-built API and its surface is not yet under the API approval. Every slice comes with a
@@ -1400,11 +1403,11 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   client for the expedited transfers in unicast (FR-COFD-005, FR-COFD-006). The heartbeat counts
   on the actor's clock, which `CanKit.Pro.Actor` opens to this package as it does to the other
   protocol layers; that is the actor's seam and no internal of `CanKit.Pro.CANopen`. The USDO
-  server reads and writes the `ObjectDictionary` of `CanKit.Pro.CANopen` through its public
-  members, and the abort codes of USDO are the package's own (`UsdoAbortCode`); the validation
-  of the communication objects, which the classical node hangs into the dictionary with SDO
-  abort codes, is decided with the slice that brings those objects. The slices that follow are
-  listed on #788.
+  server reads and writes the `ObjectDictionary` of `CanKit.Pro.CANopen` and verifies a download
+  inside a transaction of it, so that the data element it verified is the one it writes. The
+  abort codes of USDO are the package's own (`UsdoAbortCode`); how the communication objects are
+  validated, which the classical node hangs into the dictionary with SDO abort codes, is decided
+  with the slice that brings those objects. The slices that follow are listed on #788.
 
 ---
 
