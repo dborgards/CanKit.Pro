@@ -1,0 +1,532 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using AwesomeAssertions;
+using CanKit.Abstractions.API.Can.Definitions;
+using CanKit.Abstractions.API.Common.Definitions;
+using CanKit.Pro.Actor;
+using CanKit.Pro.CANopen;
+using CanKit.Pro.CANopen.Nmt;
+using CanKit.Pro.CANopenFd;
+using CanKit.Pro.RawCan;
+using CanKit.Pro.Tests.Infrastructure;
+using CanKit.Pro.Tests.TestCases.CANopen.Lss;
+using Xunit;
+
+namespace CanKit.Pro.Tests.TestCases.CANopenFd;
+
+// FR-COFD-005, FR-COFD-006. What the USDO registers of the replay contract do not reach: what the
+// calls hand to the application, what becomes of a transfer when the bus fails, and what is left
+// of server and client when the device is disposed. No test here waits for time: the device runs
+// on a clock the test moves, or the test waits for a signal under a hang guard.
+public class CanOpenFdUsdoTests
+{
+    private const byte Id = 0x0A, Server = 0x05;
+    private const uint Requests = 0x600u + Id, Responses = 0x580u + Id;
+
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
+
+    private static readonly TxConfirmation Confirmed = new() { Confirmed = true, IsApproximated = true };
+
+    private static byte[] Bytes(string hex) => [.. Enumerable.Range(0, hex.Length / 2).Select(at => Convert.ToByte(hex.Substring(at * 2, 2), 16))];
+
+    private static string Hex(byte[] data) => BitConverter.ToString(data).Replace("-", "");
+
+    private static CanFrameEvent Frame(uint canId, string data) =>
+        new(new CanFrameView(CanFrameType.CanFd, (int)canId, Bytes(data), FrameFlags.None), false, TimeSpan.Zero, 1);
+
+    private static async Task SettleAsync(CanOpenFdNode node, int held = 0)
+    {
+        using var guard = new CancellationTokenSource(Guard);
+        await node.SettleForTestsAsync(() => held, guard.Token);
+    }
+
+    // A device on a clock the test moves, and what it hands to a bus that confirms everything
+    // unless the test has it answer otherwise.
+    private sealed class Rig : IDisposable
+    {
+        internal readonly VirtualClock Clock = new();
+        internal readonly LssTestService Service = new();
+        internal readonly ProtocolActor Actor;
+        internal readonly CanOpenFdNode Node;
+        internal readonly List<(uint Id, string Data)> Sent = new();
+        internal readonly List<Exception> Reported = new();
+        private readonly List<ManualResetEventSlim> _gates = new();
+
+        // What the bus answers a USDO frame of the device with. The boot-up message is confirmed.
+        internal Func<Task<TxConfirmation>>? Answer;
+
+        internal Rig(CanOpenFdNodeOptions? options = null)
+        {
+            Service.Send = frame =>
+            {
+                uint id = (uint)frame.ID;
+                lock (Sent) Sent.Add((id, Hex(frame.Data.ToArray())));
+                return id > 0x700 ? Task.FromResult(Confirmed) : Answer?.Invoke() ?? Task.FromResult(Confirmed);
+            };
+            Actor = Clock.NewActor();
+            Node = new CanOpenFdNode(Service, Id, options ?? new CanOpenFdNodeOptions(), ownsService: false, Actor);
+            Node.ObjectDictionary.AddU32(0x2000, 0x01, 0x12345678);
+            Node.BackgroundExceptionOccurred += (_, error) => { lock (Reported) Reported.Add(error); };
+        }
+
+        // The USDO frames the device handed to the bus.
+        internal (uint Id, string Data)[] Usdo()
+        {
+            lock (Sent) return [.. Sent.Where(static frame => frame.Id < 0x700)];
+        }
+
+        internal async Task UpAsync()
+        {
+            _ = Node.StartAsync();
+            await SettleAsync(Node);
+            Node.State.Should().Be(NmtState.PreOperational);
+        }
+
+        internal async Task ReceiveAsync(uint canId, string data, int held = 0)
+        {
+            await Service.Subscription.Enqueue(Frame(canId, data)).WaitAsync(Guard);
+            await SettleAsync(Node, held);
+        }
+
+        // Holds the actor up until the returned gate is set: what arrives meanwhile queues there.
+        // The gate is the rig's to dispose: the actor is still in its wait when the test sets it.
+        internal ManualResetEventSlim HoldActor()
+        {
+            var gate = new ManualResetEventSlim();
+            _gates.Add(gate);
+            using var blocked = new ManualResetEventSlim();
+            Actor.Post(() =>
+            {
+                blocked.Set();
+                gate.Wait(Guard).Should().BeTrue("the test lets the actor go on");
+            });
+            blocked.Wait(Guard).Should().BeTrue("the actor has taken the blocking work");
+            return gate;
+        }
+
+        public void Dispose()
+        {
+            Node.Dispose();
+            Service.Dispose();
+            Clock.Dispose();
+            foreach (var gate in _gates) gate.Dispose();
+        }
+    }
+
+    // A call that is expected to fail, under the hang guard: one that does not fail waits for a
+    // response nobody sends.
+    private static Func<Task> Guarded(Func<Task> call) => () => call().WaitAsync(Guard);
+
+    // ---- The options and the types ----
+
+    [Fact]
+    public void By_Default_A_Client_Waits_One_Second_For_A_Response()
+    {
+        new CanOpenFdNodeOptions().UsdoResponseTimeout.Should().Be(TimeSpan.FromSeconds(1));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(2147483648.0)]
+    public void A_Response_Time_Out_Outside_Its_Range_Is_Refused_When_The_Device_Is_Opened(double milliseconds)
+    {
+        using var service = new LssTestService();
+        var options = new CanOpenFdNodeOptions { UsdoResponseTimeout = TimeSpan.FromMilliseconds(milliseconds) };
+
+        var open = () => CanOpenFd.OpenNode(service, Id, options);
+
+        open.Should().Throw<ArgumentOutOfRangeException>().Which.ParamName.Should().Be(nameof(CanOpenFdNodeOptions.UsdoResponseTimeout));
+    }
+
+    [Fact]
+    public async Task The_Longest_Response_Time_Out_Is_Taken_And_A_Longer_One_Of_The_Call_Refused()
+    {
+        using var rig = new Rig(new CanOpenFdNodeOptions { UsdoResponseTimeout = TimeSpan.FromMilliseconds(int.MaxValue) });
+        await rig.UpAsync();
+
+        var refused = Guarded(() => rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(2147483648.0)));
+
+        (await refused.Should().ThrowAsync<ArgumentOutOfRangeException>()).Which.ParamName.Should().Be("timeout");
+        rig.Usdo().Should().BeEmpty();
+        // And the longest one is a time-out like any other: the request leaves, and waits.
+        var longest = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(int.MaxValue));
+        await SettleAsync(rig.Node);
+        rig.Usdo().Should().Equal((Requests, "051101010020"));
+        (await rig.Actor.NextTimerDelayAsync()).Should().Be(TimeSpan.FromMilliseconds(int.MaxValue));
+        await rig.ReceiveAsync(0x580u + Server, "0A3101010020" + "0704" + "78563412");
+        (await longest.WaitAsync(Guard)).RawDataType.Should().Be(0x07);
+    }
+
+    [Fact]
+    public void An_Abort_Says_Who_Aborted_What_And_Why()
+    {
+        var byServer = new UsdoAbortException(Server, 0x1018, 0x04, UsdoAbortCode.SubIndexDoesNotExist, byServer: true);
+        var byClient = new UsdoAbortException(Server, 0x1018, 0x04, UsdoAbortCode.UnexpectedMultiplexer, byServer: false);
+
+        byServer.ServerNodeId.Should().Be(Server);
+        byServer.Index.Should().Be(0x1018);
+        byServer.SubIndex.Should().Be(0x04);
+        byServer.Code.Should().Be(UsdoAbortCode.SubIndexDoesNotExist);
+        byServer.ByServer.Should().BeTrue();
+        byServer.Message.Should().Contain("1018h").And.Contain("sub-index 04h").And.Contain("node 05h").And.Contain("by the server").And.Contain("34h");
+        byClient.ByServer.Should().BeFalse();
+        byClient.Message.Should().Contain("by the client").And.Contain("1Fh");
+    }
+
+    [Theory]
+    [InlineData(0x34, UsdoAbortCode.SubIndexDoesNotExist)]
+    [InlineData(0x10, UsdoAbortCode.Unknown)]
+    [InlineData(0x1E, UsdoAbortCode.UnexpectedLength)]
+    [InlineData(0x70, UsdoAbortCode.ServerBusy)]
+    public void An_Abort_Code_Has_The_Value_Of_Table_31(byte onTheBus, UsdoAbortCode code)
+    {
+        ((byte)code).Should().Be(onTheBus);
+    }
+
+    // ---- What the calls hand to the application ----
+
+    [Fact]
+    public async Task An_Upload_Hands_Over_The_Data_And_The_Data_Type_The_Server_Indicated()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+
+        var typed = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        await SettleAsync(rig.Node);
+        await rig.ReceiveAsync(0x580u + Server, "0A3101010020" + "0704" + "78563412");
+        var untyped = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x02);
+        await SettleAsync(rig.Node);
+        await rig.ReceiveAsync(0x580u + Server, "0A3102020020" + "0002" + "AABB" + "0000");
+
+        var first = await typed.WaitAsync(Guard);
+        first.DataType.Should().Be(OdDataType.Unsigned32);
+        first.RawDataType.Should().Be(0x07);
+        first.Data.ToArray().Should().Equal(0x78, 0x56, 0x34, 0x12);
+        var second = await untyped.WaitAsync(Guard);
+        second.DataType.Should().BeNull();
+        second.RawDataType.Should().Be(0x00);
+        second.Data.ToArray().Should().Equal(0xAA, 0xBB);
+    }
+
+    [Fact]
+    public async Task An_Abort_Reaches_The_Application_With_Server_Multiplexer_And_Code()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x1018, 0x04);
+        await SettleAsync(rig.Node);
+        await rig.ReceiveAsync(0x580u + Server, "0A7F01041810" + "34");
+
+        var aborted = (await FluentActions.Awaiting(() => upload.WaitAsync(Guard)).Should().ThrowAsync<UsdoAbortException>()).Which;
+        aborted.ServerNodeId.Should().Be(Server);
+        aborted.Index.Should().Be(0x1018);
+        aborted.SubIndex.Should().Be(0x04);
+        aborted.Code.Should().Be(UsdoAbortCode.SubIndexDoesNotExist);
+        aborted.ByServer.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_Download_Of_More_Than_56_Bytes_Is_Refused_And_Nothing_Is_Sent()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+
+        var download = Guarded(() => rig.Node.UsdoDownloadAsync(Server, 0x2000, 0x01, new byte[57]));
+
+        (await download.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("data");
+        rig.Usdo().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_Download_Indicates_The_Data_Type_It_Is_Given()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+
+        var typed = rig.Node.UsdoDownloadAsync(Server, 0x2000, 0x01, new byte[] { 0xEF, 0xBE }, OdDataType.Unsigned16);
+        await SettleAsync(rig.Node);
+        var boolean = rig.Node.UsdoDownloadAsync(Server, 0x2000, 0x02, new byte[] { 0x01 }, OdDataType.Boolean);
+        await SettleAsync(rig.Node);
+        await rig.ReceiveAsync(0x580u + Server, "0A2101010020");
+        await rig.ReceiveAsync(0x580u + Server, "0A2102020020");
+
+        await typed.WaitAsync(Guard);
+        await boolean.WaitAsync(Guard);
+        // 0001h is reserved in CiA 1301: a BOOLEAN of this library is indicated as no data type.
+        rig.Usdo().Should().Equal(
+            (Requests, "050101010020" + "0602" + "EFBE" + "0000"),
+            (Requests, "050102020020" + "0001" + "01" + "000000"));
+    }
+
+    [Fact]
+    public async Task A_Token_That_Is_Cancelled_Already_Sends_Nothing()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        using var given = new CancellationTokenSource();
+        given.Cancel();
+
+        var upload = Guarded(() => rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, cancellationToken: given.Token));
+
+        await upload.Should().ThrowAsync<OperationCanceledException>();
+        await SettleAsync(rig.Node);
+        rig.Usdo().Should().BeEmpty();
+        (await rig.Node.UsdoWaitingForTestsAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_Cancelled_Transfer_Names_The_Token_Of_The_Caller()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        using var given = new CancellationTokenSource();
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, cancellationToken: given.Token);
+        await SettleAsync(rig.Node);
+
+        given.Cancel();
+
+        var cancelled = (await FluentActions.Awaiting(() => upload.WaitAsync(Guard)).Should().ThrowAsync<OperationCanceledException>()).Which;
+        cancelled.CancellationToken.Should().Be(given.Token);
+        (await rig.Node.UsdoWaitingForTestsAsync()).Should().Be(0);
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull("its time-out went with it");
+    }
+
+    // A transfer can end twice, here by the NMT state and then by its caller, who gave it up
+    // before the actor got to either. In between, the session-ID it had goes to another transfer,
+    // 256 requests later. The second end finds the first transfer gone and leaves the session-ID
+    // to the one that has it now.
+    [Fact]
+    public async Task A_Transfer_That_Ended_Is_Not_Ended_Again_Under_A_Session_Id_Another_Has_By_Then()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        using var given = new CancellationTokenSource();
+        var first = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, cancellationToken: given.Token);
+        await SettleAsync(rig.Node);
+        rig.Usdo().Should().Equal((Requests, "051101010020"));
+
+        var gate = rig.HoldActor();
+        var stopped = rig.Node.ApplyNmtCommandAsync(NmtCommand.Stop);
+        var started = rig.Node.ApplyNmtCommandAsync(NmtCommand.Start);
+        // 02h to FFh, 00h, and then 01h again.
+        var others = Enumerable.Range(0, 255).Select(_ => rig.Node.UsdoUploadAsync(Server, 0x2001, 0x00)).ToArray();
+        var second = rig.Node.UsdoUploadAsync(Server, 0x2002, 0x00);
+        // Behind all of them on the actor: the caller of the first gives it up.
+        given.Cancel();
+        await Guarded(() => first).Should().ThrowAsync<OperationCanceledException>();
+        gate.Set();
+        await stopped.WaitAsync(Guard);
+        await started.WaitAsync(Guard);
+        await SettleAsync(rig.Node);
+
+        rig.Usdo()[^1].Should().Be((Requests, "051101000220"));
+        (await rig.Node.UsdoWaitingForTestsAsync()).Should().Be(256);
+        await rig.ReceiveAsync(0x580u + Server, "0A3101000220" + "0501" + "2A" + "000000");
+        (await second.WaitAsync(Guard)).Data.ToArray().Should().Equal(0x2A);
+        others.Should().AllSatisfy(other => other.IsCompleted.Should().BeFalse());
+        rig.Reported.Should().BeEmpty();
+    }
+
+    // A response can be faster than the confirmation of its request. The confirmation then finds
+    // the transfer over and starts no time-out for it.
+    [Fact]
+    public async Task A_Confirmation_That_Comes_After_The_Response_Starts_No_Time_Out()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var answer = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Answer = () => answer.Task;
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        await SettleAsync(rig.Node, held: 1);
+
+        await rig.ReceiveAsync(0x580u + Server, "0A3101010020" + "0704" + "78563412", held: 1);
+        (await upload.WaitAsync(Guard)).RawDataType.Should().Be(0x07);
+        answer.SetResult(Confirmed);
+        await SettleAsync(rig.Node);
+
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    // ---- What is not there yet ----
+
+    // More than 56 bytes is a segmented transfer (CiA 1301 §8.5.3.3.6), the next slice of #788.
+    // Until then the server says that it cannot hand the value over, and 56 bytes still go.
+    [Fact]
+    public async Task A_Value_Longer_Than_An_Expedited_Transfer_Carries_Is_Not_Read_Yet()
+    {
+        using var rig = new Rig();
+        rig.Node.ObjectDictionary.AddDomain(0x2001, 0x00, new byte[57]);
+        rig.Node.ObjectDictionary.AddDomain(0x2002, 0x00, new byte[56]);
+        await rig.UpAsync();
+
+        await rig.ReceiveAsync(0x600u + Server, "0A1107000120");
+        await rig.ReceiveAsync(0x600u + Server, "0A1108000220");
+
+        rig.Usdo().Should().Equal(
+            (Responses, "057F07000120" + "60"),
+            (Responses, "053108000220" + "0F38" + new string('0', 112)));
+    }
+
+    // ---- A bus that fails ----
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_Request_The_Bus_Fails_Or_Cancels_Ends_The_Transfer_With_That(bool fails)
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var driver = new InvalidOperationException("driver");
+        rig.Answer = () => fails ? Task.FromException<TxConfirmation>(driver) : Task.FromCanceled<TxConfirmation>(new CancellationToken(true));
+
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+
+        if (fails) (await FluentActions.Awaiting(() => upload.WaitAsync(Guard)).Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(driver);
+        else await FluentActions.Awaiting(() => upload.WaitAsync(Guard)).Should().ThrowAsync<TaskCanceledException>();
+        await SettleAsync(rig.Node);
+        (await rig.Node.UsdoWaitingForTestsAsync()).Should().Be(0);
+        (await rig.Actor.NextTimerDelayAsync()).Should().BeNull("no time-out runs for a request that never left");
+        // It is the caller's failure and nobody else's.
+        rig.Reported.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_Response_The_Bus_Fails_Or_Cancels_Is_Reported(bool fails)
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var driver = new InvalidOperationException("driver");
+        rig.Answer = () => fails ? Task.FromException<TxConfirmation>(driver) : Task.FromCanceled<TxConfirmation>(new CancellationToken(true));
+
+        await rig.ReceiveAsync(0x600u + Server, "0A1107010020");
+        await rig.ReceiveAsync(0x600u + Server, "0A1107020020");
+
+        // The response and the abort, each handed to the bus once.
+        rig.Usdo().Should().Equal(
+            (Responses, "053107010020" + "0704" + "78563412"),
+            (Responses, "057F07020020" + "34"));
+        if (fails) rig.Reported.Should().HaveCount(2).And.AllSatisfy(error => error.Should().BeSameAs(driver));
+        else rig.Reported.Should().HaveCount(2).And.AllBeOfType<TaskCanceledException>();
+    }
+
+    // ---- A device that is disposed ----
+
+    [Fact]
+    public async Task A_Transfer_That_Waits_Ends_With_The_Disposal_Of_The_Device()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        var download = rig.Node.UsdoDownloadAsync(Server, 0x2000, 0x01, new byte[] { 0x01 });
+        await SettleAsync(rig.Node);
+
+        rig.Node.Dispose();
+
+        await FluentActions.Awaiting(() => upload.WaitAsync(Guard)).Should().ThrowAsync<ObjectDisposedException>();
+        await FluentActions.Awaiting(() => download.WaitAsync(Guard)).Should().ThrowAsync<ObjectDisposedException>();
+    }
+
+    [Fact]
+    public async Task A_Disposed_Device_Requests_Nothing()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        rig.Node.Dispose();
+
+        await Guarded(() => rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01)).Should().ThrowAsync<ObjectDisposedException>();
+        await Guarded(() => rig.Node.UsdoDownloadAsync(Server, 0x2000, 0x01, new byte[] { 0x01 })).Should().ThrowAsync<ObjectDisposedException>();
+        rig.Usdo().Should().BeEmpty();
+    }
+
+    // The actor the device shares goes on after the disposal, and still does what it was given
+    // before.
+    [Fact]
+    public async Task A_Request_The_Actor_Gets_To_After_The_Disposal_Is_Not_Sent()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var gate = rig.HoldActor();
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        rig.Node.Dispose();
+        gate.Set();
+
+        await FluentActions.Awaiting(() => upload.WaitAsync(Guard)).Should().ThrowAsync<ObjectDisposedException>();
+        await rig.Clock.SettleAsync();
+        rig.Usdo().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_Frame_That_Was_Received_When_The_Device_Was_Disposed_Is_Neither_Answered_Nor_Aborted()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        await SettleAsync(rig.Node);
+        var gate = rig.HoldActor();
+        // A request to the server, a download that would be written, and a response the client
+        // would abort.
+        await rig.Service.Subscription.Enqueue(Frame(0x600u + Server, "0A1107010020")).WaitAsync(Guard);
+        await rig.Service.Subscription.Enqueue(Frame(0x600u + Server, "0A0108010020" + "0704" + "EFBEADDE")).WaitAsync(Guard);
+        await rig.Service.Subscription.Enqueue(Frame(0x580u + Server, "0A2101010020")).WaitAsync(Guard);
+        rig.Node.Dispose();
+        gate.Set();
+        await rig.Clock.SettleAsync();
+
+        await FluentActions.Awaiting(() => upload.WaitAsync(Guard)).Should().ThrowAsync<ObjectDisposedException>();
+        rig.Usdo().Should().Equal((Requests, "051101010020"));
+        rig.Node.ObjectDictionary.ReadUnsigned(0x2000, 0x01).Should().Be(0x12345678);
+        rig.Reported.Should().BeEmpty();
+    }
+
+    // The bus answers the request only after the disposal. On an actor the device shares the end
+    // of the send still gets there, and starts no time-out for a device that is gone; on its own
+    // actor there is nowhere left to get to.
+    [Theory]
+    [InlineData(false, "confirmed")]
+    [InlineData(true, "confirmed")]
+    [InlineData(false, "failed")]
+    [InlineData(true, "failed")]
+    public async Task A_Request_That_Ends_After_The_Disposal_Starts_Nothing_And_Reports_Nothing(bool ownActor, string ending)
+    {
+        using var clock = new VirtualClock();
+        var answer = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var service = new LssTestService();
+        service.Send = frame =>
+        {
+            if ((uint)frame.ID > 0x700) return Task.FromResult(Confirmed);
+            handed.TrySetResult(true);
+            return answer.Task;
+        };
+        var shared = ownActor ? null : clock.NewActor();
+        using var node = new CanOpenFdNode(service, Id, new CanOpenFdNodeOptions(), ownsService: false, shared);
+        var reported = new List<Exception>();
+        node.BackgroundExceptionOccurred += (_, error) => { lock (reported) reported.Add(error); };
+        await node.StartAsync().WaitAsync(Guard);
+        var upload = node.UsdoUploadAsync(Server, 0x2000, 0x01);
+        await handed.Task.WaitAsync(Guard);
+
+        node.Dispose();
+        if (ending == "failed") answer.SetException(new InvalidOperationException("driver"));
+        else answer.SetResult(Confirmed);
+        await clock.SettleAsync();
+        var deadline = DateTime.UtcNow + Guard;
+        while (node.PendingForTests != 0)
+        {
+            (DateTime.UtcNow < deadline).Should().BeTrue("the request's path ends");
+            await Task.Yield();
+        }
+        await clock.SettleAsync();
+
+        await FluentActions.Awaiting(() => upload.WaitAsync(Guard)).Should().ThrowAsync<ObjectDisposedException>();
+        reported.Should().BeEmpty();
+        if (shared is not null) (await shared.NextTimerDelayAsync()).Should().BeNull();
+    }
+}
