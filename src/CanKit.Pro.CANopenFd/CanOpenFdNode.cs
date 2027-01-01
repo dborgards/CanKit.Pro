@@ -503,7 +503,7 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
         long arrival = received.HostArrivalTimestamp;
         if (canId == CanOpenCobId.NmtCommand) _actor.Post(() => OnNmt(data, arrival));
         else if (IsErrorControl(canId)) _actor.Post(() => OnErrorControl((byte)(canId - CanOpenCobId.HeartbeatBase), data));
-        else if (IsOf(canId, UsdoFrame.ClientBase)) _actor.Post(() => OnUsdoRequest((byte)(canId - UsdoFrame.ClientBase), data));
+        else if (IsOf(canId, UsdoFrame.ClientBase)) _actor.Post(() => OnUsdoRequest((byte)(canId - UsdoFrame.ClientBase), data, arrival));
         else _actor.Post(() => OnUsdoResponse((byte)(canId - UsdoFrame.ServerBase), data, arrival));
     }
 

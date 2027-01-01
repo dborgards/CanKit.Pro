@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using CanKit.Pro.Actor;
 using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopenFd.Usdo;
 
@@ -15,7 +16,7 @@ internal sealed partial class CanOpenFdNode
     // and session-ID.
     private readonly Dictionary<int, UsdoServed> _served = new();
 
-    private void OnUsdoRequest(byte client, byte[] field)
+    private void OnUsdoRequest(byte client, byte[] field, long arrival)
     {
         // A frame on 600h + the device's own node-ID is its own request, handed back by the bus,
         // or another device with its node-ID (§8.5.3.1). Neither is a request to this server.
@@ -36,7 +37,7 @@ internal sealed partial class CanOpenFdNode
                 if (running is not null) Drop(running);
                 return;
             case UsdoFrame.UploadSegment or UsdoFrame.DownloadSegment or UsdoFrame.DownloadEnd:
-                OnUsdoSegment(client, session, commandSpecifier, field, running);
+                OnUsdoSegment(client, session, commandSpecifier, field, arrival, running);
                 return;
         }
         // §8.5.3.3.10: index and sub-index 0 where the device cannot tell them.
@@ -126,7 +127,7 @@ internal sealed partial class CanOpenFdNode
 
     // A part of a segmented transfer: the request for a segment of an upload, or a segment of a
     // download, or its last.
-    private void OnUsdoSegment(byte client, byte session, byte commandSpecifier, byte[] field, UsdoServed? served)
+    private void OnUsdoSegment(byte client, byte session, byte commandSpecifier, byte[] field, long arrival, UsdoServed? served)
     {
         if (served is null)
         {
@@ -136,7 +137,12 @@ internal sealed partial class CanOpenFdNode
                 field.Length > 2 ? UsdoAbortCode.SessionUnknown : UsdoAbortCode.UnexpectedLength));
             return;
         }
-        var refused = served.Upload != (commandSpecifier == UsdoFrame.UploadSegment) ? UsdoAbortCode.UnknownCommandSpecifier
+        // A part the bus took after the time for it had passed finds its transfer timed out,
+        // also where the device gets to the part before it gets to the time-out. By the instant
+        // the bus gives: a part that arrived in time and is read late is taken, and one without
+        // an instant cannot be told to be late.
+        var refused = arrival > served.Deadline ? UsdoAbortCode.TimeOut
+            : served.Upload != (commandSpecifier == UsdoFrame.UploadSegment) ? UsdoAbortCode.UnknownCommandSpecifier
             : field.Length < UsdoFrame.SegmentAt ? UsdoAbortCode.UnexpectedLength
             : commandSpecifier switch
             {
@@ -252,7 +258,9 @@ internal sealed partial class CanOpenFdNode
     {
         Unwatch(served);
         int wait = served.Wait;
-        served.Timer = _actor.Schedule(Options.UsdoServerTimeout, () => OnServedDeadline(served, wait));
+        var clock = _actor.TimeSource;
+        served.Deadline = TickMath.DueAt(clock.GetTimestamp(), Options.UsdoServerTimeout, clock.Frequency);
+        served.Timer = _actor.ScheduleAt(served.Deadline, () => OnServedDeadline(served, wait));
     }
 
     // The wait for a part is over: its timer goes, and a time-out that is due for it all the
@@ -352,6 +360,9 @@ internal sealed partial class CanOpenFdNode
         public byte Counter { get; set; }
 
         public IDisposable? Timer { get; set; }
+
+        // Until when the bus may take the next part, as a reading of the actor's clock.
+        public long Deadline { get; set; }
 
         // Counts the waits for a part of the transfer: the one a time-out was armed for is
         // over when this has moved on.
