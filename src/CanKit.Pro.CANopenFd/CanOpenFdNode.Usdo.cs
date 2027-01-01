@@ -243,7 +243,16 @@ internal sealed partial class CanOpenFdNode
             // The time-out is handled all the same: nothing was taken within its time, and
             // nobody is left waiting for a device that reads no more. A device that is disposed
             // has ended what it had itself, and its actor may be gone with it.
-            if (Volatile.Read(ref _disposed) == 0) _actor.Post(then);
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                _actor.Post(() =>
+                {
+                    // Asked again: what was brought in is handled before this, and a handler
+                    // of the application may have disposed the device on the way. Nothing is
+                    // sent and nothing is ended for a device that is gone.
+                    if (Volatile.Read(ref _disposed) == 0) then();
+                });
+            }
         }
     }
 
