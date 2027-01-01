@@ -7,7 +7,8 @@ namespace CanKit.Pro.Tests.TestCases.CANopenFd.Conformance;
 [ReplayCatalog]
 internal static class CanOpenFdRules
 {
-    private const string NmtSrs = "FR-COFD-001", ManagerSrs = "FR-COFD-002", ProducerSrs = "FR-COFD-003", ConsumerSrs = "FR-COFD-004";
+    private const string NmtSrs = "FR-COFD-001", ManagerSrs = "FR-COFD-002", ProducerSrs = "FR-COFD-003", ConsumerSrs = "FR-COFD-004",
+        UsdoServerSrs = "FR-COFD-005", UsdoClientSrs = "FR-COFD-006";
 
     private static ReplayRule S(string id, string clause, string when, string act, string expect, string? excluded = null) =>
         new(id, RuleKind.Normative, "CiA 1301", "1.1.0", clause, "NMT server", when, act, expect, "None", NmtSrs, excluded);
@@ -153,7 +154,8 @@ internal static class CanOpenFdRules
 
     // The heartbeat as its producer: the heartbeat write protocol of clause 8.4.3 with the
     // producer heartbeat time of clause 9.6.20. The time is an option of the device and a call of
-    // the application until the object dictionary is there; the rules name the object all the same.
+    // the application until the device keeps 1017h in its object dictionary; the rules name the
+    // object all the same.
     internal static readonly ReplayRegister HeartbeatProducer = new("cia1301.heartbeat.producer", 1,
     [
         P("FORMAT", "8.4.3 Figure 17 and Table 12, 7.2", "A producer heartbeat time other than 0", "Observe a heartbeat in each of pre-operational, operational and stopped",
@@ -204,7 +206,7 @@ internal static class CanOpenFdRules
 
     // The heartbeat as its consumer: the indication of clause 8.4.2, the heartbeat event of clause
     // 8.4.3 and the consumer heartbeat time of clause 9.6.19. The times are an option of the
-    // device and calls of the application until the object dictionary is there.
+    // device and calls of the application until the device keeps 1016h in its object dictionary.
     internal static readonly ReplayRegister HeartbeatConsumer = new("cia1301.heartbeat.consumer", 1,
     [
         C("INDICATION", "8.4.3 Figure 17 and Table 12", "A communicating state", "Receive a message on 700h + node-ID of another device, with each NMT state, watched or not",
@@ -244,10 +246,10 @@ internal static class CanOpenFdRules
             "The device's own NMT state does not react to the event yet. That comes with the error behaviour slice (#788)"),
         C("ENTRY.DUPLICATE", "9.6.19", "A consumer heartbeat time for a producer in one entry of 1016h", "Write a time for the same producer into another entry",
             "USDO abort code 40h",
-            "There is no object dictionary and no USDO server yet. The application's call names the producer and has one time for each (#788)"),
+            "The device does not keep 1016h in its object dictionary yet; that comes with the communication objects (#788). The application's call names the producer and has one time for each"),
         C("ENTRY.OWN", "9.6.19", "Any state", "Write a consumer heartbeat time for the device's own node-ID by USDO",
             "USDO abort code 40h",
-            "There is no object dictionary and no USDO server yet. The application's call refuses the own node-ID, see P-OWN.WATCH (#788)"),
+            "The device does not keep 1016h in its object dictionary yet; that comes with the communication objects (#788). The application's call refuses the own node-ID, see P-OWN.WATCH"),
 
         CP("P-EXPECTED", "8.4.3 / HeartbeatWatch.Heard", "A producer that has been heard", "Receive heartbeats with the state it indicated last, with another, and with that other one again",
             "Expected is the state the producer indicated last. Another state is indicated once, as occurred with the reason state change, and is the expected one from then on: no event is resolved for it",
@@ -279,5 +281,189 @@ internal static class CanOpenFdRules
             "Refused: power-on sets the times to their power-on values, which are an option of the device"),
         CP("P-ECHO", "8.4.3 / IsCommunicationObject", "A producer that is watched", "Receive its heartbeat marked as sent by this host",
             "A heartbeat like any other: another device on the same bus service sent it"),
+    ]);
+
+    private static ReplayRule U(string id, string clause, string when, string act, string expect, string? excluded = null) =>
+        new(id, RuleKind.Normative, "CiA 1301", "1.1.0", clause, "USDO server", when, act, expect, "None", UsdoServerSrs, excluded);
+
+    private static ReplayRule UP(string id, string clause, string when, string act, string expect, string alternatives = "None") =>
+        new(id, RuleKind.Policy, "CiA 1301", "1.1.0", clause, "USDO server", when, act, expect, alternatives, UsdoServerSrs);
+
+    // USDO as its server, clause 8.5: the upload and the download service in unicast by the
+    // expedited protocols, and the abort. The segmented and the bulk transfers, the broadcast and
+    // the remote access are not part of it yet. CiA 1310-1 v1.0.0, clauses 7.2 and 7.3, is the
+    // map of what a conformance test asks of these protocols.
+    internal static readonly ReplayRegister UsdoServer = new("cia1301.usdo.server", 1,
+    [
+        U("UPLOAD", "8.5.2.3.2, 8.5.3.3.2 Figure 18 and Table 23", "Pre-operational, a data element that can be read",
+            "Receive an upload request for it on 600h + node-ID of a client, addressed to the device",
+            "A frame on 580h + the device's node-ID: the client's node-ID, 31h, the session-ID of the request, the sub-index, the index, the data type, the size, and the data"),
+        U("UPLOAD.TYPE", "8.5.3.3.2 Table 23, 9.5.1 Table 63", "A data element of each data type of fixed length", "Upload it",
+            "The data type field is the low byte of the index of its DEFTYPE, the size its length in bytes"),
+        U("UPLOAD.VARIABLE", "8.5.3.3.2 Table 23", "A data element of a data type of variable length, 0 to 56 bytes long", "Upload it",
+            "The size is the length it has at that moment, and the data that many bytes"),
+        U("DOWNLOAD", "8.5.2.3.3, 8.5.3.3.3 Figure 19 and Table 24", "Pre-operational, a data element that can be written",
+            "Receive a download request for it with its data type and its size",
+            "The value is written, and a frame on 580h + the device's node-ID confirms it: the client's node-ID, 21h, the session-ID of the request, the sub-index and the index"),
+        U("DOWNLOAD.TYPE", "8.5.2.3.3, 8.5.3.3.10 Table 31", "A data element that can be written", "Download to it with the data type of another data element",
+            "The transfer is aborted with 36h and nothing is written"),
+        U("DOWNLOAD.NO-TYPE", "8.5.3.3.3 Table 24", "A data element that can be written", "Download to it with the data type field 00h",
+            "Written: no data type is indicated, so there is none to verify"),
+        U("DOWNLOAD.SIZE", "8.5.2.3.3", "A data element of a data type of fixed length", "Download to it with a size above or below its length",
+            "The transfer is aborted and nothing is written"),
+        U("SESSION", "8.5.3.1", "Any", "Send requests with the session-IDs 00h, FFh and the same one twice",
+            "Each response carries the session-ID of its request. The server of an expedited transfer verifies none"),
+        U("ABORT.FORMAT", "8.5.3.3.10 Figure 28 and Table 32", "A request the server cannot carry out", "Observe its answer",
+            "A frame on 580h + the device's node-ID with seven bytes: the client's node-ID, 7Fh, the session-ID, the sub-index and the index of the request, and the abort code"),
+        U("ABORT.NO-OBJECT", "8.5.3.3.10 Table 31", "No data object at an index", "Upload from it, and download to it", "Aborted with 33h"),
+        U("ABORT.NO-SUB", "8.5.3.3.10 Table 31", "A data object without a certain sub-index", "Upload from that sub-index, and download to it", "Aborted with 34h"),
+        U("ABORT.WRITE-ONLY", "8.5.3.3.10 Table 31", "A data element that can only be written", "Upload it", "Aborted with 31h"),
+        U("ABORT.READ-ONLY", "8.5.3.3.10 Table 31", "A data element that can only be read", "Download to it", "Aborted with 32h, and the value stays"),
+        U("ABORT.CS", "8.5.3.2 Table 22, 8.5.3.3.10 Table 31", "Pre-operational", "Receive a command specifier the table reserves, and one of a server",
+            "Aborted with 13h"),
+        U("ABORT.UNADDRESSED", "8.5.3.3.10", "Pre-operational", "Receive a request too short to carry its index and sub-index",
+            "The abort carries index 0000h and sub-index 00h"),
+        U("PADDING", "7.2, 8.5.3.1", "A data element that can be read and written", "Receive requests whose data field is longer than the protocol, the rest filled with any bytes",
+            "Carried out as without them: what follows the protocol is padding"),
+        U("ADDRESS", "8.5.3.3.2 Table 23, 8.5.3.3.3 Table 24", "Pre-operational", "Receive a request addressed to another node-ID",
+            "Not answered, and nothing is written"),
+        U("CLIENTS", "8.5.3.1", "Pre-operational", "Receive requests of two clients",
+            "Each is answered to its client: the destination of a response is the node-ID its request came from"),
+        U("STATES", "5.4.5 Table 5", "Each of pre-operational, operational and stopped", "Receive a request",
+            "Carried out in pre-operational and in operational. In stopped nothing is answered and nothing is written"),
+        U("INITIALIZATION", "5.4.5 Table 5", "Reset communication, the boot-up message not yet transmitted", "Receive a request",
+            "Nothing is answered and nothing is written"),
+        U("FRAME", "7.2, 8.5.3.1", "Pre-operational", "Receive a request as classical frame, as remote frame and in extended format; then observe responses",
+            "Only a CAN FD frame in base format is a request. A response is one too, with bit rate switching as configured, its data field the shortest a CAN FD frame can have for the payload"),
+        U("BRS", "7.2", "Pre-operational", "Receive a request with bit rate switching, and one without", "Both are carried out alike"),
+        U("SEGMENTED", "8.5.3.1, 8.5.3.3.6, 8.5.3.3.7", "A data element longer than 56 bytes, or a download by the segmented protocol",
+            "Upload it, or request the segmented download", "The segmented transfer, which a server processes even where the expedited one would do",
+            "Not there yet: it is the next slice (#788). Until then a download by it is aborted with 13h like any command specifier the device does not know, and an upload of more than 56 bytes with 60h"),
+        U("PARALLEL", "8.5.3.1", "A transfer to a sub-index in progress", "Request another transfer to the same sub-index",
+            "Aborted with 20h",
+            "An expedited transfer is carried out in one piece, so none is in progress when the next request is handled. It comes with the segmented transfers (#788)"),
+        U("BUSY", "8.5.3.1", "No resources for a further request", "Receive one", "Aborted with 70h",
+            "An expedited transfer holds nothing once it is answered. It comes with the segmented transfers (#788)"),
+        U("BROADCAST", "8.5.3.3.4, 8.5.3.3.5", "Pre-operational", "Receive a request addressed to 00h", "Carried out by every server but the one of the requesting device",
+            "Not there yet: the broadcast is a slice of its own (#788). Until then such a request is not answered"),
+        U("REMOTE", "8.5.3.1 Table 21, 8.5.3.4", "Pre-operational", "Receive a remote request", "Carried out, with the network-IDs of the request turned around in the response",
+            "Not there yet: remote access is a slice of its own (#788). Until then its command specifiers are aborted with 13h"),
+        U("COLLISION.EMCY", "8.5.3.1", "The EMCY write service supported", "Receive a frame on 600h or 580h + the device's own node-ID",
+            "An emergency message with the error code 8160h",
+            "The device has no EMCY write service yet. It comes with the emergency slice (#788); see P-OWN-ID for what the device does with such a frame"),
+
+        UP("P-SIZE.CODE", "8.5.3.3.10 Table 31 / Download", "A data element of a data type of fixed length", "Download to it with its data type, or none, and a size above or below its length",
+            "Aborted with 15h",
+            "37h and 38h, which Table 31 describes as a data type that does not match, with too many or too few bytes. CiA 1310-1 test cases 2.27 and 2.29 take 15h only"),
+        UP("P-LENGTH", "8.5.3.3.10 Table 31 / OnUsdoRequest", "Pre-operational", "Receive a request whose data field ends before the protocol does: in the index, before the size, or before the last byte the size announces",
+            "Aborted with 1Eh, and nothing is written",
+            "15h for a download with fewer data bytes than its size says"),
+        UP("P-ORDER", "8.5.2.3.3 / Download", "A download with several things wrong", "Observe the abort code",
+            "The first of these: the length of the data field, the object, the sub-index, the access, the data type, the size"),
+        UP("P-VARIABLE", "8.5.2.3.3 / Download", "A data element of a data type of variable length", "Download 0 to 56 bytes to it, with its data type",
+            "Written with the length of the request, which the element has from then on",
+            "Refuse more than the element can buffer. The object dictionary of this library gives such an element no bound"),
+        UP("P-BOOLEAN", "8.5.3.3.2 Table 23, 9.5.1 Table 63 / UsdoFrame.DataType", "A data element the dictionary holds as BOOLEAN", "Upload it",
+            "No data type is indicated, 00h: index 0001h is reserved in CiA 1301"),
+        UP("P-OWN-ID", "8.5.3.1 / OnUsdoRequest", "Pre-operational", "Receive a request on 600h + the device's own node-ID, addressed to the device",
+            "Not answered: it is the device's own frame handed back by the bus, or the frame of a device with the same node-ID"),
+        UP("P-ABORT", "8.5.3.3.10 Figure 26 / OnUsdoRequest", "Pre-operational", "Receive the abort of a client",
+            "Nothing is sent and nothing changes: an expedited transfer is over with its response"),
+        UP("P-SHORT", "8.5.3.3 / OnUsdoRequest", "Pre-operational", "Receive a frame on a client's CAN-ID with no data byte, and with one",
+            "Not answered: without destination and command specifier it is not the protocol"),
+        UP("P-ECHO", "8.5.3.1 / IsCommunicationObject", "Pre-operational", "Receive a request marked as sent by this host",
+            "Carried out like any other: another device on the same bus service sent it"),
+        UP("P-UNCONFIRMED", "8.5.2.3 / EmitUsdo", "The bus does not confirm transmissions", "Receive a request",
+            "The response is handed to the bus once and not again. A download is written all the same"),
+    ]);
+
+    private static ReplayRule K(string id, string clause, string when, string act, string expect, string? excluded = null) =>
+        new(id, RuleKind.Normative, "CiA 1301", "1.1.0", clause, "USDO client", when, act, expect, "None", UsdoClientSrs, excluded);
+
+    private static ReplayRule KP(string id, string clause, string when, string act, string expect, string alternatives = "None") =>
+        new(id, RuleKind.Policy, "CiA 1301", "1.1.0", clause, "USDO client", when, act, expect, alternatives, UsdoClientSrs);
+
+    // USDO as its client, clause 8.5: the same services and protocols from the other side, with
+    // the session-ID and the response time-out of clause 8.5.3.1.
+    internal static readonly ReplayRegister UsdoClient = new("cia1301.usdo.client", 1,
+    [
+        K("UPLOAD.REQUEST", "8.5.2.3.2, 8.5.3.3.2 Figure 18 and Table 23", "Pre-operational", "Request an upload from a server",
+            "A frame on 600h + the device's node-ID with six bytes: the server's node-ID, 11h, a session-ID, the sub-index and the index"),
+        K("UPLOAD.CONFIRMATION", "8.5.2.3.2, 8.5.3.3.2 Figure 18 and Table 23", "An upload requested", "Receive the server's response 31h under that session-ID for that index and sub-index",
+            "The transfer ends with the data type and the data of the response, as many bytes as its size says"),
+        K("DOWNLOAD.REQUEST", "8.5.2.3.3, 8.5.3.3.3 Figure 19 and Table 24", "Pre-operational", "Request a download of 0 to 56 bytes, with a data type and without",
+            "A frame on 600h + the device's node-ID: the server's node-ID, 01h, a session-ID, the sub-index, the index, the data type or 00h, the size, and the data"),
+        K("DOWNLOAD.CONFIRMATION", "8.5.2.3.3, 8.5.3.3.3 Figure 19 and Table 24", "A download requested", "Receive the server's response 21h under that session-ID for that index and sub-index",
+            "The transfer ends: the value is written"),
+        K("SESSION.CHANGES", "8.5.3.1", "Pre-operational", "Request several transfers, one after the other and at once",
+            "No two requests in a row carry the same session-ID"),
+        K("SESSION.EQUAL", "8.5.3.1", "A transfer requested", "Receive a response of its server under another session-ID, and one of another server under its session-ID",
+            "Neither is the response: the transfer goes on waiting, and ends with the one that has both"),
+        K("PARALLEL", "8.5.2.1.2", "Pre-operational", "Request several transfers with one server and with two, and receive the responses in another order",
+            "Each transfer ends with its own response"),
+        K("ABORT.INDICATION", "8.5.2.3.4, 8.5.3.3.10 Figure 28 and Table 32", "A transfer requested", "Receive the server's abort under its session-ID",
+            "The transfer ends as aborted by the server, with the abort code"),
+        K("ABORT.FORMAT", "8.5.3.3.10 Figure 26 and Table 32", "A response the client cannot take", "Observe what it sends",
+            "A frame on 600h + the device's node-ID with seven bytes: the server's node-ID, 7Fh, the session-ID, the sub-index and the index of the request, and the abort code"),
+        K("ABORT.MULTIPLEXER", "8.5.3.3.10 Table 31", "A transfer requested", "Receive the response under its session-ID with another index, or another sub-index",
+            "The client aborts with 1Fh, and the transfer ends as aborted by the client"),
+        K("ABORT.CS", "8.5.3.3.10 Table 31", "A transfer requested", "Receive under its session-ID the response of the other service, and a command specifier the table reserves",
+            "The client aborts with 13h, and the transfer ends as aborted by the client"),
+        K("TIMEOUT", "8.5.2.1.5, 8.5.3.1", "A transfer requested, its request confirmed by the bus", "Let the response time-out pass without a response",
+            "The transfer ends as timed out when the time has passed and not before. Nothing is sent for it"),
+        K("TIMEOUT.LATE", "8.5.3.1", "A transfer that timed out", "Receive its response", "Not taken: it changes nothing for the application"),
+        K("PADDING", "7.2, 8.5.3.1", "A transfer requested", "Receive its response with a data field longer than the protocol, the rest filled with any bytes",
+            "Taken as without them"),
+        K("ADDRESS", "8.5.3.3.2 Table 23", "A transfer requested", "Receive the response addressed to another node-ID",
+            "Not the response: the transfer goes on waiting"),
+        K("STATES", "5.4.5 Table 5", "Each of pre-operational, operational and stopped", "Request a transfer",
+            "The request leaves in pre-operational and in operational. In stopped nothing is sent, and the application is told so"),
+        K("INITIALIZATION", "5.4.5 Table 5", "Reset communication, the boot-up message not yet transmitted", "Request a transfer",
+            "Nothing is sent, and the application is told so"),
+        K("FRAME", "7.2, 8.5.3.1", "A transfer requested", "Observe the request, with bit rate switching configured and without; receive the response as classical frame and in extended format, then with bit rate switching",
+            "The request is a CAN FD frame in base format, its data field the shortest a CAN FD frame can have for the payload. Only such a frame is a response, with or without bit rate switching"),
+        K("SEGMENTED", "8.5.3.1 Table 20, 8.5.3.3.6, 8.5.3.3.7", "A value longer than 56 bytes, or a server that answers an upload by the segmented protocol",
+            "Request the transfer", "The segmented transfer",
+            "Not there yet: it is the next slice (#788). Until then a download of more than 56 bytes is refused, and the segmented response to an upload is aborted with 13h like any response the device does not expect"),
+        K("BROADCAST", "8.5.3.1 Table 20, 8.5.3.3.4, 8.5.3.3.5", "Pre-operational", "Request a transfer with all servers",
+            "The request addressed to 00h, and a confirmation for each response within the time-out",
+            "Not there yet: the broadcast is a slice of its own (#788)"),
+
+        KP("P-LATE", "8.5.3.1 / OnUsdoResponse", "A transfer that timed out", "Receive its response",
+            "Nothing is sent for it",
+            "Abort in unicast with 12h, or with 13h. The text allows all three"),
+        KP("P-LENGTH", "8.5.3.3.10 Table 31 / Refused", "A transfer requested", "Receive its response with a data field that ends before the protocol does: in the index, before the size, or before the last byte the size announces",
+            "The client aborts with 1Eh, and the transfer ends as aborted by the client"),
+        KP("P-TIMEOUT.FROM", "8.5.2.1.5 / RequestEnded", "A bus that takes its time to transmit a request, or to confirm that it has", "Let time pass before the confirmation, then after it",
+            "The time-out counts from the instant the bus gives for the transmission, however much later its confirmation gets to the device",
+            "Count from the call: a bus that is slow to take the request would then eat the server's time. Or count from when the confirmation is handled: a response that was late would then pass for one in time"),
+        KP("P-FAST", "8.5.3.1 / OnUsdoResponse", "A bus that confirms a request only after the response has arrived", "Receive the response, then let the bus confirm",
+            "The response waits for the confirmation, which says when the request was on the bus. The transfer ends with it if the bus took it within the time-out from then, and as timed out if not. No time-out runs afterwards. A bus that does not confirm the request and says when its driver had it is held to the same window, and the transfer ends as not transmitted if the response is outside of it; where it says nothing of when, the response is taken"),
+        KP("P-UNCONFIRMED", "8.5.2.3 / RequestEnded", "The bus does not confirm transmissions", "Request a transfer",
+            "The application is told that the request was not transmitted, and the transfer is over: a response that still comes is not taken"),
+        KP("P-CANCEL", "8.5.2.1.2 / ExchangeAsync", "A transfer requested", "Let the application give it up, then receive the response",
+            "The transfer ends as cancelled. Nothing is sent, and the response is not taken",
+            "Send an abort. An expedited transfer is over for the server with its response, so there is nothing left there to abort"),
+        KP("P-LEFT", "5.4.5 Table 5 / EndExchanges", "Transfers requested", "Stop the device, or reset its communication",
+            "Every waiting transfer ends, the application is told that the service is gone, and a response that still comes is not taken"),
+        KP("P-ABORT.SHORT", "8.5.3.3.10 Figure 28 / OnUsdoResponse", "A transfer requested", "Receive an abort under its session-ID without the abort code",
+            "Not the protocol: the transfer goes on waiting"),
+        KP("P-SHORT", "8.5.3.3 / OnUsdoResponse", "A transfer requested", "Receive a frame on its server's CAN-ID with fewer than three data bytes",
+            "Not the protocol: without destination, command specifier and session-ID nothing says whose response it is, and the transfer goes on waiting"),
+        KP("P-ABORT.RESERVED", "8.5.3.3.10 Table 31 / OnUsdoResponse", "A transfer requested", "Receive an abort with a code the table reserves",
+            "The transfer ends as aborted by the server, with that code as it came"),
+        KP("P-SERVER", "8.5.3.3.2 Table 23 / Server", "Pre-operational", "Request a transfer with the device's own node-ID, with node-ID 0 and with one above 7Fh",
+            "Refused, and nothing is sent"),
+        KP("P-OWN-ID", "8.5.3.1 / OnUsdoResponse", "A bus that hands back what the device sends", "Request a transfer, then receive a frame on 580h + the device's own node-ID under its session-ID",
+            "The request that came back changes nothing, and the frame on the device's own server CAN-ID is no response: no transfer is with the device's own node-ID"),
+        KP("P-SESSIONS", "8.5.3.1 / BeginExchange", "So many transfers waiting with one server that every session-ID but the last request's is taken",
+            "Request another with it, and one with another server",
+            "The one with the same server is refused: no session-ID is free for it that differs from the one before. The other leaves"),
+        KP("P-REUSE", "8.5.3.1 / BeginExchange", "A transfer waiting, 255 further requests made and answered", "Request one more with the same server",
+            "It leaves under a session-ID other than the waiting one's"),
+        KP("P-TIMEOUT.RANGE", "8.5.2.1.5 / ResponseTimeout", "Pre-operational", "Request a transfer with a time-out of zero or below",
+            "Refused, and nothing is sent"),
+        KP("P-ECHO", "8.5.3.1 / IsCommunicationObject", "A transfer requested", "Receive the response marked as sent by this host",
+            "Taken like any other: a device on the same bus service sent it"),
     ]);
 }

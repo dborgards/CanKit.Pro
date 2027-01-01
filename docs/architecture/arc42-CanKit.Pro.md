@@ -1386,8 +1386,11 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   um die CiA 301; ein zweites Busformat darin setzte vor jeden Dienst eine Betriebsartenweiche.
 - **Entscheidung:** ein Paket `CanKit.Pro.CANopenFd` mit eigenem Knoten (`ICanOpenFdNode`,
   geöffnet über `CanOpenFd.OpenNode`, NFR-010). Es referenziert `CanKit.Pro.CANopen` für das, was beide per Definition teilen,
-  jetzt die Typen für NMT-Zustand und -Kommando, später das Objektverzeichnis, und nutzt keine
-  Interna davon. Jeder Dienst entsteht mit beiden Rollen. Das Paket wächst scheibenweise in `main`
+  die Typen für NMT-Zustand und -Kommando und das Objektverzeichnis. Für das Verzeichnis ist es
+  Friend-Assembly dieses Pakets (`InternalsVisibleTo`, wie `CanKit.Pro.CANopen.Cia510`): Ein Server
+  muss einen Schreibzugriff in einer Transaktion des Verzeichnisses prüfen und speichern, und die
+  Transaktion ist nicht öffentlich (entschieden in #805). Andere Interna des klassischen Knotens
+  nutzt es nicht. Jeder Dienst entsteht mit beiden Rollen. Das Paket wächst scheibenweise in `main`
   und wird erst gepackt, wenn der in #788 vereinbarte Umfang steht (`IsPackable` false); damit trägt
   kein Release eine halbfertige API, und seine Oberfläche steht noch nicht unter der API-Freigabe.
   Jede Scheibe bringt ein aus der CiA 1301 geschriebenes Register des Replay-Vertrags mit
@@ -1399,11 +1402,17 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   sich wiederholt.
 - **Konsequenzen:** Etwas Struktur wiederholt sich (Reader, Aktor, Dispose). Ein Gerät, das beide
   Protokolle an zwei Bussen spricht, öffnet zwei Knoten.
-- **Status:** In Arbeit. In `main`: NMT mit der Boot-up-Nachricht (FR-COFD-001, FR-COFD-002)
-  und der Heartbeat als Producer und Consumer (FR-COFD-003, FR-COFD-004). Der Heartbeat zählt
+- **Status:** In Arbeit. In `main`: NMT mit der Boot-up-Nachricht (FR-COFD-001, FR-COFD-002),
+  der Heartbeat als Producer und Consumer (FR-COFD-003, FR-COFD-004) und USDO als Server und
+  Client für die Expedited-Transfers im Unicast (FR-COFD-005, FR-COFD-006). Der Heartbeat zählt
   auf der Uhr des Actors, die `CanKit.Pro.Actor` diesem Paket wie den anderen Protokollschichten
-  öffnet; das ist die Nahtstelle des Actors und kein Internum von `CanKit.Pro.CANopen`. Die
-  folgenden Scheiben stehen in #788.
+  öffnet; das ist die Nahtstelle des Actors und kein Internum von `CanKit.Pro.CANopen`. Der
+  USDO-Server liest und schreibt das `ObjectDictionary` aus `CanKit.Pro.CANopen` und prüft einen
+  Download innerhalb einer Transaktion des Verzeichnisses, damit das geprüfte Datenelement
+  dasjenige ist, in das er schreibt. Die Abort-Codes von USDO sind eigene des Pakets
+  (`UsdoAbortCode`); wie die Kommunikationsobjekte validiert werden, was der klassische Knoten
+  mit SDO-Abort-Codes in das Verzeichnis einhängt, wird mit der Scheibe entschieden, die diese
+  Objekte bringt. Die folgenden Scheiben stehen in #788.
 
 ---
 

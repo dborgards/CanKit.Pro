@@ -19,10 +19,11 @@ using CanKit.Pro.Tests.TestCases.CANopen.Lss;
 namespace CanKit.Pro.Tests.TestCases.CANopenFd.Conformance;
 
 // One CANopen FD device on a scripted bus. The script switches the device on, puts frames on the
-// bus, lets the application request the NMT service and set the heartbeat times, decides whether
-// the bus confirms what the device sends, and lets time pass. What the device hands to the bus is
-// an observation, and so is every change of its NMT state, every heartbeat and heartbeat event it
-// indicates, and what a call returns to the application.
+// bus, lets the application request the NMT service, set the heartbeat times, fill the object
+// dictionary and request USDO transfers, decides whether the bus confirms what the device sends,
+// and lets time pass. What the device hands to the bus is an observation, and so is every change
+// of its NMT state, every heartbeat and heartbeat event it indicates, what a call returns to the
+// application, and how a USDO transfer it requested ended.
 //
 // Time is a virtual clock that only Advance moves.
 internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeReplay.Observation>
@@ -36,7 +37,8 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
 
     [DataContract, KnownType(typeof(PowerOn)), KnownType(typeof(Frame)), KnownType(typeof(Request)), KnownType(typeof(Bus)),
         KnownType(typeof(Release)), KnownType(typeof(Confirm)), KnownType(typeof(Advance)), KnownType(typeof(Probe)), KnownType(typeof(Local)),
-        KnownType(typeof(Producer)), KnownType(typeof(Consumer))]
+        KnownType(typeof(Producer)), KnownType(typeof(Consumer)), KnownType(typeof(Entry)), KnownType(typeof(Look)),
+        KnownType(typeof(Upload)), KnownType(typeof(Download)), KnownType(typeof(Cancel))]
     internal abstract record Input;
 
     [DataContract]
@@ -64,6 +66,33 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     [DataContract]
     internal sealed record Consumer([property: DataMember] byte NodeId, [property: DataMember] int Milliseconds) : Input;
 
+    // The application adds a data element to the object dictionary of the device. Type is the
+    // low byte of the index of its DEFTYPE; Access is "ro", "wo" or "rw".
+    [DataContract]
+    internal sealed record Entry([property: DataMember] ushort Index, [property: DataMember] byte SubIndex,
+        [property: DataMember] byte Type, [property: DataMember] string Access, [property: DataMember] string Value) : Input;
+
+    // Asks the object dictionary of the device for a value.
+    [DataContract]
+    internal sealed record Look([property: DataMember] ushort Index, [property: DataMember] byte SubIndex) : Input;
+
+    // The application requests a USDO upload as client. The step does not wait for its end: how
+    // the transfer ended is an observation of the step in which it ends. Without a timeout: the
+    // device's own.
+    [DataContract]
+    internal sealed record Upload([property: DataMember] byte Server, [property: DataMember] ushort Index,
+        [property: DataMember] byte SubIndex, [property: DataMember] int? Timeout = null) : Input;
+
+    // The application requests a USDO download as client. Type zero: none indicated.
+    [DataContract]
+    internal sealed record Download([property: DataMember] byte Server, [property: DataMember] ushort Index,
+        [property: DataMember] byte SubIndex, [property: DataMember] string Data, [property: DataMember] byte Type = 0,
+        [property: DataMember] int? Timeout = null) : Input;
+
+    // The application gives up the oldest transfer that has not ended.
+    [DataContract]
+    internal sealed record Cancel : Input;
+
     // How the bus treats what the device sends from here on.
     // Confirms: it confirms the transmission, or not.
     // Echoes: it hands the frame back to the device, at once or, with Holds, at the next Release.
@@ -75,9 +104,10 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         [property: DataMember] bool Unmarked = false) : Input;
 
     // The bus answers a send it deferred, as the Bus input in force when it was sent said: the
-    // oldest, or with Newest the one it was handed last.
+    // oldest, or with Newest the one it was handed last. It says that it transmitted the frame
+    // now, or with Ago that many milliseconds ago: a confirmation that took its time to get here.
     [DataContract]
-    internal sealed record Confirm([property: DataMember] bool Newest = false) : Input;
+    internal sealed record Confirm([property: DataMember] bool Newest = false, [property: DataMember] int Ago = 0) : Input;
 
     // The bus hands back the frames it held. They arrive now.
     [DataContract]
@@ -91,7 +121,8 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     internal sealed record Probe : Input;
 
     [DataContract, KnownType(typeof(Wire)), KnownType(typeof(Unconfirmed)), KnownType(typeof(State)), KnownType(typeof(Returned)),
-        KnownType(typeof(Now)), KnownType(typeof(Failure)), KnownType(typeof(Handed)), KnownType(typeof(Heard)), KnownType(typeof(Event))]
+        KnownType(typeof(Now)), KnownType(typeof(Failure)), KnownType(typeof(Handed)), KnownType(typeof(Heard)), KnownType(typeof(Event)),
+        KnownType(typeof(Holds)), KnownType(typeof(Transfer))]
     internal abstract record Observation;
 
     // A frame the device handed to the bus, and the bus confirmed.
@@ -156,6 +187,30 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         public override string ToString() => $"heartbeat event of {NodeId:X2}h: {Status}, {Reason}, {State}";
     }
 
+    // What the object dictionary of the device holds at an index and sub-index.
+    [DataContract]
+    internal sealed record Holds([property: DataMember] ushort Index, [property: DataMember] byte SubIndex,
+        [property: DataMember] string Value) : Observation
+    {
+        public override string ToString() => $"{Index:X4}h:{SubIndex:X2}h holds {Value}";
+    }
+
+    // A USDO transfer the application requested has ended.
+    [DataContract]
+    internal sealed record Transfer([property: DataMember] byte Server, [property: DataMember] ushort Index,
+        [property: DataMember] byte SubIndex, [property: DataMember] string Outcome) : Observation
+    {
+        internal const string Written = "written", TimedOut = "timed out", Cancelled = "cancelled", Refused = "refused",
+            Unavailable = "unavailable", NotTransmitted = "not transmitted";
+
+        // An upload that brought data back: the data type the server indicated, and the data.
+        internal static string Read(byte type, string data) => $"read {type:X2}h {data}";
+
+        internal static string AbortedBy(string who, byte code) => $"aborted by the {who} with {code:X2}h";
+
+        public override string ToString() => $"transfer of {Index:X4}h:{SubIndex:X2}h with {Server:X2}h: {Outcome}";
+    }
+
     // The device reported a failure in the background. No vector expects one, so any fails its step.
     [DataContract]
     internal sealed record Failure([property: DataMember] string Text) : Observation
@@ -170,12 +225,30 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     private bool _on;
     private readonly List<Func<CanFrameEvent>> _held = new();
     private readonly List<Task> _delivered = new();
-    private readonly List<Action> _deferred = new();
+    private readonly List<Action<long>> _deferred = new();
+
+    // The transfers the script requested and whose end no step has reported yet, oldest first.
+    private readonly List<Requested> _transfers = new();
+
+    // A transfer the script requested. It owns the source of the token the call was given: the
+    // step that reports its end disposes it, or the adapter does for one that never ended.
+    private sealed record Requested(Task<string> Outcome, CancellationTokenSource Stop, byte Server, ushort Index, byte SubIndex);
     private volatile bool _confirms = true, _echoes, _holds, _defers, _unmarked;
 
-    // One instant per event on the bus, in its order: when the bus was handed a frame, and when
-    // it took one for the device. They are only ever compared with each other. Zero is none.
-    private long _instant;
+    // One instant per event on the bus, in its order: when the bus was handed a frame, when it
+    // transmitted one, and when it took one for the device. They are readings of the device's
+    // clock, which every event moves on by one tick of it, so that no two are equal and a
+    // time-out can be counted from one. Zero is none.
+    private readonly object _event = new();
+
+    private long Instant()
+    {
+        lock (_event)
+        {
+            _clock.Advance(TimeSpan.FromTicks(1));
+            return _clock.Elapsed.Ticks;
+        }
+    }
 
     internal FdNodeReplay(byte nodeId = 0x0A, CanOpenFdNodeOptions? options = null)
     {
@@ -183,7 +256,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         _clock.Advance(TimeSpan.FromSeconds(1));
         _service.Send = frame =>
         {
-            long handedOver = Interlocked.Increment(ref _instant);
+            long handedOver = Instant();
             bool confirmed = _confirms, returned = confirmed && _echoes, holds = _holds, marked = !_unmarked;
             uint id = (uint)frame.ID;
             byte[] payload = frame.Data.ToArray();
@@ -192,25 +265,28 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
 
             // The frame comes back to the device, and arrives when this is called.
             CanFrameEvent Back() => new(new CanFrameView(CanFrameType.CanFd, (int)id, payload, brs ? FrameFlags.Brs : FrameFlags.None),
-                marked, TimeSpan.Zero, Interlocked.Increment(ref _instant));
+                marked, TimeSpan.Zero, Instant());
 
-            // What the bus makes of the frame, now or when it is told to confirm. Under _seen.
-            TxConfirmation Answer()
+            // What the bus makes of the frame, now or when it is told to confirm, with the instant
+            // it gives for the transmission. Under _seen.
+            TxConfirmation Answer(long transmitted)
             {
                 _seen.Add(confirmed ? new Wire(id, data, format) : new Unconfirmed(id, data, format));
                 if (returned && holds) _held.Add(Back);
                 else if (returned) _delivered.Add(_service.Subscription.Enqueue(Back()));
                 return confirmed
-                    ? new TxConfirmation { Confirmed = true, IsApproximated = !returned || !marked, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = handedOver }
-                    : new TxConfirmation { Confirmed = false, FailureReason = TxConfirmFailureReason.Timeout };
+                    ? new TxConfirmation { Confirmed = true, IsApproximated = !returned || !marked, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = transmitted }
+                    // As on a bus that waits for the echo: its driver had taken the frame, so the
+                    // result says when, although the echo did not come.
+                    : new TxConfirmation { Confirmed = false, FailureReason = TxConfirmFailureReason.Timeout, HostHandoffTimestamp = handedOver, HostTransmitTimestamp = transmitted };
             }
 
             lock (_seen)
             {
-                if (!_defers) return Task.FromResult(Answer());
+                if (!_defers) return Task.FromResult(Answer(handedOver));
                 var answer = new TaskCompletionSource<TxConfirmation>(TaskCreationOptions.RunContinuationsAsynchronously);
                 _seen.Add(new Handed(id, data, format));
-                _deferred.Add(() => answer.SetResult(Answer()));
+                _deferred.Add(transmitted => answer.SetResult(Answer(transmitted)));
                 return answer.Task;
             }
         };
@@ -257,7 +333,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                 break;
             case Frame frame:
                 _ = Node;
-                await _service.Subscription.Enqueue(new CanFrameEvent(View(frame), frame.Echo, TimeSpan.Zero, Interlocked.Increment(ref _instant)))
+                await _service.Subscription.Enqueue(new CanFrameEvent(View(frame), frame.Echo, TimeSpan.Zero, Instant()))
                     .WaitAsync(stop);
                 break;
             case Request request:
@@ -283,6 +359,38 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                     else _node.AddHeartbeatConsumer(consumer.NodeId, TimeSpan.FromMilliseconds(consumer.Milliseconds));
                 }));
                 break;
+            case Entry entry:
+                _node.ObjectDictionary.AddRaw(entry.Index, entry.SubIndex, (OdDataType)entry.Type, SdoReplay.Bytes(entry.Value), entry.Access switch
+                {
+                    "ro" => OdAccess.ReadOnly,
+                    "wo" => OdAccess.WriteOnly,
+                    "rw" => OdAccess.ReadWrite,
+                    _ => throw new ArgumentOutOfRangeException(nameof(input)),
+                });
+                return [];
+            case Look look:
+                await Node.SettleForTestsAsync(Deferred, stop);
+                return [new Holds(look.Index, look.SubIndex, SdoReplay.Hex(_node.ObjectDictionary.ReadRaw(look.Index, look.SubIndex)))];
+            case Upload upload:
+                Begin(upload.Server, upload.Index, upload.SubIndex, async given =>
+                {
+                    var read = await _node.UsdoUploadAsync(upload.Server, upload.Index, upload.SubIndex, Time(upload.Timeout), given);
+                    return Transfer.Read(read.RawDataType, SdoReplay.Hex(read.Data.ToArray()));
+                });
+                break;
+            case Download download:
+                Begin(download.Server, download.Index, download.SubIndex, async given =>
+                {
+                    await _node.UsdoDownloadAsync(download.Server, download.Index, download.SubIndex, SdoReplay.Bytes(download.Data),
+                        download.Type == 0 ? null : (OdDataType)download.Type, Time(download.Timeout), given);
+                    return Transfer.Written;
+                });
+                break;
+            case Cancel:
+                _transfers[0].Stop.Cancel();
+                // Ended by now, and what the device does about it is with its actor.
+                await _transfers[0].Outcome.WaitAsync(stop);
+                break;
             case Bus bus:
                 _confirms = bus.Confirms;
                 _echoes = bus.Echoes;
@@ -297,7 +405,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                     int index = confirm.Newest ? _deferred.Count - 1 : 0;
                     var answer = _deferred[index];
                     _deferred.RemoveAt(index);
-                    answer();
+                    answer(Instant() - TimeSpan.FromMilliseconds(confirm.Ago).Ticks);
                 }
                 break;
             case Release:
@@ -332,13 +440,81 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
             if (echoes.Length == 0) break;
             await Task.WhenAll(echoes).WaitAsync(stop);
         }
+        var ended = await EndedAsync(stop);
         lock (_seen)
         {
             if (result is not null) _seen.Add(result);
+            _seen.AddRange(ended);
             var seen = _seen.ToArray();
             _seen.Clear();
             return seen;
         }
+    }
+
+    private static TimeSpan? Time(int? milliseconds) => milliseconds is { } given ? TimeSpan.FromMilliseconds(given) : null;
+
+    private void Begin(byte server, ushort index, byte subIndex, Func<CancellationToken, Task<string>> transfer)
+    {
+        var given = new CancellationTokenSource();
+        try
+        {
+            _transfers.Add(new Requested(OutcomeAsync(transfer, given.Token), given, server, index, subIndex));
+        }
+        catch
+        {
+            // Not handed over, so still this method's to dispose.
+            given.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task<string> OutcomeAsync(Func<CancellationToken, Task<string>> transfer, CancellationToken given)
+    {
+        try
+        {
+            return await transfer(given);
+        }
+        catch (UsdoAbortException aborted)
+        {
+            return Transfer.AbortedBy(aborted.ByServer ? "server" : "client", (byte)aborted.Code);
+        }
+        catch (TimeoutException)
+        {
+            return Transfer.TimedOut;
+        }
+        catch (OperationCanceledException)
+        {
+            return Transfer.Cancelled;
+        }
+        catch (ArgumentException)
+        {
+            return Transfer.Refused;
+        }
+        catch (InvalidOperationException)
+        {
+            return Transfer.Unavailable;
+        }
+        catch (CanOpenTransportException)
+        {
+            return Transfer.NotTransmitted;
+        }
+    }
+
+    // The transfers that have ended by now, oldest first. The device is settled, so how many
+    // still wait is decided; the others have ended, and their calls return any moment.
+    private async Task<Observation[]> EndedAsync(CancellationToken stop)
+    {
+        if (_transfers.Count == 0) return [];
+        int ended = _transfers.Count - await _node.UsdoWaitingForTestsAsync();
+        while (_transfers.Count(static transfer => transfer.Outcome.IsCompleted) < ended)
+        {
+            stop.ThrowIfCancellationRequested();
+            await Task.Yield();
+        }
+        var over = _transfers.Where(static transfer => transfer.Outcome.IsCompleted).ToArray();
+        _transfers.RemoveAll(static transfer => transfer.Outcome.IsCompleted);
+        foreach (var transfer in over) transfer.Stop.Dispose();
+        return [.. over.Select(static transfer => (Observation)new Transfer(transfer.Server, transfer.Index, transfer.SubIndex, transfer.Outcome.Result))];
     }
 
     // The sends the bus has yet to answer.
@@ -415,6 +591,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
 
     public void Dispose()
     {
+        foreach (var transfer in _transfers) transfer.Stop.Dispose();
         _node.Dispose();
         _service.Dispose();
         _clock.Dispose();

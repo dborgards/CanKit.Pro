@@ -18,6 +18,12 @@ stands. Until then its API can change with every pull request.
   of its state at once. As consumer it indicates every heartbeat it receives and watches the
   producers it has a consumer heartbeat time for: a producer that falls silent, is heard again
   or indicates another state is a heartbeat event.
+- USDO of clause 8.5 in both roles, for the expedited transfers in unicast. As USDO server the
+  device answers uploads from and downloads to its object dictionary (`ObjectDictionary`, which
+  the application fills), and aborts what it cannot carry out with the abort code that names the
+  reason. As USDO client it reads and writes a data element of another device
+  (`UsdoUploadAsync`, `UsdoDownloadAsync`), several transfers at once if need be, each under its
+  own session-ID and with a response time-out.
 
 Everything it sends is a CAN FD frame in base format; classical frames are neither sent nor
 taken (clause 7.2).
@@ -47,6 +53,24 @@ node.AddHeartbeatConsumer(0x0C, TimeSpan.FromMilliseconds(500));   // at run tim
 node.StartHeartbeatProducer(TimeSpan.FromMilliseconds(50));
 ```
 
+```csharp
+node.ObjectDictionary.AddU32(0x2000, 0x01, 0x12345678);       // what the USDO server reads and writes
+
+UsdoData read = await node.UsdoUploadAsync(nodeId: 0x0B, index: 0x1018, subIndex: 0x01);
+Console.WriteLine($"{read.DataType}: {Convert.ToHexString(read.Data.Span)}");
+
+try
+{
+    await node.UsdoDownloadAsync(0x0B, 0x2000, 0x01, new byte[] { 0x2A }, OdDataType.Unsigned8,
+        timeout: TimeSpan.FromMilliseconds(200));
+}
+catch (UsdoAbortException aborted)                            // by the server, or by this client
+{
+    Console.WriteLine($"{aborted.Code} ({(byte)aborted.Code:X2}h), by the server: {aborted.ByServer}");
+}
+catch (TimeoutException) { /* no response within the time-out */ }
+```
+
 The times in the options are the power-on values: the device has them when it is switched on and
 again after every reset of the communication or of the node (§5.4.3.2.3.3). What the application
 sets at run time holds until then. A watch starts with the first heartbeat of its producer, so a
@@ -63,17 +87,30 @@ service). Requests are sent one at a time, in the order they were made.
 Several devices can share one bus service, as with the classical node: what one sends reaches
 the others where the adapter hands back what the host sends.
 
+The USDO server verifies a download as §8.5.2.3.3 asks: a data type the client indicates has to
+be the one of the data element (abort 36h), and for a data type of fixed length the size has to
+be its length (abort 15h, which is what CiA 1310-1 expects). USDO exists in pre-operational and
+operational only (§5.4.5): in stopped the server answers nothing and the client requests
+nothing, and a transfer that waits ends when the device leaves these states. The client's
+time-out counts from when the request was on the bus; a response that comes later is ignored,
+and nothing is sent for it (§8.5.3.1 allows that and two kinds of abort). A transfer the
+application gives up is not aborted on the bus either: an expedited transfer is over for the
+server with its response.
+
 Any device can request the NMT service. Whether it is the NMT manager of its network is not
-decided by the device yet: NMT startup (1F80h) comes with the object dictionary.
+decided by the device yet: NMT startup (1F80h) comes with the communication objects.
 
 ## What is not there yet
 
-USDO, EMCY, SYNC, TIME, PDO, the object dictionary of clause 9, the error behaviour of clause
-9.6.33, LSS FD (CiA 1305) and device descriptions (CiA 1311-1). Until the object dictionary is
-there, the heartbeat times are options and calls and not the objects 1016h and 1017h.
+Of USDO the segmented and the bulk transfers, the broadcast and the remote access: until they
+are there a value of more than 56 bytes can be neither read nor written, and a request for all
+servers is not answered. EMCY, SYNC, TIME, PDO, the objects of clause 9, the error behaviour of
+clause 9.6.33, LSS FD (CiA 1305) and device descriptions (CiA 1311-1). The object dictionary is
+there and empty: the device puts no object of its own into it yet, so the heartbeat times are
+still options and calls and not the objects 1016h and 1017h.
 
 ## Conformance
 
 Every slice comes with a register of the replay contract, written from the specification:
-`cia1301.nmt.server`, `cia1301.nmt.manager`, `cia1301.heartbeat.producer` and
-`cia1301.heartbeat.consumer` so far. See `docs/testing/specification-coverage.md`.
+`cia1301.nmt.server`, `cia1301.nmt.manager`, `cia1301.heartbeat.producer`,
+`cia1301.heartbeat.consumer`, `cia1301.usdo.server` and `cia1301.usdo.client` so far. See `docs/testing/specification-coverage.md`.
