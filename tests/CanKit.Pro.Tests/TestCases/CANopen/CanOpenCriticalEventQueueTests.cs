@@ -586,14 +586,16 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
             RaiseSync(bus);
             await entered.Task.WithTimeoutAsync(ShortTimeout);
 
+            // Read before the frames it counts: a frame is handled on the node's own thread, so
+            // right behind the call that raised it the count may or may not include it yet.
+            long submitted = node.SubmittedEventCount;
             RaiseEmcy(bus, EmcyProducer, 0x8110, 0x11, manufacturer: 0);   // error
             RaiseEmcy(bus, EmcyProducer, 0x0000, 0x00, manufacturer: 0);   // error reset
-            long submitted = node.SubmittedEventCount;
             bus.RaiseObserved(
                 CanFrame.Classic(unchecked((int)(0x700u + EmcyProducer)), new byte[] { 0x05 }),
                 isEcho: false);                                            // alive: the oldest ordinary event
             for (int i = 0; i < 3; i++) RaiseSync(bus);                    // the third evicts the heartbeat
-            await WaitForSubmittedAsync(node, submitted + 4);
+            await WaitForSubmittedAsync(node, submitted + 2 + 4);
 
             RaiseEmcy(bus, EmcyProducer, 0x8110, 0x11, manufacturer: 0);   // the error again, after the reset
             await WaitUntilAsync(() => node.QueuedEventCount == 2 + 3 + 1);
@@ -764,15 +766,17 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
             RaiseSync(bus);
             await entered.Task.WithTimeoutAsync(ShortTimeout);
 
+            // Read before the frames it counts: a frame is handled on the node's own thread, so
+            // right behind the call that raised it the count may or may not include it yet.
+            long submitted = node.SubmittedEventCount;
             RaiseEmcy(bus, EmcyProducer, 0x8110, 0x11, manufacturer: 0);   // error
             RaiseEmcy(bus, EmcyProducer, 0x0000, 0x00, manufacturer: 0);   // reset
             RaiseEmcy(bus, EmcyProducer, 0x8110, 0x11, manufacturer: 0);   // error again: kept, the reset is between
-            long submitted = node.SubmittedEventCount;
             Alive();                                                       // heartbeat: the oldest ordinary event
             RaiseEmcy(bus, EmcyProducer, 0x0000, 0x00, manufacturer: 0);   // ... reset again: separated by the error
-            await WaitForSubmittedAsync(node, submitted + 2);
+            await WaitForSubmittedAsync(node, submitted + 3 + 2);
             for (int i = 0; i < 4; i++) RaiseSync(bus);                    // the fourth evicts the heartbeat
-            await WaitForSubmittedAsync(node, submitted + 6);
+            await WaitForSubmittedAsync(node, submitted + 3 + 6);
 
             node.CoalescedEventCount.Should().Be(0, "the errors and resets alternate, nothing is adjacent");
             node.QueuedEventCount.Should().Be(4 + 4);
@@ -816,13 +820,15 @@ public class CanOpenCriticalEventQueueTests : IClassFixture<VirtualAdapterFixtur
             RaiseSync(bus);
             await entered.Task.WithTimeoutAsync(ShortTimeout);
 
-            RaiseEmcy(bus, EmcyProducer, 0x8110, 0x11, manufacturer: 0);
+            // Read before the frames it counts: a frame is handled on the node's own thread, so
+            // right behind the call that raised it the count may or may not include it yet.
             long submitted = node.SubmittedEventCount;
+            RaiseEmcy(bus, EmcyProducer, 0x8110, 0x11, manufacturer: 0);
             bus.RaiseObserved(
                 CanFrame.Classic(unchecked((int)(0x700u + EmcyProducer)), new byte[] { 0x05 }),
                 isEcho: false);                                            // alive: separates the two
             RaiseEmcy(bus, EmcyProducer, 0x8110, 0x11, manufacturer: 0);   // kept for now
-            await WaitForSubmittedAsync(node, submitted + 2);
+            await WaitForSubmittedAsync(node, submitted + 1 + 2);
             node.CoalescedEventCount.Should().Be(0);
 
             RaiseSync(bus);
