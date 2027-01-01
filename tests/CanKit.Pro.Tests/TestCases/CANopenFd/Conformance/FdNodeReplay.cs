@@ -227,7 +227,11 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     private readonly List<Action> _deferred = new();
 
     // The transfers the script requested and whose end no step has reported yet, oldest first.
-    private readonly List<(Task<string> Outcome, CancellationTokenSource Stop, byte Server, ushort Index, byte SubIndex)> _transfers = new();
+    private readonly List<Requested> _transfers = new();
+
+    // A transfer the script requested. It owns the source of the token the call was given: the
+    // step that reports its end disposes it, or the adapter does for one that never ended.
+    private sealed record Requested(Task<string> Outcome, CancellationTokenSource Stop, byte Server, ushort Index, byte SubIndex);
     private volatile bool _confirms = true, _echoes, _holds, _defers, _unmarked;
 
     // One instant per event on the bus, in its order: when the bus was handed a frame, and when
@@ -437,7 +441,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     private void Begin(byte server, ushort index, byte subIndex, Func<CancellationToken, Task<string>> transfer)
     {
         var given = new CancellationTokenSource();
-        _transfers.Add((OutcomeAsync(transfer, given.Token), given, server, index, subIndex));
+        _transfers.Add(new Requested(OutcomeAsync(transfer, given.Token), given, server, index, subIndex));
     }
 
     private static async Task<string> OutcomeAsync(Func<CancellationToken, Task<string>> transfer, CancellationToken given)

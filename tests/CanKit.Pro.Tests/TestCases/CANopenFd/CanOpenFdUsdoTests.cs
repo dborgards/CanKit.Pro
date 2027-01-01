@@ -330,6 +330,11 @@ public class CanOpenFdUsdoTests
         (await second.WaitAsync(Guard)).Data.ToArray().Should().Equal(0x2A);
         others.Should().AllSatisfy(other => other.IsCompleted.Should().BeFalse());
         rig.Reported.Should().BeEmpty();
+
+        // They end with the device, and the test hears each of them out: a failed call nobody
+        // awaits would be somebody else's unobserved failure later.
+        rig.Node.Dispose();
+        foreach (var other in others) await Guarded(() => other).Should().ThrowAsync<ObjectDisposedException>();
     }
 
     // A response can be faster than the confirmation of its request. The confirmation then finds
@@ -350,6 +355,55 @@ public class CanOpenFdUsdoTests
         await SettleAsync(rig.Node);
 
         (await rig.Actor.NextTimerDelayAsync()).Should().BeNull();
+    }
+
+    // ---- The dictionary under the server ----
+
+    // Bugbot and Codex on #805. The application may replace a data element while the device
+    // runs. Here it does so while a download to that element is on its way into the dictionary:
+    // it holds the dictionary, the server waits for it with the request in hand, and the element
+    // is another one when the server gets in. What the server verifies is the element it writes.
+    [Theory]
+    // A read-only one of the same data type.
+    [InlineData(OdDataType.Unsigned32, OdAccess.ReadOnly, "11223344", "0704", "057F07010020" + "32", "11223344")]
+    // Another data type of the same length.
+    [InlineData(OdDataType.Integer32, OdAccess.ReadWrite, "11223344", "0704", "057F07010020" + "36", "11223344")]
+    // Another length, with no data type indicated that could tell.
+    [InlineData(OdDataType.Unsigned16, OdAccess.ReadWrite, "1122", "0004", "057F07010020" + "15", "1122")]
+    // One the request fits as well: it is written, into the new element.
+    [InlineData(OdDataType.Unsigned32, OdAccess.ReadWrite, "11223344", "0704", "052107010020", "EFBEADDE")]
+    public async Task A_Download_Is_Verified_Against_The_Data_Element_It_Is_Stored_In(
+        OdDataType type, OdAccess access, string value, string typeAndSize, string answer, string holds)
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var dictionary = rig.Node.ObjectDictionary;
+        using var inside = new ManualResetEventSlim();
+        using var replace = new ManualResetEventSlim();
+        var application = Task.Run(() => dictionary.Transaction(() =>
+        {
+            inside.Set();
+            replace.Wait(Guard).Should().BeTrue("the test lets the application go on");
+            dictionary.AddRaw(0x2000, 0x01, type, Bytes(value), access);
+        }));
+        inside.Wait(Guard).Should().BeTrue("the application holds the dictionary");
+
+        await rig.Service.Subscription.Enqueue(Frame(0x600u + Server, "0A0107010020" + typeAndSize + "EFBEADDE")).WaitAsync(Guard);
+        // The server has the request and waits for the dictionary: a signal of the dictionary,
+        // not a guess at how long that takes.
+        var deadline = DateTime.UtcNow + Guard;
+        while (dictionary.WriteGateWaiters != 1)
+        {
+            (DateTime.UtcNow < deadline).Should().BeTrue("the server asks for the dictionary before it looks the element up");
+            await Task.Yield();
+        }
+        replace.Set();
+        await application.WaitAsync(Guard);
+        await SettleAsync(rig.Node);
+
+        rig.Usdo().Should().Equal((Responses, answer));
+        Hex(dictionary.ReadRaw(0x2000, 0x01)).Should().Be(holds);
+        rig.Reported.Should().BeEmpty();
     }
 
     // ---- What is not there yet ----
