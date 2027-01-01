@@ -63,6 +63,9 @@ internal sealed class LssTestSubscription : ISubscription
     public bool ParkReader { get; set; }
     public Exception? ReadFailure { get; set; }
     public Action? BeforeRead { get; set; }
+
+    // Called when a read has found the subscription empty, after the read.
+    public Action? AfterEmptyRead { get; set; }
     public Exception? WaitFailure { get; set; }
     public bool FailAfterFirstRead { get; set; }
     private bool _readOne;
@@ -97,6 +100,7 @@ internal sealed class LssTestSubscription : ISubscription
         }
         frameEvent = default;
         delivered = null;
+        AfterEmptyRead?.Invoke();
         return false;
     }
     public ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default)

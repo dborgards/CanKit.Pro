@@ -566,6 +566,50 @@ public class LssMasterBoundaryTests
         (await master.IdentifyNonConfiguredSlavesAsync().WaitAsync(LssTestTiming.SchedulingBudget)).Should().BeTrue();
     }
 
+    // #802. The master drains the subscription and reads the clock, and a response can arrive
+    // between the two while the window ends in the same instant. Here it does, exactly: the
+    // response is queued right behind a drain that found nothing, stamped inside the window, and
+    // the clock passes the deadline before the master does anything else. The background reader
+    // is parked, so the only one who reads is the service under test. One service that ends with
+    // the first response, and one that occupies its whole window.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Response_Queued_Right_Behind_A_Drain_As_The_Window_Ends_Is_Taken(bool wholeWindow)
+    {
+        using var rig = new ClockedLssRig(parkReader: true);
+        byte request = wholeWindow ? LssCommand.IdentifyNonConfiguredRemote : LssCommand.InquireNodeId;
+        var window = wholeWindow ? rig.Master.Options.IdentificationTimeout : rig.Master.Options.ResponseTimeout;
+        var queued = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int once = 0;
+        rig.Service.Subscription.AfterEmptyRead = () =>
+        {
+            // The first drain behind the request, and no other.
+            if (!rig.Service.Commands.Contains(request) || Interlocked.Exchange(ref once, 1) != 0) return;
+            var response = LssFrames.Command(wholeWindow ? LssCommand.IdentifyNonConfiguredSlave : LssCommand.InquireNodeId);
+            response[1] = 0x42;
+            _ = rig.InjectAsync(response);
+            rig.Clock.Advance(window);
+            queued.TrySetResult(true);
+        };
+        try
+        {
+            var identified = wholeWindow ? rig.Master.IdentifyNonConfiguredSlavesAsync() : null;
+            var inquired = wholeWindow ? null : rig.Master.InquireNodeIdAsync();
+            await queued.Task.WaitAsync(LssTestTiming.SchedulingBudget);
+            // The time-out of the window is due by now; the timers only have to be told.
+            await rig.Clock.SettleAsync();
+
+            if (identified is not null) (await identified.WaitAsync(LssTestTiming.SchedulingBudget)).Should().BeTrue();
+            if (inquired is not null) (await inquired.WaitAsync(LssTestTiming.SchedulingBudget)).Should().Be(0x42);
+        }
+        finally
+        {
+            rig.Service.Subscription.Release.TrySetResult(true);
+            await rig.Service.Subscription.Finished.Task.WaitAsync(LssTestTiming.SchedulingBudget);
+        }
+    }
+
     [Fact]
     public async Task A_Subscription_Failure_After_An_Unrelated_Reply_Preserves_The_Cause()
     {
