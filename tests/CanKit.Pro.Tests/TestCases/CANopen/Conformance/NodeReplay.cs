@@ -357,10 +357,10 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         // about its RPDOs, then about the heartbeats and emergencies of other nodes, in the order it told it. The
         // order between a frame and an indication, or between two of these groups, is not observed.
         var result = new List<Observation>();
-        while (_wire.Reader.TryRead(out var sent)) result.Add(sent);
-        while (_syncs.Reader.TryRead(out var sync)) result.Add(sync);
-        while (_pdos.Reader.TryRead(out var pdo)) result.Add(pdo);
-        while (_others.Reader.TryRead(out var told)) result.Add(told);
+        Take(_wire.Reader, result);
+        Take(_syncs.Reader, result);
+        Take(_pdos.Reader, result);
+        Take(_others.Reader, result);
         if (refused) result.Add(new Refused());
         if (input is Inspect)
         {
@@ -374,6 +374,13 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
             }));
         }
         return result.ToArray();
+    }
+
+    // Everything the channel holds by now, in the order it was written.
+    private static void Take<T>(ChannelReader<T> reader, List<Observation> result)
+        where T : Observation
+    {
+        while (reader.TryRead(out var observed)) result.Add(observed);
     }
 
     private void Inject(CanFrame frame)
