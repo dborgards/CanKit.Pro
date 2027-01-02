@@ -21,9 +21,12 @@ internal sealed partial class CanOpenFdNode
         // A frame on 600h + the device's own node-ID is its own request, handed back by the bus,
         // or another device with its node-ID (§8.5.3.1). Neither is a request to this server.
         if (!UsdoAvailable || client == NodeId || Volatile.Read(ref _disposed) != 0) return;
-        // A data field without destination and command specifier is not the protocol. 00h, all
-        // servers, is the broadcast, which this device does not serve yet.
-        if (field.Length < 2 || field[0] != NodeId) return;
+        // A data field without destination and command specifier is not the protocol. 00h is
+        // all servers: the broadcast (§8.5.2.1.3), which every server processes but the one of
+        // the device that requested it, and that one was left out above.
+        if (field.Length < 2) return;
+        bool broadcast = field[0] == UsdoFrame.AllServers;
+        if (!broadcast && field[0] != NodeId) return;
         byte commandSpecifier = field[1];
         // A frame that ends before its session-ID is answered under 00h, and so it is held to
         // be of that session: what the device aborts under a session-ID is over under it.
@@ -36,7 +39,10 @@ internal sealed partial class CanOpenFdNode
                 // expedited transfer has nothing left to give up.
                 if (running is not null) Drop(running);
                 return;
-            case UsdoFrame.UploadSegment or UsdoFrame.DownloadSegment or UsdoFrame.DownloadEnd:
+            // In broadcast there are the expedited transfers and the abort. A part of a
+            // segmented transfer that is addressed to all servers is no part of one, and is
+            // answered below like any command specifier the broadcast does not have.
+            case UsdoFrame.UploadSegment or UsdoFrame.DownloadSegment or UsdoFrame.DownloadEnd when !broadcast:
                 OnUsdoSegment(client, session, commandSpecifier, field, arrival, running);
                 return;
         }
@@ -44,7 +50,8 @@ internal sealed partial class CanOpenFdNode
         bool addressed = field.Length >= UsdoFrame.Header;
         ushort index = addressed ? UsdoFrame.Index(field) : (ushort)0;
         byte subIndex = addressed ? field[3] : (byte)0;
-        bool begins = commandSpecifier is UsdoFrame.UploadRequest or UsdoFrame.DownloadRequest or UsdoFrame.DownloadInitiate;
+        bool begins = commandSpecifier is UsdoFrame.UploadRequest or UsdoFrame.DownloadRequest
+            || (commandSpecifier == UsdoFrame.DownloadInitiate && !broadcast);
         if (running is not null)
         {
             // A request that begins a transfer under a session-ID under which this client still
@@ -58,9 +65,10 @@ internal sealed partial class CanOpenFdNode
         }
         var refused = commandSpecifier switch
         {
-            UsdoFrame.UploadRequest => addressed ? Upload(client, session, index, subIndex) : UsdoAbortCode.UnexpectedLength,
+            UsdoFrame.UploadRequest => addressed ? Upload(client, session, index, subIndex, broadcast) : UsdoAbortCode.UnexpectedLength,
             UsdoFrame.DownloadRequest => addressed ? Download(field, client, session, index, subIndex) : UsdoAbortCode.UnexpectedLength,
-            UsdoFrame.DownloadInitiate => addressed ? BeginDownload(field, client, session, index, subIndex) : UsdoAbortCode.UnexpectedLength,
+            UsdoFrame.DownloadInitiate when !broadcast =>
+                addressed ? BeginDownload(field, client, session, index, subIndex) : UsdoAbortCode.UnexpectedLength,
             _ => UsdoAbortCode.UnknownCommandSpecifier,
         };
         if (refused is { } code)
@@ -70,7 +78,7 @@ internal sealed partial class CanOpenFdNode
     // §8.5.3.3.2 and §8.5.3.3.6: the client asks for the data, and the server says by its
     // response which of the two protocols carries it. The abort code, or null when the response
     // went out.
-    private UsdoAbortCode? Upload(byte client, byte session, ushort index, byte subIndex)
+    private UsdoAbortCode? Upload(byte client, byte session, ushort index, byte subIndex, bool broadcast)
     {
         if (!ObjectDictionary.TryGet(index, subIndex, out var entry)) return Missing(index);
         if ((entry.Access & OdAccess.ReadOnly) == 0) return UsdoAbortCode.ReadOfWriteOnly;
@@ -83,6 +91,9 @@ internal sealed partial class CanOpenFdNode
                 UsdoFrame.WithData(client, UsdoFrame.UploadResponse, session, index, subIndex, dataType, data));
             return null;
         }
+        // In broadcast there is the expedited upload and no other (§8.5.3.1 Table 20): what it
+        // does not carry cannot be handed over that way.
+        if (broadcast) return UsdoAbortCode.NoTransferToApplication;
         if (_served.Count >= Options.MaxUsdoServerTransfers) return UsdoAbortCode.ServerBusy;
         // The data as it is now: what the application writes while the transfer runs is not
         // mixed into it.

@@ -356,6 +356,107 @@ public class CanOpenFdUsdoTests
         foreach (var other in others) await Guarded(() => other).Should().ThrowAsync<ObjectDisposedException>();
     }
 
+    // ---- With all servers ----
+
+    [Fact]
+    public async Task A_Transfer_With_All_Servers_Hands_Over_What_Each_Server_Answered()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+
+        var upload = rig.Node.UsdoUploadAllAsync(0x2000, 0x01);
+        await SettleAsync(rig.Node);
+        await rig.ReceiveAsync(0x585, "0A3101010020" + "0704" + "78563412", arrival: rig.Clock.Elapsed.Ticks);
+        await rig.ReceiveAsync(0x586, "0A7F01010020" + "33", arrival: rig.Clock.Elapsed.Ticks);
+        await rig.ReceiveAsync(0x587, "0A2101010020", arrival: rig.Clock.Elapsed.Ticks);
+        upload.IsCompleted.Should().BeFalse("nobody knows how many servers there are");
+        await rig.Clock.AdvanceAsync(TimeSpan.FromSeconds(1));
+        var answers = await upload.WaitAsync(Guard);
+
+        answers.Select(static answer => answer.NodeId).Should().Equal(0x05, 0x06, 0x07);
+        answers[0].Succeeded.Should().BeTrue();
+        answers[0].AbortCode.Should().BeNull();
+        answers[0].Data!.DataType.Should().Be(OdDataType.Unsigned32);
+        answers[0].Data!.Data.ToArray().Should().Equal(0x78, 0x56, 0x34, 0x12);
+        answers[1].Succeeded.Should().BeFalse();
+        answers[1].AbortCode.Should().Be(UsdoAbortCode.ObjectDoesNotExist);
+        answers[1].AbortedByServer.Should().BeTrue();
+        answers[1].Data.Should().BeNull();
+        // What the device could not take it aborted itself.
+        answers[2].Succeeded.Should().BeFalse();
+        answers[2].AbortCode.Should().Be(UsdoAbortCode.UnknownCommandSpecifier);
+        answers[2].AbortedByServer.Should().BeFalse();
+        rig.Usdo().Should().Equal((Requests, "001101010020"), (Requests, "077F01010020" + "13"));
+    }
+
+    [Fact]
+    public async Task A_Download_With_All_Servers_Hands_Over_A_Confirmation_Without_Data()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+
+        var download = rig.Node.UsdoDownloadAllAsync(0x2000, 0x01, new byte[] { 0xEF, 0xBE }, OdDataType.Unsigned16, TimeSpan.FromMilliseconds(50));
+        await SettleAsync(rig.Node);
+        await rig.ReceiveAsync(0x585, "0A2101010020", arrival: rig.Clock.Elapsed.Ticks);
+        await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(50));
+        var answers = await download.WaitAsync(Guard);
+
+        answers.Should().ContainSingle();
+        answers[0].NodeId.Should().Be(0x05);
+        answers[0].Succeeded.Should().BeTrue();
+        answers[0].Data.Should().BeNull();
+        rig.Usdo().Should().Equal((Requests, "000101010020" + "0602" + "EFBE" + "0000"));
+        (await rig.Node.UsdoWaitingForTestsAsync()).Should().Be(0);
+    }
+
+    // The broadcast has the expedited transfer only, so 57 bytes are the caller's mistake, and
+    // the refusal names the argument: without it the frame would still not be built, but with a
+    // message about a span the caller never saw.
+    [Fact]
+    public async Task A_Download_Of_57_Bytes_With_All_Servers_Is_Refused_By_Its_Argument()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+
+        var refused = await FluentActions.Awaiting(() => rig.Node.UsdoDownloadAllAsync(0x2000, 0x01, new byte[57]))
+            .Should().ThrowAsync<ArgumentException>();
+
+        refused.Which.ParamName.Should().Be("data");
+        rig.Usdo().Should().BeEmpty();
+        (await rig.Node.UsdoWaitingForTestsAsync()).Should().Be(0);
+    }
+
+    // A transfer with all servers needs a session-ID no transfer waits under. With a transfer
+    // waiting under each of the 256, there is none.
+    [Fact]
+    public async Task A_Transfer_With_All_Servers_Is_Refused_When_No_Session_Id_Is_Free()
+    {
+        using var rig = new Rig();
+        await rig.UpAsync();
+        var waiting = Enumerable.Range(0, 256).Select(_ => rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01)).ToArray();
+        await SettleAsync(rig.Node);
+        (await rig.Node.UsdoWaitingForTestsAsync()).Should().Be(256);
+
+        var refused = await Guarded(() => rig.Node.UsdoUploadAllAsync(0x2000, 0x01)).Should().ThrowAsync<InvalidOperationException>();
+        refused.Which.Message.Should().Contain("No session-ID is free");
+        rig.Usdo().Should().HaveCount(256, "nothing was sent for it");
+
+        // One ends, and its session-ID is the one the transfer with all servers takes.
+        await rig.ReceiveAsync(0x580u + Server, "0A3105010020" + "0704" + "78563412", arrival: rig.Clock.Elapsed.Ticks);
+        (await waiting[4].WaitAsync(Guard)).Data.Length.Should().Be(4);
+        var all = rig.Node.UsdoUploadAllAsync(0x2000, 0x01);
+        await SettleAsync(rig.Node);
+        rig.Usdo()[^1].Should().Be((Requests, "001105010020"));
+
+        // They end with the device, and the test hears each of them out.
+        rig.Node.Dispose();
+        await Guarded(() => all).Should().ThrowAsync<ObjectDisposedException>();
+        for (int i = 0; i < waiting.Length; i++)
+        {
+            if (i != 4) await Guarded(() => waiting[i]).Should().ThrowAsync<ObjectDisposedException>();
+        }
+    }
+
     // ---- The time-out, by the instants the bus gives ----
 
     // A response can be faster than the confirmation of its request. It waits for it, and the

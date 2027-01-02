@@ -1404,7 +1404,8 @@ einer neuen, nicht verzeichneten Lücke fehl. Ein grüner Lauf heißt also „ke
   Protokolle an zwei Bussen spricht, öffnet zwei Knoten.
 - **Status:** In Arbeit. In `main`: NMT mit der Boot-up-Nachricht (FR-COFD-001, FR-COFD-002),
   der Heartbeat als Producer und Consumer (FR-COFD-003, FR-COFD-004) und USDO als Server und
-  Client für die Expedited- und die segmentierten Transfers im Unicast (FR-COFD-005, FR-COFD-006). Der Heartbeat zählt
+  Client für die Expedited- und die segmentierten Transfers im Unicast und die
+  Expedited-Transfers im Broadcast (FR-COFD-005, FR-COFD-006). Der Heartbeat zählt
   auf der Uhr des Actors, die `CanKit.Pro.Actor` diesem Paket wie den anderen Protokollschichten
   öffnet; das ist die Nahtstelle des Actors und kein Internum von `CanKit.Pro.CANopen`. Der
   USDO-Server liest und schreibt das `ObjectDictionary` aus `CanKit.Pro.CANopen` und prüft einen

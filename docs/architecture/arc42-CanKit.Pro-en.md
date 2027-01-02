@@ -1400,7 +1400,8 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   protocols on two buses opens two nodes.
 - **Status:** In progress. In `main`: NMT with the boot-up message (FR-COFD-001, FR-COFD-002),
   the heartbeat as producer and consumer (FR-COFD-003, FR-COFD-004), and USDO as server and
-  client for the expedited and the segmented transfers in unicast (FR-COFD-005, FR-COFD-006). The heartbeat counts
+  client for the expedited and the segmented transfers in unicast and the expedited transfers in
+  broadcast (FR-COFD-005, FR-COFD-006). The heartbeat counts
   on the actor's clock, which `CanKit.Pro.Actor` opens to this package as it does to the other
   protocol layers; that is the actor's seam and no internal of `CanKit.Pro.CANopen`. The USDO
   server reads and writes the `ObjectDictionary` of `CanKit.Pro.CANopen` and verifies a download

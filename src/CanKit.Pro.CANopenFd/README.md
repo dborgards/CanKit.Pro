@@ -18,7 +18,8 @@ stands. Until then its API can change with every pull request.
   of its state at once. As consumer it indicates every heartbeat it receives and watches the
   producers it has a consumer heartbeat time for: a producer that falls silent, is heard again
   or indicates another state is a heartbeat event.
-- USDO of clause 8.5 in both roles, for the expedited and the segmented transfers in unicast.
+- USDO of clause 8.5 in both roles, for the expedited and the segmented transfers in unicast
+  and the expedited transfers in broadcast.
   As USDO server the device answers uploads from and downloads to its object dictionary
   (`ObjectDictionary`, which the application fills), and aborts what it cannot carry out with the abort code that names the
   reason. As USDO client it reads and writes a data element of another device
@@ -115,13 +116,19 @@ otherwise. The server:
   takes up to `MaxUsdoTransferBytes` per transfer (1 MiB by default, then 16h), which also
   bounds an upload the device requests as client.
 
+A request to all servers (`UsdoUploadAllAsync`, `UsdoDownloadAllAsync`) is the expedited
+transfer addressed to 00h. Each server answers for itself, and a client cannot know how many
+there are (§8.5.2.1.3), so the call always takes the whole response time-out and then hands
+over one answer per server: the data, the confirmation, or the abort code. As server the device
+answers such a request like the one in unicast; a value of more than 56 bytes it does not
+upload in broadcast (abort 60h), since the broadcast has the expedited transfer only.
+
 Any device can request the NMT service. Whether it is the NMT manager of its network is not
 decided by the device yet: NMT startup (1F80h) comes with the communication objects.
 
 ## What is not there yet
 
-Of USDO the bulk transfers, the broadcast and the remote access: until they are there a
-request for all servers is not answered. EMCY, SYNC, TIME, PDO, the objects of clause 9, the error behaviour of
+Of USDO the bulk transfers and the remote access. EMCY, SYNC, TIME, PDO, the objects of clause 9, the error behaviour of
 clause 9.6.33, LSS FD (CiA 1305) and device descriptions (CiA 1311-1). The object dictionary is
 there and empty: the device puts no object of its own into it yet, so the heartbeat times are
 still options and calls and not the objects 1016h and 1017h.

@@ -197,6 +197,21 @@ public class Cia1301UsdoClientReplayTests
         await Run("P-SESSIONS", "256-waiting", [.. steps]);
     }
 
+    // §8.5.3.1 has the session-ID change from request to request. With 255 transfers waiting and
+    // the one of the last request answered, the only session-ID nothing waits under is the one
+    // the next request must not repeat.
+    [Fact]
+    public async Task The_Session_Id_Of_The_Request_Before_Is_Not_Repeated_Although_Nothing_Waits_Under_It()
+    {
+        var steps = new List<Step> { Up() };
+        for (int request = 1; request <= 256; request++) steps.Add(Upload(Sends($"0511{(byte)request:X2}010020")));
+        steps.Add(Receive("0A3100010020" + "0704" + "78563412", Reads()));
+        steps.Add(Upload(Ends(Node.Transfer.Unavailable)).Act());
+        // With another server every session-ID but 00h is free, and 01h is the next.
+        steps.Add(UploadFrom(Other, Index, Sub, Sends("061101010020")).Check());
+        await Run("P-SESSIONS", "the-last-one-free", [.. steps]);
+    }
+
     [Fact]
     public async Task A_Session_Id_A_Transfer_Still_Waits_Under_Is_Left_Out()
     {
