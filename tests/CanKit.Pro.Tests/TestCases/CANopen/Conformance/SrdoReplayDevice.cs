@@ -49,10 +49,9 @@ internal static class SrdoReplayDevice
 
     internal static string Mux(int index, int sub) => $"{index & 0xFF:X2}{index >> 8:X2}{sub:X2}";
 
-    // SRDO 1 exists by default, as one to receive, and its application is told from the start
-    // that nothing is received outside of operational.
-    internal static Step PowerOn => new(new NodeReplay.Inspect(), On(0x72A, "00"), Told(1, NodeReplay.SrdoEvent.NotOperational),
-        new NodeReplay.State(NodeReplay.State.PreOperational));
+    // SRDO 1 exists by default, as one to receive. What the device tells its application about
+    // it while it is switched on is not observed (NodeReplay).
+    internal static Step PowerOn => new(new NodeReplay.Inspect(), On(0x72A, "00"), new NodeReplay.State(NodeReplay.State.PreOperational));
 
     internal static Step Start(params NodeReplay.Observation[] seen) => new(new NodeReplay.Command("012A"), seen);
 

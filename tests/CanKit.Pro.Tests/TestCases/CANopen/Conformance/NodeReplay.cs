@@ -238,6 +238,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     private readonly Channel<Observation> _others = Channel.CreateUnbounded<Observation>();
     private readonly SemaphoreSlim _fence = new(0);
     private readonly List<Task> _waiting = new();
+    private bool _switchedOn;
 
     internal CanOpenNode Node { get; }
 
@@ -270,7 +271,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         Node.LifeGuardingEvent += (_, e) => _others.Writer.TryWrite(new LifeGuarding(
             e.State == LifeGuardingState.Occurred ? LifeGuarding.Occurred : LifeGuarding.Resolved, (int)e.GuardTime.TotalMilliseconds, e.LifeTimeFactor));
         Node.HeartbeatTimeout += (_, e) => _others.Writer.TryWrite(new HeartbeatLost(e.ProducerNodeId, (int)e.Timeout.TotalMilliseconds));
-        if (Node.Options.SrdoCount == 0) return;
+        if (Node.SrdoCount == 0) return;
         var safety = Node.Safety();
         safety.SrdoReceived += (_, e) => _others.Writer.TryWrite(new Srdo(e.SrdoNumber, SdoReplay.Hex(e.Payload)));
         safety.SrdoStateChanged += (_, e) => _others.Writer.TryWrite(new SrdoEvent(e.SrdoNumber, e.IsValid ? SrdoEvent.Valid : e.Reason switch
@@ -298,6 +299,11 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
 
     async Task<Observation[]> IReplayAdapter<Input, Observation>.ApplyAsync(Input input, CancellationToken stop)
     {
+        if (!_switchedOn)
+        {
+            _switchedOn = true;
+            if (Node.SrdoCount > 0) await ForgetWhatWasToldWhileSwitchingOnAsync(stop);
+        }
         bool refused = false;
         switch (input)
         {
@@ -444,6 +450,20 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         return result.ToArray();
     }
 
+    // A node with an SRDO that exists by default tells its application, while it is switched on,
+    // that the SRDO is not operational. The application's handler is attached once the node
+    // exists, and the node reports from its own threads: whether that first report finds the
+    // handler there is a race, and not one of any rule. So the first step begins once the node
+    // has settled, and what it told about its SRDOs until then is not observed.
+    private async Task ForgetWhatWasToldWhileSwitchingOnAsync(CancellationToken stop)
+    {
+        await DrainAsync();
+        await FenceAsync(stop);
+        var kept = new List<Observation>();
+        Take(_others.Reader, kept);
+        foreach (var told in kept.Where(static told => told is not SrdoEvent)) _others.Writer.TryWrite(told);
+    }
+
     // Everything the channel holds by now, in the order it was written.
     private static void Take<T>(ChannelReader<T> reader, List<Observation> result)
         where T : Observation
@@ -471,7 +491,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         await CanOpenTransmitBarrier.DrainEmcyOrWaitAsync(Node);
         await CanOpenTransmitBarrier.DrainHeartbeatAsync(Node);
         await CanOpenTransmitBarrier.DrainSyncAsync(Node);
-        if (Node.Options.SrdoCount > 0) await CanOpenTransmitBarrier.DrainSrdoAsync(Node);
+        if (Node.SrdoCount > 0) await CanOpenTransmitBarrier.DrainSrdoAsync(Node);
     }
 
     // The bus reader and the delivery of events are asynchronous, and both keep their order. A
