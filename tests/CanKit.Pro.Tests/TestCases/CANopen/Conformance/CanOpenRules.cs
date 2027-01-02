@@ -1104,6 +1104,145 @@ internal static class CanOpenRules
             "The service is refused and nothing is sent"),
     ]);
 
+    private const string SrdoTx = "FR-CO-039", SrdoRx = "FR-CO-040", Gfc = "FR-CO-041", SrdoValid = "FR-CO-038";
+
+    private static ReplayRule SP(string id, string clause, string when, string act, string expect, string alternatives = "None", string srs = SrdoTx) =>
+        new(id, RuleKind.Normative, "EN 50325-5", "2010", clause, "SRDO producer", when, act, expect, alternatives, srs);
+
+    private static ReplayRule SPP(string id, string clause, string when, string act, string expect, string alternatives = "None", string srs = SrdoTx) =>
+        new(id, RuleKind.Policy, "EN 50325-5", "2010", clause, "SRDO producer", when, act, expect, alternatives, srs);
+
+    // What EN 50325-5:2010 asks of the producer of an SRDO: clause 6.2 for the service, 7.1 for
+    // the protocol, 8.2.2 for the NMT states. The communication objects it is configured with,
+    // clause 6.4, are not this register's: here the tool writes them, and what it writes is
+    // valid. The policy rows are what the text leaves open and CiA DSP 304 V1.0, which the
+    // library was written from, or the library itself decides.
+    internal static readonly ReplayRegister SrdoProducer = new("en50325-5.srdo.producer", 1,
+    [
+        SP("CYCLIC", "6.2.1, 6.4.1.3, 7.1.2 Figure 7", "Operational, an SRDO valid for transmit", "Let the refresh-time pass, again and again",
+            "An SRDO leaves with every refresh-time, counted from the one before"),
+        SP("PAIR", "7.1.1, 7.1.3 Figure 9", "Operational, SRDOs valid for transmit", "Let an SRDO become due, and two at the same instant",
+            "An SRDO is two data frames: the first on the CAN-ID of sub-index 05h, and right after it the second on the CAN-ID of sub-index 06h, with no other frame of the device between them"),
+        SP("PAIR.INVERTED", "7.1.1", "Operational, an SRDO valid for transmit", "Let it be transmitted with different data",
+            "The second frame has the length of the first, and its data are those of the first with every bit inverted"),
+        SP("PAIR.IDS", "6.4.1.3 Table 5, 7.1.1", "An SRDO with the lowest, the highest and the default CAN-IDs", "Let it be transmitted",
+            "The first frame is on the odd CAN-ID and the second on the even one that follows it. The two differ in at least two bit positions"),
+        SP("DATA", "6.2.2 Table 2, 6.4.1.3, 6.4.1.4, 7.1.3 Figure 9", "An SRDO with one, with two and with objects of eight bytes mapped", "Let it be transmitted",
+            "The first frame carries the mapped SR application objects in the order of the mapping, with as many bytes as they have, 1 to 8, and with their values of that moment"),
+        SP("EVENT", "6.2.1 Figure 6", "Operational, an SRDO valid for transmit, between two cyclic transmissions", "Let the application ask for the SRDO",
+            "The SRDO leaves at once, in addition to the cyclic ones", "An SRDO producer need not offer a transmission on an event"),
+        SP("NO-RTR", "6.2.1, 6.2.3, 7.1.3 NOTE 1", "Operational, an SRDO valid for transmit", "Receive a remote frame on either of its CAN-IDs",
+            "Nothing is transmitted for it, and the cycle goes on as it was"),
+        SP("NMT", "8.2.2", "An SRDO valid for transmit", "Keep the device in pre-operational; stop it; return it to pre-operational",
+            "The SRDO is transmitted in operational only, and not once in any other NMT state"),
+        SP("DIRECTION", "6.4.1.3 Table 5", "Operational", "Let time pass with an SRDO that is deleted, and with one valid for receive",
+            "Only an SRDO valid for transmit is transmitted"),
+        SPP("P-FIRST", "CiA DSP 304 V1.0 9.5 / SrdoEngine.Arm", "An SRDO valid for transmit", "Enter operational",
+            "The first cyclic transmission follows 0.5 ms times the node-ID later, 21 ms for node-ID 2Ah, and again after every return to operational",
+            "Transmit at once. The text of 2010 has no such delay; it keeps the SRDOs of devices started together apart"),
+        SPP("P-EVENT.CYCLE", "6.2.1 / SrdoEngine.Transmit", "Operational, an SRDO valid for transmit", "Let the application ask for the SRDO",
+            "The refresh-time counts anew from that transmission, so that it is the longest time between two SRDOs",
+            "Keep the instants of the cycle"),
+        SPP("P-EVENT.WRITE", "6.2.1 / CanOpenNodeOptions.EnableChangeOfStateSrdo", "Operational, an SRDO valid for transmit",
+            "Let the application write a mapped object, with another value and with the value it has, and an object that is not mapped",
+            "Every write of the application to a mapped object transmits the SRDO at once, as its request does, also one that leaves the value as it was. A write to another object leaves the cycle alone",
+            "Transmit on a change of the value only. The write is the application's event, and the device does not judge it"),
+        SPP("P-CONFIG", "6.4.1.6, 8.3.1 / CiA DSP 304 V1.0 8.3.1, SrdoEngine.Arm", "An SRDO for transmit whose configuration is not valid: not finished with A5h, or with another signature than the device calculates",
+            "Enter operational", "The SRDO is not transmitted, and the application is told that the configuration is not valid. The NMT state is not changed by it",
+            "None", SrdoValid),
+        SPP("P-TOLD", "6.2.2, 8.2.2 / ICanOpenSafety.SrdoStateChanged", "An SRDO valid for transmit", "Enter operational, and leave it",
+            "The application is told that the SRDO is valid when its transmission begins, and that it is not operational when it ends"),
+    ]);
+
+    private static ReplayRule SC(string id, string clause, string when, string act, string expect, string alternatives = "None", string srs = SrdoRx) =>
+        new(id, RuleKind.Normative, "EN 50325-5", "2010", clause, "SRDO consumer", when, act, expect, alternatives, srs);
+
+    private static ReplayRule SCP(string id, string clause, string when, string act, string expect, string alternatives = "None", string srs = SrdoRx) =>
+        new(id, RuleKind.Policy, "EN 50325-5", "2010", clause, "SRDO consumer", when, act, expect, alternatives, srs);
+
+    // What EN 50325-5:2010 asks of the consumer of an SRDO: clause 6.2 for the service, 7.1 for
+    // the protocol and its two times, 8.2.2 for the NMT states. What the SR logical device does
+    // with an event, the safe state, is not in the scope of the text and not in this register:
+    // the events end at the application.
+    internal static readonly ReplayRegister SrdoConsumer = new("en50325-5.srdo.consumer", 1,
+    [
+        SC("RECEIVE", "6.2.2, 6.4.1.3, 7.1.1, 7.1.3 Figure 9", "Operational, an SRDO valid for receive", "Receive its first frame and then its second, the bitwise inverse",
+            "The SR application data go to the mapped objects, and the reception is signalled to the application"),
+        SC("MAPPING", "6.4.1.3, 6.4.1.4", "An SRDO valid for receive with two objects, and with objects of eight bytes", "Receive it",
+            "Each mapped object gets its bytes, in the order of the mapping"),
+        SC("INVERSE", "6.4.1.3, 7.1.1", "Operational, an SRDO valid for receive", "Receive a second frame that is not the bitwise inverse of the first: one bit, every bit, another length",
+            "The data are not moved to the mapped objects, and no reception is signalled"),
+        SC("SCT", "7.1.2 Figure 7", "Operational, an SRDO valid for receive and received", "Let the SCT pass without the SRDO, to its last millisecond and to its end",
+            "An SCT event is signalled to the application when the SCT has elapsed, and not before"),
+        SC("SCT.RESTART", "7.1.2 Figure 7", "Operational, an SRDO received", "Receive it again within the SCT, then let time pass",
+            "The SCT counts anew from every SRDO received"),
+        SC("SRVT", "7.1.2 Figure 8", "Operational, an SRDO valid for receive, its first frame received", "Let the SRVT pass without the second frame, to its last millisecond and to its end",
+            "An SRVT event is signalled to the application when the SRVT has elapsed, and not before. A second frame within the SRVT completes the SRDO"),
+        SC("LENGTH.LONG", "7.1.3", "An SRDO of n mapped bytes", "Receive it with more data bytes, in both frames", "The first n bytes are moved to the mapped objects"),
+        SC("LENGTH.SHORT", "7.1.3", "An SRDO of n mapped bytes and the EMCY in use", "Receive it with fewer data bytes, in both frames",
+            "The data are not moved to the mapped objects, and an emergency with error code 8210h is sent"),
+        SC("NO-RTR", "6.2.1, 6.2.3, 7.1.3 NOTE 1", "Operational, an SRDO valid for receive", "Let time pass, and receive a remote frame on either of its CAN-IDs",
+            "The consumer requests the SRDO with no remote frame, and a remote frame is no frame of the SRDO"),
+        SC("NMT", "8.2.2", "An SRDO valid for receive", "Receive it in pre-operational and in stopped, and let its times pass there",
+            "The SRDO is received in operational only: in any other NMT state no data are moved, nothing is signalled and no time runs"),
+        SC("DIRECTION", "6.4.1.3 Table 5", "Operational", "Receive the frames of an SRDO that is deleted, and of one valid for transmit",
+            "Only an SRDO valid for receive is received"),
+        SCP("P-START", "7.1.2 / SrdoEngine.ArmConsumer", "An SRDO valid for receive", "Enter operational and let the SCT pass without the SRDO",
+            "The application is told that the SRDO is not received yet, and the SCT counts from the entry into operational: without an SRDO an SCT event follows",
+            "Let the SCT begin with the first SRDO. A producer that never starts would then never be missed"),
+        SCP("P-RECOVER", "7.1.2 / SrdoEngine.OnSecondFrame", "An SCT event, an SRVT event or a second frame that was not the inverse", "Receive the SRDO again, complete and in time",
+            "The data are moved, the reception is signalled, and the application is told that the SRDO is valid again. When the SR logical device leaves its safe state is its own matter"),
+        SCP("P-INVERSE", "7.1.1 / SrdoEngine.OnSecondFrame", "Operational, an SRDO valid for receive and received", "Receive a second frame that is not the inverse of the first",
+            "The application is told that the SRDO is not valid, with that reason. The SCT runs on from the last SRDO received, and its event follows when it has elapsed"),
+        SCP("P-ORDER", "CiA DSP 304 V1.0 9.5 / SrdoEngine.OnSecondFrame", "Operational, an SRDO valid for receive", "Receive a second frame with no first frame before it",
+            "After an SRDO was received, or an event or a wrong inverse was found, the application is told that the SRDO is out of order. Before any of that the frame belongs to no SRDO this consumer saw begin, and it is left alone",
+            "Report every lone second frame. A consumer that enters operational between the two frames of a running producer would then start with a fault"),
+        SCP("P-REPLACE", "7.1.2 Figure 8 / SrdoEngine.OnFirstFrame", "Operational, a first frame received", "Receive another first frame, then the second frame of each",
+            "The later first frame takes the place of the earlier one, and the SRVT counts from it. Only its inverse completes the SRDO"),
+        SCP("P-SRVT.LATE", "7.1.2 / SrdoEngine.OnFirstFrame", "An SRVT event", "Receive the second frame after it",
+            "The first frame is gone with the event: the second frame completes nothing, and the data are not moved"),
+        SCP("P-SHORT", "7.1.3 / SrdoEngine.OnSecondFrame", "An SRDO of n mapped bytes, received and valid", "Receive it with fewer data bytes, several times, then complete again",
+            "The emergency 8210h is sent for the first of them only. An SRDO received complete ends the error, which the emergency without an error tells, and the next short one is reported again. A short SRDO is not received: the SCT does not count anew from it, and the application is not told of it otherwise"),
+        SCP("P-CONFIG", "6.4.1.6, 8.3.1 / CiA DSP 304 V1.0 8.3.1, SrdoEngine.Arm", "An SRDO for receive whose configuration is not valid: not finished with A5h, or with another signature than the device calculates",
+            "Enter operational and receive the SRDO", "The application is told at once that the configuration is not valid. The SRDO is not received, and no time runs for it",
+            "None", SrdoValid),
+        SCP("P-TOLD", "8.2.2 / ICanOpenSafety.SrdoStateChanged", "Operational, an SRDO valid for receive", "Leave operational",
+            "The application is told that the SRDO is not operational"),
+    ]);
+
+    private static ReplayRule GF(string id, string clause, string when, string act, string expect, string alternatives = "None") =>
+        new(id, RuleKind.Normative, "EN 50325-5", "2010", clause, "GFC producer and consumer", when, act, expect, alternatives, Gfc);
+
+    private static ReplayRule GFP(string id, string clause, string when, string act, string expect, string alternatives = "None") =>
+        new(id, RuleKind.Policy, "EN 50325-5", "2010", clause, "GFC producer and consumer", when, act, expect, alternatives, Gfc);
+
+    // The global fail-safe command of EN 50325-5:2010: clause 6.3 for the service, 6.4.2.1 for
+    // its parameter 1300h, 7.2 for the protocol.
+    internal static readonly ReplayRegister GlobalFailSafeCommand = new("en50325-5.gfc", 1,
+    [
+        GF("FRAME", "6.3.2, 7.2.1, 7.2.2 Figure 10", "Operational", "Let the application request the GFC", "One data frame with CAN-ID 001h and no data"),
+        GF("EVENT", "6.3.1", "Operational, with and without a GFC requested before", "Let time pass", "The GFC is transmitted on a request only, and once for each"),
+        GF("INDICATION", "7.2.1, 7.2.2 Figure 10", "Operational", "Receive a data frame with CAN-ID 001h and no data", "The reception is signalled to the application"),
+        GF("PARAMETER", "6.4.2.1 Table 15", "Neither requested nor received", "Read 1300h", "00h"),
+        GF("PARAMETER.REQUEST", "6.4.2.1", "Operational, 1300h at 00h", "Let the application request the GFC, then read 1300h", "01h"),
+        GF("PARAMETER.INDICATION", "6.4.2.1", "1300h at 00h", "Receive the GFC, then read 1300h", "01h"),
+        GF("PARAMETER.ACCESS", "6.4.2.1 Table 15, 8.2.2", "Pre-operational and operational", "Write 00h and 01h to 1300h, and a reserved value",
+            "The parameter is written in operational as in pre-operational, unlike every other SR communication object. 02h to FFh are refused"),
+        GFP("P-NMT.REQUEST", "8.2.2 / SrdoEngine.TrySendGfc", "Pre-operational, stopped", "Let the application request the GFC",
+            "The request is refused, nothing is transmitted and 1300h is not set: outside of operational the SR logical devices are in the safe state already",
+            "Transmit it in every state. The text names no state for the GFC"),
+        GFP("P-NMT.INDICATION", "6.4.2.1, 7.2.1, 8.2.2 / ISrdoEngineHost.GfcReceptionEnabled", "Pre-operational, stopped", "Receive the GFC",
+            "It is signalled and recorded in pre-operational as in operational. In stopped, where a device takes node control and error control only, it is not",
+            "Signal it in operational only, as an SRDO"),
+        GFP("P-FRAME.OTHER", "7.2.1, 7.2.2 Figure 10 / SrdoEngine.TryHandleFrame", "Operational", "Receive a frame on 001h with data, and a remote frame on 001h",
+            "Neither is a GFC: nothing is signalled and 1300h is not set"),
+        GFP("P-OWN", "6.4.2.1 / decision question 8", "Operational, on a bus that hands back what the device sends", "Let the application request the GFC",
+            "The device's own GFC is signalled to its application as one received"),
+        GFP("P-KEEP", "6.4.2.1 / SrdoEngine.MarkGfc", "1300h at 01h", "Let time pass, request and receive further GFCs, then write 00h",
+            "The value stays 01h until it is written: the text names no event that puts it back. After 00h was written the next GFC sets it again",
+            "Put it back by a time or with the NMT state"),
+    ]);
+
     // A strict subset of cia304-srdo-replay.md, not yet checked against the text of EN 50325-5.
     internal static readonly ReplayRegister Srdo = new("cia304.passive.single", 1,
     [
