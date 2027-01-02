@@ -140,6 +140,10 @@ internal sealed partial class CanOpenFdNode
         // same server still waits under is left out, so that a response finds its request. A
         // transfer with all servers is one with each of them: its session-ID is one that no
         // transfer waits under, and none begins under it while it waits.
+        //
+        // The session-ID of the request before is not among those a request can take, also when
+        // nothing waits under it: taking it would not change the session-ID. So there are 255 to
+        // choose from, and the refusal says that rather than that 256 are taken.
         byte session = _session;
         do
         {
@@ -147,8 +151,8 @@ internal sealed partial class CanOpenFdNode
             if (session == _session)
             {
                 throw new InvalidOperationException(exchange.Broadcast
-                    ? "No session-ID is free for a USDO transfer with all servers: a transfer waits under each of them."
-                    : $"256 USDO transfers with node {exchange.Server:X2}h are waiting for their response.");
+                    ? "No session-ID is free for a USDO transfer with all servers: a transfer waits under each one but that of the request before, which a request does not repeat."
+                    : $"No session-ID is free for a USDO transfer with node {exchange.Server:X2}h: each one but that of the request before is taken, and a request does not repeat that one.");
             }
         }
         while (exchange.Broadcast
