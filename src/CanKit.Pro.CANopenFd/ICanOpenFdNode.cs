@@ -289,32 +289,43 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// As USDO server the device answers the expedited transfers in unicast of every USDO client,
-    /// in pre-operational and operational (§5.4.5): an upload request with the value of the data
+    /// As USDO server the device answers the transfers in unicast of every USDO client, in
+    /// pre-operational and operational (§5.4.5): an upload request with the value of the data
     /// element, its data type and its size, a download request by writing the value and
-    /// confirming it. What it cannot do it aborts, with the abort code of Table 31 that names the
-    /// reason. A download is verified as §8.5.2.3.3 asks: a data type the client indicates has to
+    /// confirming it. Up to 56 bytes go by the expedited protocols and more by the segmented
+    /// ones, which the server processes for a download of any size. What it cannot do it aborts,
+    /// with the abort code of Table 31 that names the reason. A download is verified as §8.5.2.3.3 asks: a data type the client indicates has to
     /// be the one of the data element, and for a data type of fixed length the size has to be its
     /// length.
     /// </para>
     /// <para>
-    /// Not there yet: the segmented and the bulk transfers, the broadcast, and the remote access.
-    /// A value longer than 56 bytes therefore cannot be read, and a request for all servers is
-    /// not answered.
+    /// While a segmented transfer accesses a sub-index, every other access to it is aborted with
+    /// 20h. The value a segmented upload carries is the one of its initial request, and a
+    /// segmented download is stored with its last segment. See
+    /// <see cref="CanOpenFdNodeOptions.UsdoServerTimeout"/>,
+    /// <see cref="CanOpenFdNodeOptions.MaxUsdoServerTransfers"/> and
+    /// <see cref="CanOpenFdNodeOptions.MaxUsdoTransferBytes"/>.
+    /// </para>
+    /// <para>
+    /// Not there yet: the bulk transfers, the broadcast, and the remote access. A request for all
+    /// servers is therefore not answered.
     /// </para>
     /// </remarks>
     ObjectDictionary ObjectDictionary { get; }
 
     /// <summary>
     /// Reads a data element of another device as USDO client: the USDO upload service in unicast
-    /// (§8.5.2.3.2), by the expedited protocol (§8.5.3.3.2).
+    /// (§8.5.2.3.2), by the expedited protocol (§8.5.3.3.2) or the segmented one (§8.5.3.3.6),
+    /// whichever the server answers with.
     /// </summary>
     /// <remarks>
     /// The request leaves on CAN-ID 600h + the device's node-ID under a session-ID that changes
     /// from request to request, and the response is the one of that server under that session-ID
     /// for that index and sub-index. Several transfers may wait at once, with one server or with
     /// several. A response the device cannot take it aborts towards the server, and the call
-    /// fails with the abort code.
+    /// fails with the abort code. A server that answers in segments is asked for them one by one;
+    /// each request has the time-out for itself, and the transfer takes up to
+    /// <see cref="CanOpenFdNodeOptions.MaxUsdoTransferBytes"/>.
     /// </remarks>
     /// <param name="nodeId">The node-ID of the USDO server, 01h to 7Fh, not the device's own.</param>
     /// <param name="index">The index of the data object.</param>
@@ -322,7 +333,8 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// <param name="timeout">How long a response is waited for, counted from when the request was
     /// on the bus; <see cref="CanOpenFdNodeOptions.UsdoResponseTimeout"/> when
     /// <see langword="null"/>.</param>
-    /// <param name="cancellationToken">Ends the wait. Nothing is sent for it.</param>
+    /// <param name="cancellationToken">Ends the wait. Nothing is sent for an expedited transfer;
+    /// a segmented one is aborted towards the server.</param>
     /// <returns>The data and the data type the server indicated.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="nodeId"/> or
     /// <paramref name="timeout"/> is out of range.</exception>
@@ -337,21 +349,22 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Writes a data element of another device as USDO client: the USDO download service in
-    /// unicast (§8.5.2.3.3), by the expedited protocol (§8.5.3.3.3). Ends when the server has
-    /// confirmed the write.
+    /// unicast (§8.5.2.3.3), by the expedited protocol (§8.5.3.3.3) for up to 56 bytes and by
+    /// the segmented one (§8.5.3.3.7) for more. Ends when the server has confirmed the write.
     /// </summary>
     /// <param name="nodeId">The node-ID of the USDO server, 01h to 7Fh, not the device's own.</param>
     /// <param name="index">The index of the data object.</param>
     /// <param name="subIndex">The sub-index of the data element.</param>
-    /// <param name="data">The value as it goes on the bus, up to 56 bytes.</param>
+    /// <param name="data">The value as it goes on the bus. The device copies it: what the caller
+    /// does with the buffer afterwards does not change the transfer.</param>
     /// <param name="dataType">The data type to indicate, which the server verifies against the
     /// data element; <see langword="null"/> to indicate none.</param>
     /// <param name="timeout">As for <see cref="UsdoUploadAsync"/>.</param>
-    /// <param name="cancellationToken">Ends the wait. Nothing is sent for it, and the server may
-    /// have written the value all the same.</param>
+    /// <param name="cancellationToken">Ends the wait. Nothing is sent for an expedited transfer,
+    /// and the server may have written the value all the same; a segmented one is aborted towards
+    /// the server.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="nodeId"/> or
     /// <paramref name="timeout"/> is out of range.</exception>
-    /// <exception cref="ArgumentException"><paramref name="data"/> is longer than 56 bytes.</exception>
     /// <exception cref="InvalidOperationException">The device is not in pre-operational or
     /// operational, or left these states while the transfer waited (§5.4.5).</exception>
     /// <exception cref="UsdoAbortException">The transfer was aborted.</exception>

@@ -419,7 +419,11 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
     {
         if (State == state) return;
         Volatile.Write(ref _state, (int)state);
-        if (!UsdoAvailable) EndExchanges();
+        if (!UsdoAvailable)
+        {
+            EndExchanges();
+            EndServed();
+        }
         // On the bus first, then to the application: what a handler does with the new state
         // comes after its announcement.
         if (announce) AnnounceState();
@@ -499,7 +503,7 @@ internal sealed partial class CanOpenFdNode : ICanOpenFdNode
         long arrival = received.HostArrivalTimestamp;
         if (canId == CanOpenCobId.NmtCommand) _actor.Post(() => OnNmt(data, arrival));
         else if (IsErrorControl(canId)) _actor.Post(() => OnErrorControl((byte)(canId - CanOpenCobId.HeartbeatBase), data));
-        else if (IsOf(canId, UsdoFrame.ClientBase)) _actor.Post(() => OnUsdoRequest((byte)(canId - UsdoFrame.ClientBase), data));
+        else if (IsOf(canId, UsdoFrame.ClientBase)) _actor.Post(() => OnUsdoRequest((byte)(canId - UsdoFrame.ClientBase), data, arrival));
         else _actor.Post(() => OnUsdoResponse((byte)(canId - UsdoFrame.ServerBase), data, arrival));
     }
 

@@ -1400,11 +1400,18 @@ new gap", not "everything proven"; the open items are listed in the script itsel
   protocols on two buses opens two nodes.
 - **Status:** In progress. In `main`: NMT with the boot-up message (FR-COFD-001, FR-COFD-002),
   the heartbeat as producer and consumer (FR-COFD-003, FR-COFD-004), and USDO as server and
-  client for the expedited transfers in unicast (FR-COFD-005, FR-COFD-006). The heartbeat counts
+  client for the expedited and the segmented transfers in unicast (FR-COFD-005, FR-COFD-006). The heartbeat counts
   on the actor's clock, which `CanKit.Pro.Actor` opens to this package as it does to the other
   protocol layers; that is the actor's seam and no internal of `CanKit.Pro.CANopen`. The USDO
   server reads and writes the `ObjectDictionary` of `CanKit.Pro.CANopen` and verifies a download
-  inside a transaction of it, so that the data element it verified is the one it writes. The
+  inside a transaction of it, so that the data element it verified is the one it writes. For
+  the segmented transfers the server decides three things the specification leaves open or the
+  conformance test plan reads otherwise (#788): whoever accesses a sub-index that a transfer
+  accesses is refused with 20h and that transfer goes on, as Table 31 of CiA 1301 describes the
+  code, where CiA 1310-1 asks for the opposite in three upload cases; a request that begins a
+  transfer under a session-ID its client still has a transfer under ends the old one with 21h;
+  and a transfer whose next part does not come is aborted with 12h after a time-out of the
+  server, which CiA 1301 asks for with the bulk transfer only. The
   abort codes of USDO are the package's own (`UsdoAbortCode`); how the communication objects are
   validated, which the classical node hangs into the dictionary with SDO abort codes, is decided
   with the slice that brings those objects. The slices that follow are listed on #788.

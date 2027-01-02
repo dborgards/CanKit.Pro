@@ -18,9 +18,9 @@ stands. Until then its API can change with every pull request.
   of its state at once. As consumer it indicates every heartbeat it receives and watches the
   producers it has a consumer heartbeat time for: a producer that falls silent, is heard again
   or indicates another state is a heartbeat event.
-- USDO of clause 8.5 in both roles, for the expedited transfers in unicast. As USDO server the
-  device answers uploads from and downloads to its object dictionary (`ObjectDictionary`, which
-  the application fills), and aborts what it cannot carry out with the abort code that names the
+- USDO of clause 8.5 in both roles, for the expedited and the segmented transfers in unicast.
+  As USDO server the device answers uploads from and downloads to its object dictionary
+  (`ObjectDictionary`, which the application fills), and aborts what it cannot carry out with the abort code that names the
   reason. As USDO client it reads and writes a data element of another device
   (`UsdoUploadAsync`, `UsdoDownloadAsync`), several transfers at once if need be, each under its
   own session-ID and with a response time-out.
@@ -97,14 +97,31 @@ and nothing is sent for it (§8.5.3.1 allows that and two kinds of abort). A tra
 application gives up is not aborted on the bus either: an expedited transfer is over for the
 server with its response.
 
+More than 56 bytes go by the segmented protocols (§8.5.3.3.6, §8.5.3.3.7), 60 bytes to a
+segment. `UsdoUploadAsync` and `UsdoDownloadAsync` choose the protocol by themselves; each
+request of a transfer has the response time-out for itself, and a segmented transfer the
+client gives up or that times out it aborts towards the server (10h, 12h), which would hold it
+otherwise. The server:
+
+- refuses whoever accesses a sub-index that a segmented transfer accesses at the moment (20h),
+  and that transfer goes on. Table 31 describes the code so; CiA 1310-1 asks for the opposite
+  in CT_1.3.14, CT_1.3.20 and CT_1.3.23, which the device therefore does not pass by their
+  letter;
+- ends a transfer with 21h when its client begins another under the same session-ID, and then
+  serves the new request;
+- aborts a transfer whose next part does not come within `UsdoServerTimeout` (12h, 5 s by
+  default). CiA 1301 asks for that time-out with the bulk transfer only;
+- serves `MaxUsdoServerTransfers` segmented transfers at once (16 by default, then 70h) and
+  takes up to `MaxUsdoTransferBytes` per transfer (1 MiB by default, then 16h), which also
+  bounds an upload the device requests as client.
+
 Any device can request the NMT service. Whether it is the NMT manager of its network is not
 decided by the device yet: NMT startup (1F80h) comes with the communication objects.
 
 ## What is not there yet
 
-Of USDO the segmented and the bulk transfers, the broadcast and the remote access: until they
-are there a value of more than 56 bytes can be neither read nor written, and a request for all
-servers is not answered. EMCY, SYNC, TIME, PDO, the objects of clause 9, the error behaviour of
+Of USDO the bulk transfers, the broadcast and the remote access: until they are there a
+request for all servers is not answered. EMCY, SYNC, TIME, PDO, the objects of clause 9, the error behaviour of
 clause 9.6.33, LSS FD (CiA 1305) and device descriptions (CiA 1311-1). The object dictionary is
 there and empty: the device puts no object of its own into it yet, so the heartbeat times are
 still options and calls and not the objects 1016h and 1017h.
