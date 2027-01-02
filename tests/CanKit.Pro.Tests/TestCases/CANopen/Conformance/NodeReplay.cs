@@ -9,6 +9,7 @@ using CanKit.Abstractions.API.Can.Definitions;
 using CanKit.Abstractions.API.Common.Definitions;
 using CanKit.Pro.CANopen;
 using CanKit.Pro.CANopen.Nmt;
+using CanKit.Pro.CANopen.Safety;
 using CanKit.Pro.RawCan;
 using CanKit.Pro.Tests.Infrastructure;
 using CanKit.Pro.Tests.Infrastructure.Replay;
@@ -26,7 +27,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     [DataContract, KnownType(typeof(Command)), KnownType(typeof(Receive)), KnownType(typeof(Poll)), KnownType(typeof(Advance)),
         KnownType(typeof(Inspect)), KnownType(typeof(Raise)), KnownType(typeof(Event)), KnownType(typeof(Set)), KnownType(typeof(ReceiveExtended)),
         KnownType(typeof(Control)), KnownType(typeof(Guard)), KnownType(typeof(Unguard)), KnownType(typeof(SendSource)),
-        KnownType(typeof(SendDestination)), KnownType(typeof(Controller))]
+        KnownType(typeof(SendDestination)), KnownType(typeof(Controller)), KnownType(typeof(Request)), KnownType(typeof(FailSafe))]
     internal abstract record Input;
     [DataContract]
     internal sealed record Command([property: DataMember] string Data) : Input;
@@ -90,9 +91,18 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
     [DataContract]
     internal sealed record Unguard([property: DataMember] int Node) : Input;
 
+    // The safety-related application asks for SRDO n now, in addition to its cycle.
+    [DataContract]
+    internal sealed record Request([property: DataMember] int Srdo) : Input;
+
+    // The safety-related application asks for the global fail-safe command.
+    [DataContract]
+    internal sealed record FailSafe : Input;
+
     [DataContract, KnownType(typeof(Wire)), KnownType(typeof(State)), KnownType(typeof(Refused)), KnownType(typeof(Sync)), KnownType(typeof(Rpdo)),
         KnownType(typeof(RpdoTimeout)), KnownType(typeof(Heard)), KnownType(typeof(HeartbeatLost)), KnownType(typeof(Emergency)),
-        KnownType(typeof(Remote)), KnownType(typeof(Guarded)), KnownType(typeof(GuardLost)), KnownType(typeof(LifeGuarding))]
+        KnownType(typeof(Remote)), KnownType(typeof(Guarded)), KnownType(typeof(GuardLost)), KnownType(typeof(LifeGuarding)),
+        KnownType(typeof(Srdo)), KnownType(typeof(SrdoEvent)), KnownType(typeof(FailSafeCommand))]
     internal abstract record Observation;
     [DataContract]
     internal sealed record Wire([property: DataMember] uint Id, [property: DataMember] string Data) : Observation
@@ -192,22 +202,52 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         public override string ToString() => $"life guarding {State} ({Milliseconds} ms x {Factor})";
     }
 
+    // The node passed the data of an SRDO to the safety-related application, by the number of the SRDO.
+    [DataContract]
+    internal sealed record Srdo([property: DataMember] int Number, [property: DataMember] string Data) : Observation
+    {
+        public override string ToString() => $"SRDO {Number} received {Data}";
+    }
+
+    // The node told the safety-related application that SRDO n is valid, or why it is not.
+    [DataContract]
+    internal sealed record SrdoEvent([property: DataMember] int Number, [property: DataMember] string What) : Observation
+    {
+        internal const string Valid = "valid", Sct = "SCT event", Srvt = "SRVT event", NotReceived = "not received yet",
+            NotOperational = "not operational", ConfigurationInvalid = "configuration not valid", OutOfOrder = "out of order",
+            Mismatch = "not the inverse", Deleted = "deleted";
+
+        public override string ToString() => $"SRDO {Number} {What}";
+    }
+
+    // The node told the safety-related application that a global fail-safe command was received.
+    [DataContract]
+    internal sealed record FailSafeCommand : Observation
+    {
+        public override string ToString() => "GFC received";
+    }
+
     // The node whose heartbeat fences the receive path. It is reported in every NMT state, Stopped included.
     private const byte Witness = 0x7E;
 
     private readonly ManualTimeSource _clock = new();
-    private readonly ControllableBus _bus = ControllableBus.EchoCapable(VirtualAdapterFixture.NewSession("cia301-node"));
+    private readonly ControllableBus _bus;
     private readonly Channel<Observation> _wire = Channel.CreateUnbounded<Observation>();
     private readonly Channel<Sync> _syncs = Channel.CreateUnbounded<Sync>();
     private readonly Channel<Observation> _pdos = Channel.CreateUnbounded<Observation>();
     private readonly Channel<Observation> _others = Channel.CreateUnbounded<Observation>();
     private readonly SemaphoreSlim _fence = new(0);
     private readonly List<Task> _waiting = new();
+    private bool _switchedOn;
 
     internal CanOpenNode Node { get; }
 
-    internal NodeReplay(CanOpenNodeOptions? options = null, CanOpenDeviceDescription? description = null)
+    // echo: whether the bus hands back to the node what the node sends. It does unless a vector
+    // is about the difference.
+    internal NodeReplay(CanOpenNodeOptions? options = null, CanOpenDeviceDescription? description = null, bool echo = true)
     {
+        string session = VirtualAdapterFixture.NewSession("cia301-node");
+        _bus = echo ? ControllableBus.EchoCapable(session) : ControllableBus.Plain(session);
         _bus.OnTransmitting = frame => _wire.Writer.TryWrite(frame.IsRemoteFrame
             ? new Remote((uint)frame.ID)
             : new Wire((uint)frame.ID, SdoReplay.Hex(frame.Data.ToArray())));
@@ -231,6 +271,22 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         Node.LifeGuardingEvent += (_, e) => _others.Writer.TryWrite(new LifeGuarding(
             e.State == LifeGuardingState.Occurred ? LifeGuarding.Occurred : LifeGuarding.Resolved, (int)e.GuardTime.TotalMilliseconds, e.LifeTimeFactor));
         Node.HeartbeatTimeout += (_, e) => _others.Writer.TryWrite(new HeartbeatLost(e.ProducerNodeId, (int)e.Timeout.TotalMilliseconds));
+        if (Node.SrdoCount == 0) return;
+        var safety = Node.Safety();
+        safety.SrdoReceived += (_, e) => _others.Writer.TryWrite(new Srdo(e.SrdoNumber, SdoReplay.Hex(e.Payload)));
+        safety.SrdoStateChanged += (_, e) => _others.Writer.TryWrite(new SrdoEvent(e.SrdoNumber, e.IsValid ? SrdoEvent.Valid : e.Reason switch
+        {
+            SrdoInvalidReason.SafeguardCycleExpired => SrdoEvent.Sct,
+            SrdoInvalidReason.ValidationTimeExpired => SrdoEvent.Srvt,
+            SrdoInvalidReason.NotReceived => SrdoEvent.NotReceived,
+            SrdoInvalidReason.NotOperational => SrdoEvent.NotOperational,
+            SrdoInvalidReason.ConfigurationInvalid => SrdoEvent.ConfigurationInvalid,
+            SrdoInvalidReason.OutOfOrder => SrdoEvent.OutOfOrder,
+            SrdoInvalidReason.Mismatch => SrdoEvent.Mismatch,
+            null => SrdoEvent.Deleted,
+            var other => other.ToString()!,
+        }));
+        safety.GlobalFailsafeCommandReceived += (_, _) => _others.Writer.TryWrite(new FailSafeCommand());
     }
 
     public void Dispose()
@@ -243,6 +299,11 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
 
     async Task<Observation[]> IReplayAdapter<Input, Observation>.ApplyAsync(Input input, CancellationToken stop)
     {
+        if (!_switchedOn)
+        {
+            _switchedOn = true;
+            if (Node.SrdoCount > 0) await ForgetWhatWasToldWhileSwitchingOnAsync(stop);
+        }
         bool refused = false;
         switch (input)
         {
@@ -334,6 +395,19 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
             case Unguard unguard:
                 Node.StopNodeGuardingConsumer((byte)unguard.Node);
                 break;
+            case Request request:
+                await Node.Safety().TriggerSrdoAsync(request.Srdo, stop).WithTimeoutAsync(SdoReplay.Guard);
+                break;
+            case FailSafe:
+                try
+                {
+                    await Node.Safety().SendGlobalFailsafeCommandAsync(stop).WithTimeoutAsync(SdoReplay.Guard);
+                }
+                catch (InvalidOperationException)
+                {
+                    refused = true;
+                }
+                break;
             case Poll poll:
                 Inject(CanFrame.Classic(poll.Id, ReadOnlyMemory<byte>.Empty, isRemoteFrame: true));
                 break;
@@ -376,6 +450,20 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         return result.ToArray();
     }
 
+    // A node with an SRDO that exists by default tells its application, while it is switched on,
+    // that the SRDO is not operational. The application's handler is attached once the node
+    // exists, and the node reports from its own threads: whether that first report finds the
+    // handler there is a race, and not one of any rule. So the first step begins once the node
+    // has settled, and what it told about its SRDOs until then is not observed.
+    private async Task ForgetWhatWasToldWhileSwitchingOnAsync(CancellationToken stop)
+    {
+        await DrainAsync();
+        await FenceAsync(stop);
+        var kept = new List<Observation>();
+        Take(_others.Reader, kept);
+        foreach (var told in kept.Where(static told => told is not SrdoEvent)) _others.Writer.TryWrite(told);
+    }
+
     // Everything the channel holds by now, in the order it was written.
     private static void Take<T>(ChannelReader<T> reader, List<Observation> result)
         where T : Observation
@@ -403,6 +491,7 @@ internal sealed class NodeReplay : IReplayAdapter<NodeReplay.Input, NodeReplay.O
         await CanOpenTransmitBarrier.DrainEmcyOrWaitAsync(Node);
         await CanOpenTransmitBarrier.DrainHeartbeatAsync(Node);
         await CanOpenTransmitBarrier.DrainSyncAsync(Node);
+        if (Node.SrdoCount > 0) await CanOpenTransmitBarrier.DrainSrdoAsync(Node);
     }
 
     // The bus reader and the delivery of events are asynchronous, and both keep their order. A
