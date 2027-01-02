@@ -23,6 +23,14 @@ namespace CanKit.Pro.Tests.TestCases.CANopen;
 /// (<c>BeforeControlFrameSendForTests</c>), where it would be overtaken, and the frames behind it
 /// are given every chance to leave: the actor is run through, and the bus is asked what it took.
 /// What the bus took is the assertion.
+/// <para>
+/// Where a test says that the bus <em>has</em> a frame, it waits for the bus to take it
+/// (<c>Rig.TakenAsync</c>) and does not count on how long the frame's trip through the thread pool
+/// takes: a loaded runner made that trip longer than the yields the test used to allow for it
+/// (#798). Where a test says that the bus has <em>not</em> taken a frame, nothing can be waited
+/// for. There the yields stay, as the chance a frame gets to be where it must not be; a slow
+/// host can only let such a check pass, never fail.
+/// </para>
 /// </remarks>
 public sealed class CanOpenPdoFrameOrderTests
 {
@@ -35,6 +43,7 @@ public sealed class CanOpenPdoFrameOrderTests
         private readonly List<string> _taken = new();
         private readonly TaskCompletionSource<bool> _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<bool> _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> _firstTaken = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _hold;
 
         internal CanOpenNode Node { get; }
@@ -55,7 +64,10 @@ public sealed class CanOpenPdoFrameOrderTests
             {
                 bool refused = frame.Data.Length != 0 && frame.Data.Span[0] == Refuse;
                 if (!refused && frame.ID is >= 0x180 and < 0x580)
+                {
                     lock (_taken) _taken.Add($"{frame.ID:X3} {Convert.ToHexString(frame.Data.Span)}");
+                    _firstTaken.TrySetResult(true);
+                }
                 var confirmation = new CanKit.Pro.RawCan.TxConfirmation
                 {
                     Confirmed = !refused,
@@ -94,12 +106,18 @@ public sealed class CanOpenPdoFrameOrderTests
 
         internal Task HeldAsync() => _held.Task.WithTimeoutAsync(HangGuard);
 
+        // The bus has taken its first PDO frame: the driver call for it has begun. A signal of
+        // the bus, so it holds however long the frame's trip through the thread pool took.
+        internal Task FirstTakenAsync() => _firstTaken.Task.WithTimeoutAsync(HangGuard);
+
         // Everything the node has decided so far has had its chance to leave: the actor has run
-        // what was queued, and what could be handed to the bus has been.
-        internal async Task SettleAsync()
+        // what was queued, and what could be handed to the bus has been. The yields are that
+        // chance for a frame the bus must not have beyond the <paramref name="expected"/> ones,
+        // and they end as soon as it has one.
+        internal async Task SettleAsync(int expected = 0)
         {
             for (int i = 0; i < 4; i++) await Node.PostToActorAsync(() => { });
-            for (int i = 0; i < 50 && Taken.Length == 0; i++) await Task.Yield();
+            for (int i = 0; i < 50 && Taken.Length == expected; i++) await Task.Yield();
             for (int i = 0; i < 4; i++) await Node.PostToActorAsync(() => { });
         }
 
@@ -217,7 +235,10 @@ public sealed class CanOpenPdoFrameOrderTests
         await rig.ChangeAsync(0x2000, 0x51);
         await rig.ChangeAsync(0x2000, 0x52);
         await rig.ChangeAsync(0x2001, 0x53);
-        await rig.SettleAsync();
+        // The driver call for the first frame is in progress, and the two behind it have their
+        // chance to be handed over beside it.
+        await rig.FirstTakenAsync();
+        await rig.SettleAsync(expected: 1);
         rig.Taken.Should().Equal(new[] { "191 51000000" }, "the driver call for the first frame has not completed");
 
         rig.Taking.TrySetResult(true);
