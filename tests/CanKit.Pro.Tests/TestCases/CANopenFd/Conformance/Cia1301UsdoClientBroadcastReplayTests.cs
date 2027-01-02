@@ -165,6 +165,23 @@ public class Cia1301UsdoClientBroadcastReplayTests
         await Run("P-BROADCAST.SESSION", "one-that-is-free-with-every-server", [.. steps]);
     }
 
+    // 255 transfers wait with 05h under 01h to FFh, and the 256th request, under 00h, is
+    // answered. Nothing waits under 00h then, but it is the session-ID of the request before,
+    // which no request repeats (§8.5.3.1): the transfer with all servers has none to take.
+    [Fact]
+    public async Task A_Transfer_With_All_Servers_Does_Not_Repeat_The_Session_Id_Of_The_Request_Before()
+    {
+        var steps = new List<Step> { Up() };
+        for (int session = 1; session <= 256; session++)
+            steps.Add(new(new Node.Upload(First, Index, Sub), Sends($"0511{(byte)session:X2}010020")));
+        steps.Add(From(First, "0A3100010020" + "0704" + "78563412", new Node.Transfer(First, Index, Sub, Read())));
+        steps.Add(UploadAll(EndsAs(Node.Transfer.Unavailable)).Act());
+        // One more ends, and its session-ID is one the transfer with all servers can take.
+        steps.Add(From(First, "0A3105010020" + "0704" + "78563412", new Node.Transfer(First, Index, Sub, Read())).Check());
+        steps.Add(UploadAll(Sends("001105010020")).Check());
+        await Run("P-BROADCAST.SESSION", "not-the-one-of-the-request-before", [.. steps]);
+    }
+
     [Fact]
     public async Task No_Transfer_Begins_Under_The_Session_Id_Of_One_With_All_Servers()
     {

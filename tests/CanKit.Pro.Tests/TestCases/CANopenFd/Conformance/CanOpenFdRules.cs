@@ -561,7 +561,7 @@ internal static class CanOpenFdRules
             "Send an abort. An expedited transfer is over for the server with its response, so there is nothing left there to abort"),
         KP("P-BROADCAST.SESSION", "8.5.3.1 / BeginExchange", "Transfers waiting with single servers, and one with all servers",
             "Request a transfer with all servers; then, while it waits, transfers with single servers",
-            "A transfer with all servers takes a session-ID under which no transfer waits with any server, and none begins under it while it waits: a response says its server and its session-ID and nothing else",
+            "A transfer with all servers takes a session-ID under which no transfer waits with any server, and none begins under it while it waits: a response says its server and its session-ID and nothing else. As every request it does not repeat the session-ID of the request before, also when nothing waits under that one, and is refused when no other is free",
             "Share a session-ID, and guess which transfer a response belongs to"),
         KP("P-BROADCAST.INVALID", "8.5.3.3.10 / Note", "A transfer with all servers requested",
             "Receive a response the client cannot take: another command specifier, another multiplexer, a data field too short, a segmented first response",
