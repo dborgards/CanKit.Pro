@@ -38,7 +38,7 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     [DataContract, KnownType(typeof(PowerOn)), KnownType(typeof(Frame)), KnownType(typeof(Request)), KnownType(typeof(Bus)),
         KnownType(typeof(Release)), KnownType(typeof(Confirm)), KnownType(typeof(Advance)), KnownType(typeof(Probe)), KnownType(typeof(Local)),
         KnownType(typeof(Producer)), KnownType(typeof(Consumer)), KnownType(typeof(Entry)), KnownType(typeof(Look)),
-        KnownType(typeof(Upload)), KnownType(typeof(Download)), KnownType(typeof(Cancel))]
+        KnownType(typeof(Upload)), KnownType(typeof(Download)), KnownType(typeof(UploadAll)), KnownType(typeof(DownloadAll)), KnownType(typeof(Cancel))]
     internal abstract record Input;
 
     [DataContract]
@@ -88,6 +88,16 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
     internal sealed record Download([property: DataMember] byte Server, [property: DataMember] ushort Index,
         [property: DataMember] byte SubIndex, [property: DataMember] string Data, [property: DataMember] byte Type = 0,
         [property: DataMember] int? Timeout = null) : Input;
+
+    // The application requests a USDO upload or download with all servers. How it ended names
+    // server 00h and says what each server answered.
+    [DataContract]
+    internal sealed record UploadAll([property: DataMember] ushort Index, [property: DataMember] byte SubIndex,
+        [property: DataMember] int? Timeout = null) : Input;
+
+    [DataContract]
+    internal sealed record DownloadAll([property: DataMember] ushort Index, [property: DataMember] byte SubIndex,
+        [property: DataMember] string Data, [property: DataMember] byte Type = 0, [property: DataMember] int? Timeout = null) : Input;
 
     // The application gives up the oldest transfer that has not ended.
     [DataContract]
@@ -207,6 +217,18 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
         internal static string Read(byte type, string data) => $"read {type:X2}h {data}";
 
         internal static string AbortedBy(string who, byte code) => $"aborted by the {who} with {code:X2}h";
+
+        // A transfer with all servers: what each answered, in the order the answers came.
+        internal static string All(params (byte Server, string Outcome)[] answers) =>
+            answers.Length == 0 ? "nobody answered" : string.Join("; ", answers.Select(static answer => $"{answer.Server:X2}h {answer.Outcome}"));
+
+        internal static string All(IReadOnlyList<UsdoBroadcastResponse> answers) => All(
+        [
+            .. answers.Select(static answer => (answer.NodeId,
+                answer.AbortCode is { } code ? AbortedBy(answer.AbortedByServer ? "server" : "client", (byte)code)
+                : answer.Data is { } data ? Read(data.RawDataType, SdoReplay.Hex(data.Data.ToArray()))
+                : Written)),
+        ]);
 
         public override string ToString() => $"transfer of {Index:X4}h:{SubIndex:X2}h with {Server:X2}h: {Outcome}";
     }
@@ -377,6 +399,15 @@ internal sealed class FdNodeReplay : IReplayAdapter<FdNodeReplay.Input, FdNodeRe
                     var read = await _node.UsdoUploadAsync(upload.Server, upload.Index, upload.SubIndex, Time(upload.Timeout), given);
                     return Transfer.Read(read.RawDataType, SdoReplay.Hex(read.Data.ToArray()));
                 });
+                break;
+            case UploadAll upload:
+                Begin(0, upload.Index, upload.SubIndex, async given =>
+                    Transfer.All(await _node.UsdoUploadAllAsync(upload.Index, upload.SubIndex, Time(upload.Timeout), given)));
+                break;
+            case DownloadAll download:
+                Begin(0, download.Index, download.SubIndex, async given =>
+                    Transfer.All(await _node.UsdoDownloadAllAsync(download.Index, download.SubIndex, SdoReplay.Bytes(download.Data),
+                        download.Type == 0 ? null : (OdDataType)download.Type, Time(download.Timeout), given)));
                 break;
             case Download download:
                 Begin(download.Server, download.Index, download.SubIndex, async given =>
