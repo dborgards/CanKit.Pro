@@ -220,6 +220,12 @@ internal static class CanOpenTransmitBarrier
     /// </summary>
     internal static Task DrainSyncAsync(CanOpenNode node) => DrainChainAsync(node, () => node.SyncSendChainForTests, "SYNC");
 
+    /// <summary>
+    /// The same barrier for the pairs an SRDO producer sends: every pair of a node leaves through
+    /// one chain, its plain frame before its inverted one.
+    /// </summary>
+    internal static Task DrainSrdoAsync(CanOpenNode node) => DrainChainAsync(node, () => node.SrdoSendChainForTests, "SRDO");
+
     private static async Task DrainChainAsync(CanOpenNode node, Func<Task> chain, string name)
     {
         await DrainAsync(node);
