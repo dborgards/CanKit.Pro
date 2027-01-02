@@ -535,50 +535,49 @@ public class CanOpenFdUsdoTests
     }
 
     // The window ends with the deadline: a response the bus took at that very instant is in
-    // time, and one a tick later is not. The device gets to both only after the deadline.
+    // time, and one a tick later is not. The device gets to both only with its time-out, and
+    // before it handles the time-out: nobody reads for it but the time-out itself, which brings
+    // the response in first.
+    //
+    // No real time is in this (#809). The response is with the bus before the clock moves, so
+    // an actor that wakes by itself in between finds a time-out that is not due. The test used
+    // to move the clock first and enqueue the response behind it, which the actor could overtake
+    // once more than the 50 ms of the time-out had passed in real time.
     [Theory]
     [InlineData(0, true)]
     [InlineData(1, false)]
     public async Task The_Deadline_Itself_Is_In_Time_And_A_Tick_Later_Is_Not(long ticksAfter, bool taken)
     {
-        using var rig = new Rig();
-        await rig.UpAsync();
-        long transmitted = rig.Clock.Elapsed.Ticks;
-        rig.Answer = () => Task.FromResult(new TxConfirmation { Confirmed = true, HostHandoffTimestamp = transmitted, HostTransmitTimestamp = transmitted });
-        var timeout = TimeSpan.FromMilliseconds(50);
-        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, timeout);
-        await SettleAsync(rig.Node);
+        using var rig = new Rig(parkReader: true);
+        try
+        {
+            await rig.UpAsync();
+            long transmitted = rig.Clock.Elapsed.Ticks;
+            rig.Answer = () => Task.FromResult(new TxConfirmation { Confirmed = true, HostHandoffTimestamp = transmitted, HostTransmitTimestamp = transmitted });
+            var timeout = TimeSpan.FromMilliseconds(50);
+            var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, timeout);
+            await SettleAsync(rig.Node);
 
-        rig.Clock.Advance(TimeSpan.FromMilliseconds(60));
-        await rig.Service.Subscription.Enqueue(Frame(0x580u + Server, "0A3101010020" + "0704" + "78563412", transmitted + timeout.Ticks + ticksAfter)).WaitAsync(Guard);
-        await SettleAsync(rig.Node);
-        await rig.Clock.SettleAsync();
+            var read = rig.Service.Subscription.Enqueue(Frame(0x580u + Server, "0A3101010020" + "0704" + "78563412", transmitted + timeout.Ticks + ticksAfter));
+            await SettleAsync(rig.Node);
+            read.IsCompleted.Should().BeFalse("nobody reads the response");
+            upload.IsCompleted.Should().BeFalse();
 
-        if (taken) (await upload.WaitAsync(Guard)).Data.ToArray().Should().Equal(0x78, 0x56, 0x34, 0x12);
-        else (await Guarded(() => upload).Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Contain("No USDO response");
+            await rig.Clock.AdvanceAsync(TimeSpan.FromMilliseconds(60));
+            await SettleAsync(rig.Node);
+
+            read.IsCompleted.Should().BeTrue("the device fetched it when its time-out was due");
+            if (taken) (await upload.WaitAsync(Guard)).Data.ToArray().Should().Equal(0x78, 0x56, 0x34, 0x12);
+            else (await Guarded(() => upload).Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Contain("No USDO response");
+        }
+        finally
+        {
+            // The parked reader ends only when it is let go.
+            rig.Service.Subscription.Release.TrySetResult(true);
+        }
     }
 
-    // The clock is past the deadline, and the device has not got to its time-out yet when it
-    // gets to a response. What counts is when the bus took the response: after the deadline.
-    [Fact]
-    public async Task A_Response_The_Bus_Took_After_The_Deadline_Is_Late_Although_The_Time_Out_Is_Not_Handled_Yet()
-    {
-        using var rig = new Rig();
-        await rig.UpAsync();
-        var upload = rig.Node.UsdoUploadAsync(Server, 0x2000, 0x01, TimeSpan.FromMilliseconds(50));
-        await SettleAsync(rig.Node);
-
-        // Moved without telling the actor: its timer is due and has not fired.
-        rig.Clock.Advance(TimeSpan.FromMilliseconds(51));
-        await rig.Service.Subscription.Enqueue(Frame(0x580u + Server, "0A3101010020" + "0704" + "78563412", rig.Clock.Elapsed.Ticks)).WaitAsync(Guard);
-        await SettleAsync(rig.Node);
-        await rig.Clock.SettleAsync();
-
-        // The transfer's own time-out, not the guard's.
-        (await Guarded(() => upload).Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Contain("No USDO response");
-    }
-
-    // The other way round: the bus took the response in time, and the device has not read it
+    // The bus took the response in time, well before the deadline, and the device has not read it
     // when its time-out is due, because its reader did not get to run. The device brings in what
     // the bus holds for it before it decides.
     [Fact]
