@@ -488,6 +488,7 @@ public class Cia1301UsdoServerSegmentedReplayTests
         [
             Element(value),
             Element("BB", sub: 0x02),
+            Element("78563412", type: U32, index: 0x2000),
             Up(),
             Receive(Ask(), Sends(First(130))),
             // Another session of the client, and another client under the same session-ID.
@@ -495,8 +496,9 @@ public class Cia1301UsdoServerSegmentedReplayTests
             From(Other, Ask(), Sends(Abort(0x20, client: Other))).Act(),
             Receive($"{Id:X2}0109{Mux(Index, Sub)}0A01CC", Sends(Abort(0x20, 0x09))).Act(),
             Receive(Begin(70, 0x0A), Sends(Abort(0x20, 0x0A))).Act(),
-            // Another sub-index of the data object is free.
+            // Another sub-index of the data object is free, and the same sub-index of another.
             Receive(Ask(0x0B, sub: 0x02), Sends(Padded($"05310B{Mux(Index, 0x02)}0A01BB"))).Act(),
+            Receive(Ask(0x0C, index: 0x2000), Sends($"05310C{Mux(0x2000, Sub)}070478563412")).Act(),
             // The transfer goes on to its end, and nothing was written under it.
             .. Upload(value).Select(static step => new Step(step.Input, step.Expected).Check()),
             Look(value).Check(),

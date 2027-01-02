@@ -771,6 +771,11 @@ public class CanOpenFdUsdoTests
             upload.IsCompleted.Should().BeFalse("the transfer waits for its first segment");
             rig.Usdo().Should().Equal((Requests, "051101010020"), (Requests, "05130100"));
             (await rig.Actor.NextTimerDelayAsync()).Should().Be(TimeSpan.FromMilliseconds(50));
+            // It ends with the device, and the test hears it out: a failed call nobody awaits
+            // would be somebody else's unobserved failure later.
+            rig.Node.ReaderShutdownTimeout = TimeSpan.FromMilliseconds(20);
+            rig.Node.Dispose();
+            await Guarded(() => upload).Should().ThrowAsync<ObjectDisposedException>();
         }
         finally
         {
@@ -802,6 +807,9 @@ public class CanOpenFdUsdoTests
 
         upload.IsCompleted.Should().BeFalse("the transfer waits for its first segment");
         rig.Usdo().Should().Equal((Requests, "051101010020"), (Requests, "05130100"));
+        // It ends with the device, and the test hears it out.
+        rig.Node.Dispose();
+        await Guarded(() => upload).Should().ThrowAsync<ObjectDisposedException>();
     }
 
     // A transfer in segments arms a time-out for each of its requests. None is left when the
