@@ -31,6 +31,9 @@ internal static class UsdoFrame
     // The size field of a transfer whose size is not known.
     internal const uint UnknownSize = 0xFFFF_FFFF;
 
+    // The destination of a request to all servers (Tables 25 and 26).
+    internal const byte AllServers = 0x00;
+
     // Destination, command specifier, session-ID and multiplexer.
     internal const int Header = 6;
 

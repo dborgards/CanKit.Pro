@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using CanKit.Pro.CANopen;
@@ -307,8 +308,12 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// <see cref="CanOpenFdNodeOptions.MaxUsdoTransferBytes"/>.
     /// </para>
     /// <para>
-    /// Not there yet: the bulk transfers, the broadcast, and the remote access. A request for all
-    /// servers is therefore not answered.
+    /// A request addressed to all servers (§8.5.2.1.3) the device answers like the one addressed
+    /// to it alone, by the expedited protocols: a value of more than 56 bytes is not uploaded in
+    /// broadcast.
+    /// </para>
+    /// <para>
+    /// Not there yet: the bulk transfers and the remote access.
     /// </para>
     /// </remarks>
     ObjectDictionary ObjectDictionary { get; }
@@ -346,6 +351,56 @@ public interface ICanOpenFdNode : IDisposable, IAsyncDisposable
     /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
     Task<UsdoData> UsdoUploadAsync(byte nodeId, ushort index, byte subIndex, TimeSpan? timeout = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads a data element of every other device as USDO client: the USDO upload service in
+    /// broadcast (§8.5.2.1.3), by the expedited protocol (§8.5.3.3.4).
+    /// </summary>
+    /// <remarks>
+    /// The request is addressed to all servers, and each answers for itself: with the data, or
+    /// with an abort. A client cannot know how many servers there are, so the call always takes
+    /// the whole response time-out and ends with what came within it, which can be nothing.
+    /// A response the device cannot take it aborts towards the server that sent it, and the
+    /// answer of that server says so. A value of more than 56 bytes is not read this way: its
+    /// server aborts.
+    /// </remarks>
+    /// <param name="index">The index of the data object.</param>
+    /// <param name="subIndex">The sub-index of the data element.</param>
+    /// <param name="timeout">How long responses are collected, counted from when the request was
+    /// on the bus; <see cref="CanOpenFdNodeOptions.UsdoResponseTimeout"/> when
+    /// <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Ends the wait. Nothing is sent for it.</param>
+    /// <returns>One answer per server that answered in time, in the order the answers came.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is out of range.</exception>
+    /// <exception cref="InvalidOperationException">The device is not in pre-operational or
+    /// operational, or left these states while the transfer waited (§5.4.5).</exception>
+    /// <exception cref="CanOpenTransportException">The bus did not confirm the request.</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    Task<IReadOnlyList<UsdoBroadcastResponse>> UsdoUploadAllAsync(ushort index, byte subIndex, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Writes a data element of every other device as USDO client: the USDO download service in
+    /// broadcast (§8.5.2.1.3), by the expedited protocol (§8.5.3.3.5).
+    /// </summary>
+    /// <param name="index">The index of the data object.</param>
+    /// <param name="subIndex">The sub-index of the data element.</param>
+    /// <param name="data">The value as it goes on the bus, up to 56 bytes.</param>
+    /// <param name="dataType">The data type to indicate, which each server verifies against its
+    /// data element; <see langword="null"/> to indicate none.</param>
+    /// <param name="timeout">As for <see cref="UsdoUploadAllAsync"/>.</param>
+    /// <param name="cancellationToken">Ends the wait. Nothing is sent for it, and servers may have
+    /// written the value all the same.</param>
+    /// <returns>One answer per server that answered in time, in the order the answers came: the
+    /// confirmation of the write, or an abort.</returns>
+    /// <exception cref="ArgumentException"><paramref name="data"/> is longer than 56 bytes.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is out of range.</exception>
+    /// <exception cref="InvalidOperationException">The device is not in pre-operational or
+    /// operational, or left these states while the transfer waited (§5.4.5).</exception>
+    /// <exception cref="CanOpenTransportException">The bus did not confirm the request.</exception>
+    /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    Task<IReadOnlyList<UsdoBroadcastResponse>> UsdoDownloadAllAsync(ushort index, byte subIndex, ReadOnlyMemory<byte> data,
+        OdDataType? dataType = null, TimeSpan? timeout = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Writes a data element of another device as USDO client: the USDO download service in

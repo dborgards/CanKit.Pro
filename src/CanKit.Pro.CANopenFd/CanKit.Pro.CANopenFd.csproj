@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>CANopen FD (CiA 1301) on CanKit.Pro: NMT, the heartbeat and the expedited and segmented USDO transfers, each with both of its roles, FR-COFD-001 to FR-COFD-006. Under construction and not published; see the README of the package.</Description>
+    <Description>CANopen FD (CiA 1301) on CanKit.Pro: NMT, the heartbeat and the USDO transfers in unicast and in broadcast, each with both of its roles, FR-COFD-001 to FR-COFD-006. Under construction and not published; see the README of the package.</Description>
     <PackageTags>$(PackageTags);CANopen;CANopen FD;CiA 1301</PackageTags>
     <!-- Not packed until the scope agreed in #788 stands. Remove this line, and the empty
          baseline below with the first release that carries the package, to publish it. -->

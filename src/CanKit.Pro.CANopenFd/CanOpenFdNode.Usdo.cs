@@ -21,6 +21,9 @@ internal sealed partial class CanOpenFdNode
     // Actor only. The session-ID of the request before this one.
     private byte _session;
 
+    // Actor only. How many transfers wait under each session-ID, with whatever server.
+    private readonly int[] _sessionsInUse = new int[256];
+
     /// <inheritdoc />
     public ObjectDictionary ObjectDictionary { get; } = new();
 
@@ -56,6 +59,32 @@ internal sealed partial class CanOpenFdNode
         exchange.Data = data.ToArray();
         return ExchangeAsync(exchange,
             UsdoFrame.Initiate(nodeId, UsdoFrame.DownloadInitiate, 0, index, subIndex, type, (uint)data.Length), cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<UsdoBroadcastResponse>> UsdoUploadAllAsync(ushort index, byte subIndex, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        var exchange = new UsdoExchange(UsdoFrame.AllServers, index, subIndex, ResponseTimeout(timeout)) { Upload = true };
+        await ExchangeAsync(exchange, UsdoFrame.Request(UsdoFrame.AllServers, UsdoFrame.UploadRequest, 0, index, subIndex), cancellationToken)
+            .ConfigureAwait(false);
+        return exchange.Answers.ToArray();
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<UsdoBroadcastResponse>> UsdoDownloadAllAsync(ushort index, byte subIndex, ReadOnlyMemory<byte> data,
+        OdDataType? dataType = null, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        // §8.5.3.1 Table 20: in broadcast there is the expedited download, and the bulk transfer,
+        // which the device does not have.
+        if (data.Length > UsdoFrame.MaxExpedited)
+            throw new ArgumentException("A download to all servers is an expedited transfer and carries up to 56 bytes.", nameof(data));
+        byte type = dataType is { } given ? UsdoFrame.DataType(given) : (byte)0;
+        var exchange = new UsdoExchange(UsdoFrame.AllServers, index, subIndex, ResponseTimeout(timeout));
+        await ExchangeAsync(exchange,
+            UsdoFrame.WithData(UsdoFrame.AllServers, UsdoFrame.DownloadRequest, 0, index, subIndex, type, data.Span), cancellationToken)
+            .ConfigureAwait(false);
+        return exchange.Answers.ToArray();
     }
 
     private byte Server(byte nodeId)
@@ -108,19 +137,28 @@ internal sealed partial class CanOpenFdNode
         if (!UsdoAvailable)
             throw new InvalidOperationException("The USDO service is available in NMT states pre-operational and operational only.");
         // §8.5.3.1: the session-ID changes from request to request. One that a transfer with the
-        // same server still waits under is left out, so that a response finds its request.
+        // same server still waits under is left out, so that a response finds its request. A
+        // transfer with all servers is one with each of them: its session-ID is one that no
+        // transfer waits under, and none begins under it while it waits.
         byte session = _session;
         do
         {
             session++;
             if (session == _session)
-                throw new InvalidOperationException($"256 USDO transfers with node {exchange.Server:X2}h are waiting for their response.");
+            {
+                throw new InvalidOperationException(exchange.Broadcast
+                    ? "No session-ID is free for a USDO transfer with all servers: a transfer waits under each of them."
+                    : $"256 USDO transfers with node {exchange.Server:X2}h are waiting for their response.");
+            }
         }
-        while (_exchanges.ContainsKey(Key(exchange.Server, session)));
+        while (exchange.Broadcast
+            ? _sessionsInUse[session] != 0
+            : _exchanges.ContainsKey(Key(exchange.Server, session)) || _exchanges.ContainsKey(Key(UsdoFrame.AllServers, session)));
         _session = session;
         exchange.Session = session;
         request[2] = session;
         _exchanges.Add(Key(exchange.Server, session), exchange);
+        _sessionsInUse[session]++;
         Request(exchange, request);
     }
 
@@ -184,9 +222,16 @@ internal sealed partial class CanOpenFdNode
         // window ends the transfer, as it would have when it arrived. Where the bus gave no
         // window, because it failed without an instant, a response that is here says by itself
         // that the request was on the bus.
-        foreach (var (field, arrival) in exchange.Held)
+        foreach (var (server, field, arrival) in exchange.Held)
         {
             if (exchange.Deadline != 0 && !InWindow(exchange, arrival)) continue;
+            if (exchange.Broadcast)
+            {
+                // Each server's response counts, and the time for them runs on to its end. A
+                // request the bus gave up on ends the transfer below, whatever has come.
+                if (failed is null) Note(exchange, server, field);
+                continue;
+            }
             Take(exchange, field);
             return;
         }
@@ -209,6 +254,13 @@ internal sealed partial class CanOpenFdNode
         BringIn(() =>
         {
             if (!Waiting(exchange) || exchange.Deadline != deadline) return;
+            if (exchange.Broadcast)
+            {
+                // §8.5.2.1.3: the client cannot know how many servers answer. The time for them
+                // is over, and the transfer ends with what came. Nothing is sent (§8.5.3.1).
+                End(exchange, UsdoData.None);
+                return;
+            }
             // §8.5.3.1 lets the client say so in unicast or be silent. It is silent for an
             // expedited transfer and tells the server of a segmented one, which the server
             // would hold otherwise.
@@ -276,7 +328,13 @@ internal sealed partial class CanOpenFdNode
         // node-ID, its own response handed back by the bus: no transfer is with itself. And every
         // frame outside pre-operational and operational: the transfers ended when the device
         // left these states.
-        if (!_exchanges.TryGetValue(Key(server, field[2]), out var exchange)) return;
+        // Or a transfer with all servers under this session-ID, of which the device itself is
+        // none: its own server does not answer its own request (§8.5.3.1).
+        if (!_exchanges.TryGetValue(Key(server, field[2]), out var exchange)
+            && (server == NodeId || !_exchanges.TryGetValue(Key(UsdoFrame.AllServers, field[2]), out exchange)))
+        {
+            return;
+        }
         // §8.5.3.3.10 Figure 28: the abort code is the seventh byte. An abort without it is not
         // the protocol, and the transfer goes on waiting.
         if (field[1] == UsdoFrame.Abort && field.Length <= UsdoFrame.Header) return;
@@ -284,13 +342,46 @@ internal sealed partial class CanOpenFdNode
         {
             // The bus has not confirmed the request yet, so it is not known when the request was
             // on the bus and which responses can be its own. They wait for that.
-            exchange.Held.Add((field, arrival));
+            exchange.Held.Add((server, field, arrival));
             return;
         }
         // Too late by the instant the bus took it, although the device got to it before it got
         // to the time-out; or from before the request, and so not its response.
         if (!InWindow(exchange, arrival)) return;
-        Take(exchange, field);
+        if (exchange.Broadcast) Note(exchange, server, field);
+        else Take(exchange, field);
+    }
+
+    // The response of one server to a transfer with all servers, in time. The transfer waits on
+    // for the others.
+    private void Note(UsdoExchange exchange, byte server, byte[] field)
+    {
+        // One answer per server: what a server sends under the session-ID after its response is
+        // not a second response.
+        if (!exchange.Answered.Add(server)) return;
+        byte commandSpecifier = field[1];
+        if (commandSpecifier == UsdoFrame.Abort)
+        {
+            // §8.5.2.1.3: a server that cannot carry the request out says so in unicast.
+            exchange.Answers.Add(new UsdoBroadcastResponse(server, null, (UsdoAbortCode)field[6], abortedByServer: true));
+            return;
+        }
+        var refused = commandSpecifier != (exchange.Upload ? UsdoFrame.UploadResponse : UsdoFrame.DownloadResponse)
+            ? UsdoAbortCode.UnknownCommandSpecifier
+            : Multiplexer(exchange, field)
+                ?? (exchange.Upload && (field.Length < UsdoFrame.DataAt || field.Length < UsdoFrame.DataAt + field[7])
+                    ? UsdoAbortCode.UnexpectedLength
+                    : null);
+        if (refused is { } code)
+        {
+            // What the client cannot take it aborts towards the server that sent it, in unicast
+            // (§8.5.3.3.10), as it does for a transfer with that server alone.
+            EmitUsdo(UsdoFrame.ClientBase + NodeId, UsdoFrame.AbortOf(server, exchange.Session, exchange.Index, exchange.SubIndex, code));
+            exchange.Answers.Add(new UsdoBroadcastResponse(server, null, code, abortedByServer: false));
+            return;
+        }
+        exchange.Answers.Add(new UsdoBroadcastResponse(server,
+            exchange.Upload ? new UsdoData(field[6], field.AsSpan(UsdoFrame.DataAt, field[7]).ToArray()) : null, null, abortedByServer: false));
     }
 
     // A response to a transfer that waits, in time. It ends the transfer, one way or another.
@@ -452,6 +543,7 @@ internal sealed partial class CanOpenFdNode
     {
         exchange.Timer?.Dispose();
         _exchanges.Remove(Key(exchange.Server, exchange.Session));
+        _sessionsInUse[exchange.Session]--;
     }
 
     // Test seam: the transfers that wait for a response.
@@ -517,7 +609,14 @@ internal sealed partial class CanOpenFdNode
         public long Deadline { get; set; }
 
         // Responses that were here before the bus had answered for the request, in their order.
-        public List<(byte[] Field, long Arrival)> Held { get; } = new();
+        public List<(byte Server, byte[] Field, long Arrival)> Held { get; } = new();
+
+        // A transfer with all servers: who has answered, and the answers in the order they came.
+        public bool Broadcast { get; } = server == UsdoFrame.AllServers;
+
+        public HashSet<byte> Answered { get; } = new();
+
+        public List<UsdoBroadcastResponse> Answers { get; } = new();
 
         // A segmented transfer: a download of more than an expedited transfer carries, from its
         // first request on, or an upload once the server has said that it answers in segments.
